@@ -23,9 +23,6 @@ const SCANNED_ROOTS = [...ROLES].flatMap(([dir, role]) => {
 
 const EXCLUDED_DIRECTORY_NAMES = new Set(["node_modules", "test"]);
 
-/** Template sources are copied into a new module, never run from here. */
-const EXCLUDED_PATHS = ["packages/devkit/src/templates"];
-
 // A `Date` built from a value parses it rather than reading the clock.
 const READS = [
   { spelled: "Date.now()", pattern: /(?<![\w$])Date\s*\.\s*now\b/g },
@@ -47,10 +44,8 @@ const ALLOWLIST = [
     file: "packages/run/src/spawn.ts",
     reads: "a run's start and finish when `performRecipe` is handed no clock",
     argument:
-      "the three callers that hand `performRecipe` no clock are capability probes — the module host list's own " +
-      "runtime-availability probe, the subprocess host's own child invocation, and the canary — and none of their " +
-      "observations ever becomes a `RunRecord`; every caller whose observation does become one supplies a clock " +
-      "one level up instead.",
+      "the one caller that hands `performRecipe` no clock is the canary, a capability probe whose observation never " +
+      "becomes a `RunRecord`; every caller whose observation does become one supplies a clock one level up instead.",
   },
   {
     file: "packages/mcp/src/call-log.ts",
@@ -86,7 +81,7 @@ async function sourceFilesUnder(dir) {
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!EXCLUDED_DIRECTORY_NAMES.has(entry.name) && !EXCLUDED_PATHS.includes(displayPath(path))) {
+      if (!EXCLUDED_DIRECTORY_NAMES.has(entry.name)) {
         files.push(...(await sourceFilesUnder(path)));
       }
     } else if (entry.isFile() && entry.name.endsWith(".ts")) {

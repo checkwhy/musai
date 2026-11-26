@@ -1,87 +1,152 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { IndexRebuilt } from "@musai/fold";
 import type { RuleOutput } from "@musai/modules";
-import { type AttestationRecord, KernelError, type RecordId } from "@musai/records";
-import { type Attestation, requireSignature } from "@musai/trust";
-import { clearanceAdmission } from "./clearance.js";
+import type { AttestationRecord, RecordId } from "@musai/records";
+import type { Store, WorkspaceStore } from "@musai/store";
+import type { Attestation, RoleMatrix } from "@musai/trust";
 import type { OperationContext } from "./context.js";
 import { invokeContribution } from "./contribution.js";
-import { signatureCheck } from "./signature-check.js";
-import { Workspace } from "./workspace.js";
+import { givesPrincipalClass, makerFirst, signatureCheck } from "./signature-check.js";
+import { initStoreOf, Workspace, writerFor } from "./workspace.js";
+import { ownSigningKey } from "./workspace-signer.js";
 
-const openedInCall = new AsyncLocalStorage<Workspace[]>();
+/** What one call opened, and each attestation a reader in it passed over, with why. */
+interface CallState {
+  readonly opened: Workspace[];
+  readonly passedOver: Map<RecordId, string | null>;
+  /** The local directory of each workspace an unsigned attestation was passed over in. */
+  readonly unsignedIn: Set<string>;
+}
 
-/** Runs one call, then closes every workspace it opened, so no fold outlives the call. */
-export async function closingWorkspaces<T>(call: () => Promise<T>): Promise<T> {
-  const opened: Workspace[] = [];
+const openedInCall = new AsyncLocalStorage<CallState>();
+
+/** Runs one call, then closes every workspace it opened, so no fold outlives the call; where a
+ * reader passed attestations over, `report` is told once how many and why. */
+export async function closingWorkspaces<T>(
+  call: () => Promise<T>,
+  report?: (notice: string) => void | Promise<void>,
+): Promise<T> {
+  const state: CallState = { opened: [], passedOver: new Map(), unsignedIn: new Set() };
   try {
-    return await openedInCall.run(opened, call);
+    const result = await openedInCall.run(state, call);
+    const notice = await passedOverNotice(state);
+    if (notice !== null) {
+      await report?.(notice);
+    }
+    return result;
   } finally {
-    for (const workspace of opened) {
+    for (const workspace of state.opened) {
       workspace.close();
     }
   }
 }
 
-/** The one place an operation's context opens a workspace, under the clearance it carries. */
-export async function openWorkspace(context: OperationContext): Promise<Workspace> {
-  const opened = await openUnderClearance(context);
-  openedInCall.getStore()?.push(opened);
-  return opened;
+/** One sentence per call, so a reader learns why what it expected is absent without a line per
+ * attestation. */
+async function passedOverNotice(state: CallState): Promise<string | null> {
+  if (state.passedOver.size === 0) {
+    return null;
+  }
+  const reasons = new Map<string | null, number>();
+  for (const failure of state.passedOver.values()) {
+    reasons.set(failure, (reasons.get(failure) ?? 0) + 1);
+  }
+  const why = [...reasons]
+    .map(([failure, count]) =>
+      failure === null
+        ? `${count} carr${count === 1 ? "ies" : "y"} no signature`
+        : `${count} fail${count === 1 ? "s" : ""}: ${failure}`,
+    )
+    .join("; ");
+  const total = state.passedOver.size;
+  const notice = `passed over ${total} attestation${total === 1 ? "" : "s"} as if absent, since no signature over ${total === 1 ? "it" : "them"} verifies against the trust branch: ${why}`;
+  for (const localDir of state.unsignedIn) {
+    if ((await ownSigningKey(localDir)) === null) {
+      return `${notice}. This workspace holds no signing key of its own, as one made before every attestation was signed does: run \`init\` and what is attested here from then on is signed`;
+    }
+  }
+  return notice;
 }
 
-async function openUnderClearance(context: OperationContext): Promise<Workspace> {
-  const { clearance } = context;
-  return Workspace.open({
-    dir: context.workspace,
+/** One line, as a branch switch moves the ledger under the index several times a day. */
+function rebuiltNotice({ folded, tip, resumed }: IndexRebuilt): string {
+  const how = resumed === null ? "rebuilt the index from the ledger" : `took up the index set aside at ${resumed}`;
+  return `${how}: it was folded at ${folded}, which the scope's tip no longer descends from, and it now follows ${tip}`;
+}
+
+/** The store an operation's context names, for a call that reads or writes it with no fold open. */
+export function storageOf(context: Pick<OperationContext, "workspace" | "store">): WorkspaceStore {
+  return initStoreOf(context).open(context.workspace);
+}
+
+/** The context's scope with no fold open, writing as this machine's writer. */
+export function scopeStoreOf(
+  context: Pick<OperationContext, "workspace" | "store" | "scope" | "now" | "session">,
+): Store {
+  const storage = storageOf(context);
+  return storage.scope({
     scope: context.scope,
+    now: context.now,
+    writer: () => writerFor(storage.localDir),
+    ...(context.session === undefined ? {} : { session: `${context.session.harness}:${context.session.id}` }),
+  });
+}
+
+/** The one place an operation's context opens a workspace. */
+export async function openWorkspace(context: OperationContext): Promise<Workspace> {
+  const opened = await Workspace.open({
+    dir: context.workspace,
+    checkout: context.checkout,
+    scope: context.scope,
+    store: context.store,
     onRefusal: context.reportRefusal,
+    onRebuilt: (rebuilt) => context.reportNotice?.(rebuiltNotice(rebuilt)),
     onSubscriptionTrace: context.reportSubscription,
     now: context.now,
+    core: context.core,
+    moduleHost: context.moduleHost,
+    ...(context.session === undefined ? {} : { session: `${context.session.harness}:${context.session.id}` }),
     subscriptionInvoker: async (opened, subscription, event): Promise<RuleOutput> => {
       // A module's refusal is that subscription's answer, not the write's failure.
       const response = await invokeContribution(opened, subscription.moduleName, subscription.entry, event);
       return response.ok ? (response.output as RuleOutput) : { kind: "error", error: response.error };
     },
-    clearance:
-      clearance === undefined
-        ? undefined
-        : { audience: clearance, admission: (author) => clearanceAdmission(author, author.index, clearance) },
   });
-}
-
-/** Only a maker's or asserter's attestation qualifies: a re-share never speaks for the
- * principal's own class. */
-export function givesPrincipalClass(record: AttestationRecord): boolean {
-  return record.purpose === "made" || record.purpose === "asserted";
-}
-
-/** The maker's attestation, an asserter's only where nobody attests making the subject. */
-export function makerFirst<T extends { readonly record: AttestationRecord }>(found: readonly T[]): T | null {
-  return found.find(({ record }) => record.purpose === "made") ?? found[0] ?? null;
+  openedInCall.getStore()?.opened.push(opened);
+  return opened;
 }
 
 function attestationsFor(opened: Workspace, subject: RecordId, principal?: string): readonly Attestation[] {
   return opened.index.attestationsBySubject(subject, principal).filter(({ record }) => givesPrincipalClass(record));
 }
 
-/** A missing or bad signature is `workspace-incomplete`: the bytes are sound, and what the
- * workspace lacks is a signature its owner can supply. */
-async function verifyOne(opened: Workspace, attestation: Attestation): Promise<AttestationRecord> {
-  if (!requireSignature(opened.signingLevel, attestation.record.principalClass)) {
-    return attestation.record;
+/** Whether an attestation counts: signed by the key its principal names, as the trust it was made
+ * under lists it. One that does not count is passed over as if absent, whatever it claims. */
+async function counts(opened: Workspace, attestation: Attestation): Promise<boolean> {
+  const check = await signatureCheck(opened, attestation);
+  if (check.good) {
+    return true;
   }
-  const checked = await signatureCheck(opened, attestation);
-  if (checked.good) {
-    return attestation.record;
+  const state = openedInCall.getStore();
+  state?.passedOver.set(attestation.id, check.failure);
+  if (check.failure === null) {
+    state?.unsignedIn.add(opened.localDir);
   }
-  throw new KernelError({
-    reason: "workspace-incomplete",
-    about: [attestation.id],
-    detail:
-      checked.failure === null
-        ? `attestation ${attestation.id} by ${attestation.record.principal} carries no signature, and the signing level ${opened.signingLevel} requires one`
-        : `attestation ${attestation.id} by ${attestation.record.principal} does not verify (${checked.failure}) against the allowed signers at ${opened.matrix.commit}`,
-  });
+  return false;
+}
+
+/** The attestations among `found` that count, in their order. */
+export async function countingAttestations<T extends Attestation>(
+  opened: Workspace,
+  found: readonly T[],
+): Promise<T[]> {
+  const counting: T[] = [];
+  for (const attestation of found) {
+    if (await counts(opened, attestation)) {
+      counting.push(attestation);
+    }
+  }
+  return counting;
 }
 
 export async function verifiedAttestationsFor(
@@ -89,12 +154,7 @@ export async function verifiedAttestationsFor(
   subject: RecordId,
   principal?: string,
 ): Promise<readonly AttestationRecord[]> {
-  const found = attestationsFor(opened, subject, principal);
-  const verified: AttestationRecord[] = [];
-  for (const attestation of found) {
-    verified.push(await verifyOne(opened, attestation));
-  }
-  return verified;
+  return (await countingAttestations(opened, attestationsFor(opened, subject, principal))).map(({ record }) => record);
 }
 
 export async function verifiedAttestationFor(
@@ -102,9 +162,20 @@ export async function verifiedAttestationFor(
   subject: RecordId,
   principal?: string,
 ): Promise<AttestationRecord | null> {
-  const attestation = makerFirst(attestationsFor(opened, subject, principal));
-  if (attestation === null) {
-    return null;
+  return makerFirst(await countingAttestations(opened, attestationsFor(opened, subject, principal)))?.record ?? null;
+}
+
+/** The roles each attestation's own trust commit grants, read once, to check its authority by. */
+export async function grantsOf(
+  opened: Workspace,
+  attestations: readonly AttestationRecord[],
+): Promise<(attestation: AttestationRecord) => RoleMatrix> {
+  const matrices = new Map<AttestationRecord, RoleMatrix>();
+  for (const attestation of attestations) {
+    const trust = await opened.history.at(attestation.trust);
+    if (trust !== null) {
+      matrices.set(attestation, trust.matrix);
+    }
   }
-  return verifyOne(opened, attestation);
+  return (attestation) => matrices.get(attestation) ?? opened.matrix;
 }

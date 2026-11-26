@@ -6,6 +6,10 @@ export const STATUS_REASONS = [
   "stale",
   "inapplicable",
   "forked-slot",
+  "expired",
+  "undeclared-read",
+  "unmeasured",
+  "undecided",
 ] as const;
 
 /** A claim's open-status reason, a subset of `REASONS`. */
@@ -24,7 +28,6 @@ export const REASONS = [
   "no-such-record",
   "unsupported-format",
   "recipe-changed",
-  "render-edited",
   "workspace-incomplete",
   "tool-unavailable",
   "record-corrupted",
@@ -65,6 +68,14 @@ export const REASON_CODES: Record<Reason, CodeClass> = {
   stale: "refold",
   inapplicable: "workspace",
   "forked-slot": "workspace",
+  // A reading the claim rests on outlived its window: run it again.
+  expired: "refold",
+  // A hermetic run read outside its declared inputs: the caller declares them.
+  "undeclared-read": "invocation",
+  // A read that performed nothing did not re-read an input the claim rests on: perform it.
+  unmeasured: "refold",
+  // A run that could not decide: a crash, a signal, its deadline or an exit outside the convention.
+  undecided: "refold",
   // Operation refusal reasons.
   "undeclared-binary": "requirement",
   "sibling-conflict": "invocation",
@@ -76,7 +87,6 @@ export const REASON_CODES: Record<Reason, CodeClass> = {
   "no-such-record": "invocation",
   "unsupported-format": "invocation",
   "recipe-changed": "invocation",
-  "render-edited": "invocation",
   // Something the workspace must hold is absent or unusable.
   "workspace-incomplete": "workspace",
   // A tool this machine must have is missing or will not run.
@@ -99,7 +109,11 @@ export const REASON_PRECEDENCE: readonly ReasonClass[] = [
   "over-budget",
   "cycle",
   "contested-authority",
+  "undeclared-read",
+  "expired",
   "stale",
+  "unmeasured",
+  "undecided",
   "no-evidence",
 ];
 

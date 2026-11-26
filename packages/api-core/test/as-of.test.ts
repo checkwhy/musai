@@ -1,5 +1,5 @@
 import { type ClaimRecord, type RecordId, scopeAdmits } from "@musai/records";
-import { type FixtureRepo, makeFixtureRepo } from "@musai/test-support";
+import { FIXTURE_CORE, type FixtureRepo, makeFixtureRepo } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { invokeContribution } from "../src/contribution.js";
 import { openWorkspace } from "../src/open-workspace.js";
@@ -29,7 +29,9 @@ afterEach(async () => {
 });
 
 async function opened(): Promise<Workspace> {
-  return repo.keep(await openWorkspace({ workspace: repo.workspace, scope: repo.scope, now: repo.now }));
+  return repo.keep(
+    await openWorkspace({ core: FIXTURE_CORE, workspace: repo.workspace, scope: repo.scope, now: repo.now }),
+  );
 }
 
 async function put(...claims: ClaimRecord[]): Promise<RecordId[]> {
@@ -128,5 +130,34 @@ describe("days that contain their hours", () => {
 
     expect(await asOf("ann", NORTH_DAY_TWO)).toEqual(await asOf("ann", NORTH.at(-1)!));
     expect((await asOf("ann", NORTH_DAY_TWO)).size).toBe(1);
+  });
+});
+
+describe("claims found by the conditions they hold", () => {
+  test("a type's claims are found by one condition, and by two only where both are held", async () => {
+    const [annCamp, annTent] = await put(
+      holds("camp", "ann", range(DAY_1[0]!, DAY_1[5]!)),
+      holds("tent", "ann", range(DAY_1[0]!, DAY_1[5]!)),
+      holds("camp", "bo", range(DAY_1[0]!, DAY_1[5]!)),
+    );
+    const { index } = await opened();
+
+    expect(
+      index
+        .claimsHolding(HOLDS, { holder: "ann" })
+        .map((claim) => claim.id)
+        .sort(),
+    ).toEqual([annCamp, annTent].sort());
+    expect(index.claimsHolding(HOLDS, { holder: "ann", subject: "tent" }).map((claim) => claim.id)).toEqual([annTent]);
+    expect(index.claimsHolding(HOLDS, { holder: "cy" })).toEqual([]);
+  });
+
+  test("a superseded claim is not found, and a condition that is a scope is no key to find one by", async () => {
+    const [first] = await put(holds("camp", "ann", range(DAY_1[0]!, DAY_1[5]!)));
+    const [second] = await put(holds("camp", "ann", range(DAY_1[0]!, DAY_1[2]!), [first!]));
+    const { index } = await opened();
+
+    expect(index.claimsHolding(HOLDS, { holder: "ann" }).map((claim) => claim.id)).toEqual([second]);
+    expect(index.claimsHolding(HOLDS, { leg: DAY_1[0]! })).toEqual([]);
   });
 });

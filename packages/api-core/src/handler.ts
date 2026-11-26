@@ -1,13 +1,17 @@
-import { join } from "node:path";
 import type { OperationPlan } from "@musai/modules";
 import { type EffectClass, isKernelError } from "@musai/records";
-import { MUSAI_DIR, Store } from "@musai/store";
-import { refuseUnderClearance } from "./cleared-operations.js";
 import type { OperationContext } from "./context.js";
 import { OperationError } from "./errors.js";
 import { assertHeadUnmoved } from "./expect-head.js";
-import { closingWorkspaces, openWorkspace } from "./open-workspace.js";
-import { type AppliedPlan, admitPlan, perform, planPrincipal, realisePlan } from "./plan.js";
+import { closingWorkspaces, openWorkspace, scopeStoreOf } from "./open-workspace.js";
+import {
+  type AppliedPlan,
+  admitPlanRecordingRefusal,
+  PolicyRefusedError,
+  perform,
+  planPrincipal,
+  realisePlan,
+} from "./plan.js";
 import {
   KERNEL_LEVEL_REASONS,
   type OperationDescriptor,
@@ -50,7 +54,13 @@ export function definedOperation<TInput, TOutput>(
       const planned = await operationHandler.plan(input, view, context);
       const { id, version, effect, authority } = declaration;
       const principal = await planPrincipal(planned.plan, declaration, view, context, planned.key);
-      admitPlan(planned.plan, { id, version, effect, authority, contributed: false }, view, context, principal);
+      await admitPlanRecordingRefusal(
+        planned.plan,
+        { id, version, effect, authority, contributed: false },
+        view,
+        context,
+        principal,
+      );
       const realised = await realisePlan(planned.plan, view, context, `${id}@${version}`, principal);
       if (context.mode === "plan") {
         return planned.output(realised);
@@ -62,28 +72,12 @@ export function definedOperation<TInput, TOutput>(
 
 const WRITING_EFFECTS: ReadonlySet<EffectClass> = new Set(["write", "performs", "irreversible"]);
 
-/** Refuses `head-moved` for a writing operation whose caller's head has moved, as its clearance
- * reads the scope. */
+/** Refuses `head-moved` for a writing operation whose caller's head has moved. */
 export async function assertHeadUnmovedFor(effect: EffectClass, context: OperationContext): Promise<void> {
   if (context.expectHead === undefined || !WRITING_EFFECTS.has(effect)) {
     return;
   }
-  if (context.clearance !== undefined) {
-    // A station is shown its cleared fold's head, never a commit only what it cannot read moved.
-    const opened = await openWorkspace({ ...context, reportRefusal: undefined });
-    try {
-      await assertHeadUnmoved({ tip: async () => opened.index.watermark() }, context.expectHead);
-    } finally {
-      opened.close();
-    }
-    return;
-  }
-  const store = new Store({
-    ctx: { gitDir: join(context.workspace, MUSAI_DIR) },
-    scope: context.scope,
-    now: context.now,
-  });
-  await assertHeadUnmoved(store, context.expectHead);
+  await assertHeadUnmoved(scopeStoreOf(context), context.expectHead);
 }
 
 function composed(value: unknown): unknown {
@@ -108,9 +102,15 @@ function composedStatements(descriptor: OperationDescriptor, input: unknown): un
   return fields;
 }
 
-/** A refusal outside the handler's declared reasons is a defect in the handler, reported as one. */
+/** A refusal outside the handler's declared reasons is a defect in the handler, reported as one;
+ * the policy's own refuses whatever a handler declares, since a handler cannot know it. */
 function heldToDeclaredReasons(descriptor: OperationDescriptor, key: string, error: unknown): unknown {
-  if (!isKernelError(error) || descriptor.reasons.includes(error.reason) || KERNEL_LEVEL_REASONS.has(error.reason)) {
+  if (
+    !isKernelError(error) ||
+    error instanceof PolicyRefusedError ||
+    descriptor.reasons.includes(error.reason) ||
+    KERNEL_LEVEL_REASONS.has(error.reason)
+  ) {
     return error;
   }
   return new OperationError({
@@ -137,8 +137,6 @@ export async function runHandler<TInput, TOutput>(
     throw new OperationError({ reason: "invalid-input", about: [key], detail: inputValidation.errors });
   }
 
-  refuseUnderClearance(descriptor as OperationDescriptor, input, context);
-
   if (context.mode === "plan" && !descriptor.plans) {
     throw new OperationError({
       reason: "invalid-input",
@@ -149,7 +147,7 @@ export async function runHandler<TInput, TOutput>(
 
   let output: TOutput;
   try {
-    output = await closingWorkspaces(() => descriptor.handler(input, context));
+    output = await closingWorkspaces(() => descriptor.handler(input, context), context.reportNotice);
   } catch (error) {
     throw heldToDeclaredReasons(descriptor as OperationDescriptor, key, error);
   }

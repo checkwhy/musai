@@ -1,0 +1,1 @@
+{"about":["musai.world/cause"],"code":"invocation","detail":"musai.world/cause refused: subject \"Sister\" is spelled \"sister\" in this world: use that spelling","next":[{"input":{"at":"evening","because":["miller/money=gone"],"predicate":"location","subject":"sister","world":"mill"},"operation":"musai.world/cause"}],"reason":"invalid-input"}

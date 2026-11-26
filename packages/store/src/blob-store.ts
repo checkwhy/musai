@@ -6,7 +6,9 @@ import {
   type GitContext,
   gitCatFileBatch,
   gitCommitTree,
+  gitDiffTreeRaw,
   gitHashObjectBatch,
+  gitIsAncestor,
   gitRevParse,
   gitSpliceTree,
 } from "./git.js";
@@ -14,7 +16,7 @@ import { LOCAL_DIR } from "./init.js";
 import { type CasRetryHooks, withCasRetry } from "./retry.js";
 import { writeWhole } from "./write-whole.js";
 
-const BLOBS_REF = "refs/heads/blobs";
+export const BLOBS_REF = "refs/heads/blobs";
 
 /** Payloads too large to inline in a record, held by the raw digest of their bytes. */
 export interface BlobStore {
@@ -107,4 +109,37 @@ export class GitBlobStore implements BlobStore {
     await writeWhole(path, bytes);
     return path;
   }
+}
+
+/** Takes a peer's `blobs` commit in: a fast-forward where one holds the other, else a commit with
+ * both as parents whose tree is their union, which paths that are digests keep free of conflict. */
+export async function adoptBlobs(ctx: GitContext, theirs: string, now: Clock): Promise<"new" | "moved" | "current"> {
+  return withCasRetry({ ctx, ref: BLOBS_REF }, async (tip) => {
+    if (tip === null) {
+      return { commitSha: theirs, value: "new" as const };
+    }
+    if (tip === theirs || (await gitIsAncestor(ctx, theirs, tip))) {
+      return { commitSha: tip, value: "current" as const };
+    }
+    if (await gitIsAncestor(ctx, tip, theirs)) {
+      return { commitSha: theirs, value: "moved" as const };
+    }
+    const added = [];
+    for (const change of await gitDiffTreeRaw(ctx, tip, theirs)) {
+      if (change.status === "D") {
+        continue;
+      }
+      if (change.status !== "A") {
+        throw new KernelError({
+          reason: "record-corrupted",
+          about: [change.path],
+          detail: `blob ${change.path} holds different bytes here and at ${theirs}, though a blob's path is its digest`,
+        });
+      }
+      added.push({ path: change.path, sha: change.sha });
+    }
+    const tree = (await gitSpliceTree(ctx, tip, added)).sha;
+    const commitSha = await gitCommitTree(ctx, tree, [tip, theirs], `merge blobs from ${theirs}\n`, now);
+    return { commitSha, value: "moved" as const };
+  });
 }

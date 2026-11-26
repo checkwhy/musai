@@ -28,3 +28,14 @@ export function workspaceSourceAliases() {
   }
   return aliases;
 }
+
+/** Loads a vocabulary's `.stave` text as its default export, as the build inlines it. */
+export function staveText() {
+  return {
+    name: "stave-text",
+    /** @param {string} code @param {string} id */
+    transform(code, id) {
+      return id.endsWith(".stave") ? { code: `export default ${JSON.stringify(code)};`, map: null } : undefined;
+    },
+  };
+}

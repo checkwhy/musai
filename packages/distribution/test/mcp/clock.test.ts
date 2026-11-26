@@ -6,8 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { clockFromEnvironment } from "@musai/api-core";
 import type { RecordId } from "@musai/records";
-import { MUSAI_DIR, Store } from "@musai/store";
-import { fixedClock } from "@musai/test-support";
+import { initWorkspace, MUSAI_DIR, Store } from "@musai/store";
+import { fixedClock, makeCheckout, placeWorkspaceKey } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, beforeAll, describe, expect, onTestFailed, test, vi } from "vitest";
 
@@ -15,30 +15,33 @@ const CLI_PATH = fileURLToPath(new URL("../../dist/bin/cli.js", import.meta.url)
 const SERVER_PATH = fileURLToPath(new URL("../../dist/bin/mcp.js", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const CORE_MODULE = join(REPO_ROOT, "packages", "core-module");
-const CASEBOOK = fileURLToPath(new URL("../../../scenarios/casebook/modules/casebook", import.meta.url));
 const INSTANT = "2026-03-04T05:06:07.000Z";
+const PASSES = ["node", "-e", "process.exit(0)"];
+/** Each commit names the session it was written for, so one head needs one session too. */
+const ONE_SESSION = "test:one";
 const SCOPE = "default";
 
-interface Booked {
+interface Checked {
   readonly head: string | null;
-  /** The run records the soundcheck added to the scope, in id order. */
+  /** The run records the check added to the scope, in id order. */
   readonly receipts: readonly RecordId[];
 }
 
 async function musai(args: readonly string[]): Promise<void> {
-  await execa("node", [CLI_PATH, ...args], { env: { ...process.env, MUSAI_NOW: INSTANT } });
+  await execa("node", [CLI_PATH, ...args], { env: { ...process.env, MUSAI_NOW: INSTANT, MUSAI_SESSION: ONE_SESSION } });
 }
 
 function storeAt(workspace: string): Store {
   return new Store({ ctx: { gitDir: join(workspace, MUSAI_DIR) }, scope: SCOPE, now: fixedClock(INSTANT) });
 }
 
-/** Books and soundchecks a case through the built server under the pinned instant. */
-async function bookAndSoundcheck(workspace: string): Promise<Booked> {
+/** Checks one sentence through the built server under the pinned instant. */
+async function checkThroughServer(workspace: string): Promise<Checked> {
   const transport = new StdioClientTransport({
     command: "node",
     args: [SERVER_PATH, "--workspace", workspace, "--scope", SCOPE, "--lab"],
-    env: { ...getDefaultEnvironment(), MUSAI_NOW: INSTANT },
+    cwd: workspace,
+    env: { ...getDefaultEnvironment(), MUSAI_NOW: INSTANT, MUSAI_SESSION: ONE_SESSION },
     stderr: "pipe",
   });
   // The child's stderr is shown only when the test fails.
@@ -52,13 +55,11 @@ async function bookAndSoundcheck(workspace: string): Promise<Booked> {
   const client = new Client({ name: "musai-clock-test", version: "0.0.0" });
   await client.connect(transport);
   try {
-    await client.callTool({ name: "case_book", arguments: { slug: "clock-case", kind: "fixture-casebook/report" } });
     const store = storeAt(workspace);
-    const head = await store.tip();
     const before = new Set(await store.list("run"));
-    await client.callTool({ name: "case_soundcheck", arguments: { case: "clock-case" } });
+    await client.callTool({ name: "check_run", arguments: { statement: "it passes", command: PASSES } });
     const receipts = (await store.list("run")).filter((id) => !before.has(id)).sort();
-    return { head, receipts };
+    return { head: await store.tip(), receipts };
   } finally {
     await client.close();
   }
@@ -69,22 +70,22 @@ describe("MUSAI_NOW — against the built MCP server", () => {
   let second: string;
 
   beforeAll(async () => {
-    first = await mkdtemp(join(tmpdir(), "musai-mcp-clock-a-"));
-    second = await mkdtemp(join(tmpdir(), "musai-mcp-clock-b-"));
+    first = (await makeCheckout("hello", { committedAt: INSTANT })).dir;
+    second = (await makeCheckout("hello", { committedAt: INSTANT })).dir;
     for (const workspace of [first, second]) {
-      await musai(["init", workspace]);
-      for (const module of [CORE_MODULE, CASEBOOK]) {
-        await musai([
-          "lab",
-          "module",
-          "build",
-          module,
-          "--source-git-dir",
-          join(REPO_ROOT, ".git"),
-          "--workspace",
-          workspace,
-        ]);
-      }
+      // One committed key for both, since `init` mints a fresh key every workspace signs under.
+      const { gitDir } = await initWorkspace(workspace, { now: fixedClock(INSTANT) });
+      await placeWorkspaceKey(gitDir, fixedClock(INSTANT));
+      await musai([
+        "lab",
+        "module",
+        "build",
+        CORE_MODULE,
+        "--source-git-dir",
+        join(REPO_ROOT, ".git"),
+        "--workspace",
+        workspace,
+      ]);
     }
   }, 120_000);
 
@@ -93,9 +94,9 @@ describe("MUSAI_NOW — against the built MCP server", () => {
     await rm(second, { recursive: true, force: true });
   });
 
-  test("a case booked and soundchecked through two servers under one instant leaves one scope head and mints the same receipts", async () => {
-    const fromFirst = await bookAndSoundcheck(first);
-    const fromSecond = await bookAndSoundcheck(second);
+  test("a sentence checked through two servers under one instant and one session leaves one scope head and mints the same receipts", async () => {
+    const fromFirst = await checkThroughServer(first);
+    const fromSecond = await checkThroughServer(second);
 
     expect(fromFirst.head).not.toBeNull();
     expect(fromFirst.head).toBe(fromSecond.head);

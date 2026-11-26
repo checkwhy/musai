@@ -1,0 +1,87 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/../templates/trees/1",
+        "message": "twelve locale files"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "pack",
+      "args": ["lab", "module", "build", "$SCENARIO/../templates/modules/strings", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "apply",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"]
+    },
+    {
+      "id": "check",
+      "args": ["lab", "template", "check", "fixture-strings/locales"]
+    },
+    {
+      "id": "trace",
+      "args": [
+        "lab",
+        "trace",
+        "${apply.minted.0.slot}",
+        "${apply.minted.1.slot}",
+        "${apply.minted.2.slot}",
+        "${apply.minted.3.slot}",
+        "${apply.minted.4.slot}",
+        "${apply.minted.5.slot}",
+        "${apply.minted.6.slot}",
+        "${apply.minted.7.slot}",
+        "${apply.minted.8.slot}",
+        "${apply.minted.9.slot}",
+        "${apply.minted.10.slot}",
+        "${apply.minted.11.slot}"
+      ]
+    },
+    {
+      "id": "adopt",
+      "mcp": {
+        "tool": "narrow_adopt",
+        "arguments": {
+          "claims": [
+            "${apply.minted.0.slot}",
+            "${apply.minted.1.slot}",
+            "${apply.minted.2.slot}",
+            "${apply.minted.3.slot}",
+            "${apply.minted.4.slot}",
+            "${apply.minted.5.slot}",
+            "${apply.minted.6.slot}",
+            "${apply.minted.7.slot}",
+            "${apply.minted.8.slot}",
+            "${apply.minted.9.slot}",
+            "${apply.minted.10.slot}",
+            "${apply.minted.11.slot}"
+          ]
+        }
+      },
+      "idOrdered": ["$.minted[*].record.claims[*].claim", "$.claims[*].claim"]
+    },
+    {
+      "id": "edit-fr",
+      "edit": {
+        "path": "$WORKSPACE/strings/fr.json",
+        "json": {
+          "farewell": "adieu",
+          "greeting": "bonsoir"
+        }
+      }
+    },
+    {
+      "id": "coverage-edited",
+      "args": ["lab", "template", "coverage", "fixture-strings/locales"]
+    }
+  ],
+  "replay": ["coverage-edited"],
+  "holds": [],
+  "unrecorded": []
+}

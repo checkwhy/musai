@@ -1,0 +1,1 @@
+{"about":["musai.world/scene"],"code":"invocation","detail":"musai.world/scene refused: --asks reads subject/predicate or subject/predicate=value, for the reader, not \"inspector:miller/killer\"","reason":"invalid-input"}

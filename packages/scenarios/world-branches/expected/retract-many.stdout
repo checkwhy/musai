@@ -1,0 +1,1 @@
+{"about":["musai.world/fact"],"code":"invocation","detail":"musai.world/fact refused: --retract with --multi unsays one value, named with --value","reason":"invalid-input"}

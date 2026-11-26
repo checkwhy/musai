@@ -2,14 +2,8 @@ import { readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { ArtifactRecord, CaseRecord, RecordId } from "@musai/records";
-import {
-  BLOB_THRESHOLD_CONFIG_KEY,
-  CURRENT_SCHEMA_VERSIONS,
-  canonicalBytes,
-  recordId,
-  versionString,
-} from "@musai/records";
+import type { RecordId, RulingRecord } from "@musai/records";
+import { BLOB_THRESHOLD_CONFIG_KEY, CURRENT_SCHEMA_VERSIONS, canonicalBytes, recordId } from "@musai/records";
 import { performFetch } from "@musai/run";
 import {
   type GitContext,
@@ -19,7 +13,7 @@ import {
   Store,
   scopeRefName,
 } from "@musai/store";
-import { blobStoreOf, type FixtureRepo, makeFixtureRepo, writeTrustFile } from "@musai/test-support";
+import { blobStoreOf, FIXTURE_CORE, type FixtureRepo, makeFixtureRepo, writeTrustFile } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, describe, expect, it } from "vitest";
 import { Workspace } from "../src/workspace.js";
@@ -29,18 +23,15 @@ async function allEntriesUnder(root: string): Promise<string[]> {
   return entries.map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1)).sort();
 }
 
-function caseRecord(slugLength: number): CaseRecord {
+function rulingRecord(reasonLength: number): RulingRecord {
   return {
-    kind: "case",
+    kind: "ruling",
     supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug: "x".repeat(slugLength),
-    claims: [],
-    preset: { module: "p", contribution: "p/default", moduleRecord: recordId({ marker: "preset-module" }) },
-    projectCommit: "0".repeat(40),
-    overrides: {},
-    evaluatorVersion: versionString("1"),
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.ruling,
+    over: { claim: recordId({ marker: "ruled claim" }) },
+    verdict: "holds",
+    reason: "x".repeat(reasonLength),
+    reads: [],
   };
 }
 
@@ -99,7 +90,7 @@ describe("the programs a workspace's configuration admits for its runs", () => {
     repos.push(repo);
     await writeMainConfig(repo.ctx, JSON.stringify({ tools: ["pnpm", "make"] }));
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+    using opened = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
 
     expect(opened.tools).toEqual(["pnpm", "make"]);
   });
@@ -109,7 +100,9 @@ describe("the programs a workspace's configuration admits for its runs", () => {
     repos.push(repo);
     await writeMainConfig(repo.ctx, JSON.stringify({ tools: ["./scripts/test.sh"] }));
 
-    await expect(Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now })).rejects.toMatchObject({
+    await expect(
+      Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now }),
+    ).rejects.toMatchObject({
       reason: "workspace-incomplete",
       about: ["tools"],
     });
@@ -133,89 +126,57 @@ describe("the store enforces the payload bound its workspace configuration decla
 
   it("writes and reads back a record just under a low configured threshold", async () => {
     const repo = await freshRepo("threshold-under");
-    const under = caseRecord(50);
+    const under = rulingRecord(50);
     const size = canonicalBytes(under).byteLength;
     await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: size }));
 
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
-    const [id] = await store.putMany([{ kind: "case", value: under }]);
-    const readBack = await store.read(id!, "case");
+    const [id] = await store.putMany([{ kind: "ruling", value: under }]);
+    const readBack = await store.read(id!, "ruling");
     expect(readBack).toEqual(under);
   });
 
   it("refuses a record whose canonical bytes exceed a low configured threshold, naming the size and the threshold", async () => {
     const repo = await freshRepo("threshold-over");
-    const under = caseRecord(50);
+    const under = rulingRecord(50);
     const threshold = canonicalBytes(under).byteLength;
     await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: threshold }));
 
-    const over = caseRecord(51);
+    const over = rulingRecord(51);
     const overSize = canonicalBytes(over).byteLength;
 
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
     try {
-      await store.putMany([{ kind: "case", value: over }]);
+      await store.putMany([{ kind: "ruling", value: over }]);
       expect.unreachable();
     } catch (error) {
       const message = (error as Error).message;
-      expect(message).toContain("case");
+      expect(message).toContain("ruling");
       expect(message).toContain(String(overSize));
       expect(message).toContain(String(threshold));
     }
   });
 
-  it("the refused payload stored as a blob and referenced from a small record is accepted and reads back", async () => {
-    const repo = await freshRepo("threshold-blob-route");
-    const under = caseRecord(50);
-
-    // Admits the case record and the blob-referencing artifact, far below the oversized payload.
-    const threshold = 400;
-    await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: threshold }));
-
-    const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
-    const [caseId] = await store.putMany([{ kind: "case", value: under }]);
-
-    const over = caseRecord(2000);
-    const overBytes = canonicalBytes(over);
-    expect(overBytes.byteLength).toBeGreaterThan(threshold);
-    await expect(store.putMany([{ kind: "case", value: over }])).rejects.toThrow();
-
-    const blobRef = await blobStoreOf(repo.workspace).put(overBytes);
-
-    const artifact: ArtifactRecord = {
-      kind: "artifact",
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-      case: caseId!,
-      lifecycle: "drafted",
-      content: blobRef,
-      format: "markdown",
-      supersedes: [],
-    };
-    const [artifactId] = await store.putMany([{ kind: "artifact", value: artifact }]);
-    const readBack = await store.read(artifactId!, "artifact");
-    expect(readBack).toEqual(artifact);
-  });
-
   it("the threshold in force comes from the workspace's configuration, not the default", async () => {
     const repo = await freshRepo("threshold-configured-not-default");
-    const record = caseRecord(1000);
+    const record = rulingRecord(1000);
     const size = canonicalBytes(record).byteLength;
     expect(size).toBeLessThan(2 ** 20);
     await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: size - 1 }));
 
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
-    await expect(store.putMany([{ kind: "case", value: record }])).rejects.toThrow();
+    await expect(store.putMany([{ kind: "ruling", value: record }])).rejects.toThrow();
   });
 
   it("an opened workspace's writes hold to the threshold its configuration declared when it opened", async () => {
     const repo = await freshRepo("threshold-read-at-open");
-    const record = caseRecord(1000);
+    const record = rulingRecord(1000);
     const size = canonicalBytes(record).byteLength;
     await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: size - 1 }));
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+    using opened = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
     await writeMainConfig(repo.ctx, JSON.stringify({ [BLOB_THRESHOLD_CONFIG_KEY]: size }));
 
-    await expect(opened.store.putMany([{ kind: "case", value: record }])).rejects.toThrow(String(size - 1));
+    await expect(opened.store.putMany([{ kind: "ruling", value: record }])).rejects.toThrow(String(size - 1));
   });
 
   it("a workspace's fetches hold a body over its configured threshold on its blobs branch", async () => {
@@ -229,7 +190,12 @@ describe("the store enforces the payload bound its workspace configuration decla
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = server.address() as AddressInfo;
-      using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+      using opened = await Workspace.open({
+        core: FIXTURE_CORE,
+        dir: repo.workspace,
+        scope: repo.scope,
+        now: repo.now,
+      });
       const recipe = { locator: `http://127.0.0.1:${port}/body`, headers: [], names: [] };
 
       const { record } = await performFetch(recipe, {}, opened.fetchStore, { now: repo.now });
@@ -275,7 +241,7 @@ describe("scopeRefName narrows a scope name to a conservative character set befo
       expect(() => scopeRefName(malicious)).toThrow(InvalidScopeError);
 
       const store = new Store({ ctx: repo.ctx, scope: malicious, now: repo.now });
-      await expect(store.put("case", caseRecord(1))).rejects.toThrow(InvalidScopeError);
+      await expect(store.put("ruling", rulingRecord(1))).rejects.toThrow(InvalidScopeError);
 
       const { stdout } = await execa("git", ["--git-dir", repo.ctx.gitDir, "for-each-ref", "refs/heads/scope"]);
       expect(stdout.trim()).toBe("");
@@ -291,9 +257,9 @@ describe("scopeRefName narrows a scope name to a conservative character set befo
       expect(() => scopeRefName(escaping)).toThrow(InvalidScopeError);
 
       const before = await allEntriesUnder(repo.ctx.gitDir);
-      await expect(Workspace.open({ dir: repo.workspace, scope: escaping, now: repo.now })).rejects.toThrow(
-        InvalidScopeError,
-      );
+      await expect(
+        Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: escaping, now: repo.now }),
+      ).rejects.toThrow(InvalidScopeError);
       const after = await allEntriesUnder(repo.ctx.gitDir);
       expect(after).toEqual(before);
     } finally {
@@ -315,7 +281,7 @@ describe("a trust file that does not parse refuses an open as a workspace to fix
     const repo = await makeFixtureRepo(name);
     repos.push(repo);
     await writeTrustFile(repo.ctx, file, content);
-    return Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now }).then(
+    return Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now }).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -336,10 +302,10 @@ describe("a trust file that does not parse refuses an open as a workspace to fix
     expect((refusal as Error).message).toContain("fix or remove line 1 of roles on the trust branch");
   });
 
-  it("a signing level that is no level refuses an open naming the key and how to fix it", async () => {
-    const refusal = await refusedOpen("trust-signing-malformed", "config.json", JSON.stringify({ signing: "often" }));
+  it("a revoked-keys line naming no key refuses an open naming its line and how to fix it", async () => {
+    const refusal = await refusedOpen("trust-revoked-malformed", "revoked-keys", "alice\n");
 
-    expect(refusal).toMatchObject({ reason: "workspace-incomplete", about: ["signing"] });
-    expect((refusal as Error).message).toContain("fix or remove signing in config.json on the trust branch");
+    expect(refusal).toMatchObject({ reason: "workspace-incomplete", about: ["revoked-keys"] });
+    expect((refusal as Error).message).toContain("fix or remove line 1 of revoked-keys on the trust branch");
   });
 });

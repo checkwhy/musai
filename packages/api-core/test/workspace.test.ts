@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Admission, IndexDb, type IndexedContribution } from "@musai/fold";
+import { IndexDb, type IndexedContribution } from "@musai/fold";
 import type { EventPayload, RuleOutput } from "@musai/modules";
 import { installModule, readClaimTypeDeclarations } from "@musai/modules";
-import type { Audience, ClaimRecord, ContributionEntry, ModuleRecord, RecordId, RunRecipe } from "@musai/records";
+import type { ClaimRecord, ContributionEntry, ModuleRecord, RunRecipe } from "@musai/records";
 import {
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
@@ -14,26 +14,27 @@ import {
   recordPath,
   SlotRefusedError,
   slotFor,
-  TRIPLE_CLAIM_TYPE,
-  TRIPLE_DECLARATION,
   TrustFileError,
   versionString,
 } from "@musai/records";
-import { type CommitChanges, LOCAL_DIR, MUSAI_DIR, readTrustTip, Store, scopeIndexPath } from "@musai/store";
+import { type CommitChanges, LOCAL_DIR, MUSAI_DIR, Store, scopeIndexPath } from "@musai/store";
 import {
   blobStoreOf,
+  FIXTURE_CORE,
   type FixtureRepo,
   fixedClock,
+  fixtureCoreSlots,
   foldClosed,
   makeFixtureRepo,
   manifestWithContributions,
   ownConfigValue,
-  removeTrustFile,
+  TRIPLE_CLAIM_TYPE,
+  TRIPLE_DECLARATION,
+  vouchInstall,
   writeFixtureRecords,
   writeOwnConfig,
   writeTrustFile,
 } from "@musai/test-support";
-import { covers } from "@musai/trust";
 import { execa } from "execa";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { SubscriptionTrace } from "../src/context.js";
@@ -71,13 +72,32 @@ function claimOf(
 }
 
 describe("the claim types a workspace validates against", () => {
-  test("an opened workspace knows the base triple and nothing else", async () => {
+  test("an opened workspace knows its core's base type and nothing else", async () => {
     const repo = await makeFixtureRepo("workspace-open");
     cleanups.push(repo.cleanup);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+      core: FIXTURE_CORE,
+    });
 
     expect([...opened.claimTypes.keys()]).toEqual([TRIPLE_CLAIM_TYPE]);
+  });
+
+  test("a workspace opened under no core knows no claim type, and refuses to write a triple", async () => {
+    const repo = await makeFixtureRepo("workspace-open-coreless");
+    cleanups.push(repo.cleanup);
+
+    using opened = await Workspace.open({
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
+
+    expect(opened.claimTypes.size).toBe(0);
+    await expect(opened.put([{ kind: "claim", value: tripleClaim("unknown") }])).rejects.toThrow(TRIPLE_CLAIM_TYPE);
   });
 
   test("a repo made with one namespaced declaration opens a workspace whose claim types hold it, read back the same way the fold answers for an installed pack", async () => {
@@ -89,7 +109,12 @@ describe("the claim types a workspace validates against", () => {
     const repo = await makeFixtureRepo("workspace-declared-type", [declaration]);
     cleanups.push(repo.cleanup);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.claimTypes.get(declaration.type)).toEqual(declaration);
     const read = readClaimTypeDeclarations(opened.index);
@@ -101,7 +126,12 @@ describe("the claim types a workspace validates against", () => {
     const repo = await makeFixtureRepo("workspace-no-declarations");
     cleanups.push(repo.cleanup);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.index.installedModuleRecords()).toEqual([]);
   });
@@ -120,7 +150,12 @@ describe("the project layer's slot assignments a workspace carries", () => {
     const assigned = { "fixture.module/count": 3, "fixture.module/flag": true };
     await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ slots: assigned }));
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.projectSlots).toEqual(assigned);
   });
@@ -129,7 +164,12 @@ describe("the project layer's slot assignments a workspace carries", () => {
     const repo = await makeFixtureRepo("workspace-project-slots-none");
     cleanups.push(repo.cleanup);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.projectSlots).toEqual({});
   });
@@ -140,30 +180,8 @@ describe("the project layer's slot assignments a workspace carries", () => {
     await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ slots: "everything" }));
 
     await expect(
-      Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) }),
+      Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) }),
     ).rejects.toMatchObject({ reason: "workspace-incomplete", about: ["slots"] });
-  });
-});
-
-describe("the audiences a workspace reads from its trust branch", () => {
-  test("a fresh workspace's known covers peer, and peer does not cover known", async () => {
-    const repo = await makeFixtureRepo("workspace-audiences");
-    cleanups.push(repo.cleanup);
-
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
-
-    expect(covers(opened.audiences, "known", "peer")).toBe(true);
-    expect(covers(opened.audiences, "peer", "known")).toBe(false);
-  });
-
-  test("a workspace whose trust branch holds no audiences file declares no name", async () => {
-    const repo = await makeFixtureRepo("workspace-audiences-absent");
-    cleanups.push(repo.cleanup);
-    await removeTrustFile(repo.ctx, "audiences");
-
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
-
-    expect(opened.audiences.names.size).toBe(0);
   });
 });
 
@@ -177,7 +195,12 @@ describe("the project layer's declared names a workspace carries", () => {
       JSON.stringify({ declaredNames: { API_TOKEN: { secret: true }, LOG_LEVEL: { secret: false } } }),
     );
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.layerDeclarations).toEqual(
       new Map([
@@ -191,7 +214,12 @@ describe("the project layer's declared names a workspace carries", () => {
     const repo = await makeFixtureRepo("workspace-declared-names-none");
     cleanups.push(repo.cleanup);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.layerDeclarations).toEqual(new Map());
   });
@@ -202,6 +230,7 @@ describe("the project layer's declared names a workspace carries", () => {
     await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ declaredNames: { API_TOKEN: { secret: "yes" } } }));
 
     const refusal = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -235,7 +264,7 @@ async function installPack(
   const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
   using index = new IndexDb(":memory:");
   await index.fold(store);
-  await installModule(
+  const { moduleRecordId } = await installModule(
     name,
     versionString("1.0.0"),
     manifestWithContributions(contributions),
@@ -245,6 +274,7 @@ async function installPack(
     blobStoreOf(repo.workspace),
     index,
   );
+  await vouchInstall(store, moduleRecordId);
 }
 
 async function installSubscriber(repo: FixtureRepo, subscriptions: readonly ContributionEntry[]): Promise<void> {
@@ -299,6 +329,7 @@ async function openSubscribed(
   }
   const opened = repo.keep(
     await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(instant),
@@ -322,18 +353,6 @@ const PRINTING_RECIPE: RunRecipe = {
   isolation: "hygiene",
 };
 
-/** Fixture repositories install no core module, so this carries the resolution-age slot alone. */
-const RESOLUTION_AGE_PACK = "musai.core";
-
-const RESOLUTION_AGE_SLOT: ContributionEntry = {
-  kind: "slot",
-  id: `${RESOLUTION_AGE_PACK}/resolution-age`,
-  version: versionString("1"),
-  input: { layers: ["project", "preset", "booking"], hasDefault: true, default: 0 },
-  output: { type: "integer", minimum: 0 },
-  documentation: "d",
-};
-
 /** Run receipts minted writing one claim: one where the run was performed, none where reused. */
 async function runsPutByWriteAt(
   repo: FixtureRepo,
@@ -346,6 +365,7 @@ async function runsPutByWriteAt(
     scope: repo.scope,
     now: fixedClock(instant),
     subscriptionInvoker: invoker,
+    core: FIXTURE_CORE,
   });
   const put = vi.spyOn(opened.store, "put");
   await opened.put([{ kind: "claim", value: tripleClaim(subject) }]);
@@ -427,24 +447,6 @@ describe("a write through the workspace dispatches the events of the records it 
     expect(invocations.map((invocation) => (invocation.event.payload as { id: string }).id)).toEqual([id]);
   });
 
-  test("the first write a workspace folds dispatches the events of its own records", async () => {
-    const repo = await makeFixtureRepo("dispatch-first-write");
-    cleanups.push(repo.cleanup);
-    const { invocations, invoker } = recordingInvoker();
-    using opened = await Workspace.open({
-      dir: repo.workspace,
-      scope: repo.scope,
-      now: fixedClock(FIXED_INSTANT),
-      subscriptionInvoker: invoker,
-    });
-    await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
-    expect(opened.index.watermark()).toBeNull();
-
-    const [id] = await opened.put([{ kind: "claim", value: tripleClaim("first") }]);
-
-    expect(invocations.map((invocation) => (invocation.event.payload as { id: string }).id)).toEqual([id]);
-  });
-
   test("a workspace with no subscription installed reaches no invoker when it writes", async () => {
     const { opened } = await openSubscribed("dispatch-nothing-installed", [], unreachableInvoker);
     const eventsRead = vi.spyOn(opened.index, "eventsAfter");
@@ -512,6 +514,7 @@ describe("a write through the workspace dispatches the events of the records it 
     cleanups.push(repo.cleanup);
     await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -544,6 +547,7 @@ describe("a write through the workspace dispatches the events of the records it 
     cleanups.push(repo.cleanup);
     await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -576,6 +580,7 @@ describe("a write through the workspace dispatches the events of the records it 
       subscriptionOn(`${SUBSCRIBER}/on-claim-too`, "claim.put"),
     ]);
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -608,6 +613,7 @@ describe("a write through the workspace dispatches the events of the records it 
     ]);
     const handed: string[] = [];
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -640,6 +646,7 @@ describe("a write through the workspace dispatches the events of the records it 
       subscriptionOn(`${SUBSCRIBER}/on-claim-too`, "claim.put"),
     ]);
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -709,6 +716,7 @@ describe("a write through the workspace dispatches the events of the records it 
     await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
     await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ declaredNames: { LAYER_TOKEN: { secret: true } } }));
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -741,7 +749,8 @@ describe("a write through the workspace dispatches the events of the records it 
     }));
     const repo = await makeFixtureRepo("dispatch-resolution-age");
     cleanups.push(repo.cleanup);
-    await installPack(repo, RESOLUTION_AGE_PACK, [RESOLUTION_AGE_SLOT]);
+    // Fixture repositories install no core module, so this carries the resolution-age slot alone.
+    await installPack(repo, FIXTURE_CORE.module, fixtureCoreSlots(["resolutionAge"]));
     await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
 
     expect(await runsPutByWriteAt(repo, invoker, FIXED_INSTANT, "first")).toBe(1);
@@ -780,9 +789,11 @@ describe("a write through the workspace dispatches the events of the records it 
       bundle: recordId({ marker: "bundle-for-broken-pack" }),
       build: recordId({ marker: "build-for-broken-pack" }),
     };
-    await new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }).put("module", broken);
+    const landing = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await vouchInstall(landing, await landing.put("module", broken));
     await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: fixedClock(FIXED_INSTANT),
@@ -808,6 +819,7 @@ describe("a write through the workspace dispatches the events of the records it 
     const [held] = await writeFixtureRecords(repo, [{ kind: "claim", value: tripleClaim("already held") }]);
 
     using opened = await Workspace.open({
+      core: FIXTURE_CORE,
       dir: repo.workspace,
       scope: repo.scope,
       now: repo.now,
@@ -815,84 +827,6 @@ describe("a write through the workspace dispatches the events of the records it 
     });
 
     expect(opened.read(held!)).toEqual(tripleClaim("already held"));
-  });
-});
-
-/** Withholds whatever `hidden` names when it is judged. */
-async function withholding(author: Workspace, hidden: ReadonlySet<RecordId>): Promise<Admission> {
-  return {
-    digest: JSON.stringify([...hidden].sort()),
-    through: author.index.watermark(),
-    trust: author.matrix.commit,
-    trustTip: () => readTrustTip(author.ctx),
-    admits: ({ id }) => !hidden.has(id),
-    withholds: (id) => hidden.has(id),
-    verifies: () => false,
-    replaces: () => false,
-    judgedAgain: () => withholding(author, hidden),
-  };
-}
-
-/** Cleared to `writer`, withholding whatever `hidden` names each time the admission is judged. */
-async function openClearedSubscribed(
-  scope: string,
-  invoker: NonNullable<WorkspaceOptions["subscriptionInvoker"]>,
-  hidden: ReadonlySet<RecordId>,
-): Promise<Workspace> {
-  const repo = await makeFixtureRepo(scope);
-  cleanups.push(repo.cleanup);
-  await installSubscriber(repo, [subscriptionOn(`${SUBSCRIBER}/on-claim`, "claim.put")]);
-  await writeTrustFile(repo.ctx, "audiences", "writer\n");
-  return repo.keep(
-    await Workspace.open({
-      dir: repo.workspace,
-      scope: repo.scope,
-      now: fixedClock(FIXED_INSTANT),
-      subscriptionInvoker: invoker,
-      clearance: { audience: "writer" as Audience, admission: (author) => withholding(author, hidden) },
-    }),
-  );
-}
-
-describe("a write through a cleared workspace dispatches only what its fold admits", () => {
-  test("a record the cleared fold withholds raises no event, though the write landed it", async () => {
-    const { invocations, invoker } = recordingInvoker();
-    const withheld = tripleClaim("withheld");
-    const opened = await openClearedSubscribed("cleared-dispatch", invoker, new Set([recordId(withheld)]));
-
-    const [admitted] = await opened.put([
-      { kind: "claim", value: tripleClaim("admitted") },
-      { kind: "claim", value: withheld },
-    ]);
-
-    expect(invocations.map((invocation) => (invocation.event.payload as { id: string }).id)).toEqual([admitted]);
-  });
-
-  test("a write that moves what the clearance admits refolds the cleared fold and still dispatches its own records", async () => {
-    const { invocations, invoker } = recordingInvoker();
-    const hidden = new Set<RecordId>();
-    const opened = await openClearedSubscribed("cleared-refold", invoker, hidden);
-    const [first] = await opened.put([{ kind: "claim", value: tripleClaim("first") }]);
-
-    hidden.add(first!);
-    const [second] = await opened.put([{ kind: "claim", value: tripleClaim("second") }]);
-
-    expect(opened.index.holds(first!)).toBe(false);
-    expect(invocations.map((invocation) => (invocation.event.payload as { id: string }).id)).toEqual([first, second]);
-  });
-
-  test("a run a dispatch asks for where no station image is configured is refused to its subscription, and the write lands", async () => {
-    const { invoker } = recordingInvoker(() => ({
-      kind: "request",
-      needs: [{ kind: "run", recipe: PRINTING_RECIPE }],
-    }));
-    const opened = await openClearedSubscribed("cleared-dispatch-run", invoker, new Set());
-    const asks = tripleClaim("asks-for-a-run");
-
-    const [written] = await opened.put([{ kind: "claim", value: asks }]);
-
-    expect(opened.read(written!)).toEqual(asks);
-    expect(opened.index.eventsAfter()!.filter((row) => row.kind === "run.recorded")).toEqual([]);
   });
 });
 
@@ -910,7 +844,12 @@ describe("a write through the workspace folds itself", () => {
     const repo = await makeFixtureRepo("workspace-put-folds");
     cleanups.push(repo.cleanup);
     await installPack(repo, PACK, PACK_CONTRIBUTIONS);
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
     const claim = claimOf(opened.claimTypes.get(PACK_TYPE)!, { case: "put-then-read" }, "the finding put then read");
 
     const [id] = await opened.put([{ kind: "claim", value: claim }]);
@@ -925,7 +864,12 @@ describe("the claim types and dimensions an installed module contributes", () =>
     cleanups.push(repo.cleanup);
     await installPack(repo, PACK, PACK_CONTRIBUTIONS);
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     const declaration = opened.claimTypes.get(PACK_TYPE);
     expect(declaration?.identityDimensions).toEqual(["case"]);
@@ -945,7 +889,12 @@ describe("the claim types and dimensions an installed module contributes", () =>
   test("a workspace opened before the install sees neither, and one opened after sees both", async () => {
     const repo = await makeFixtureRepo("contributed-read-at-open");
     cleanups.push(repo.cleanup);
-    const options: WorkspaceOptions = { dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) };
+    const options: WorkspaceOptions = {
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    };
     using before = await Workspace.open(options);
 
     await installPack(repo, PACK, PACK_CONTRIBUTIONS);
@@ -1001,7 +950,9 @@ describe("a scope's name cannot collide with what the workspace keeps", () => {
       }
       const before = await contentsOf(entry);
 
-      (await Workspace.open({ dir: repo.workspace, scope: name, now: fixedClock(FIXED_INSTANT) })).close();
+      (
+        await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: name, now: fixedClock(FIXED_INSTANT) })
+      ).close();
 
       expect((await stat(join(localDir, "scopes", name, "index.sqlite"))).isFile()).toBe(true);
       expect(await contentsOf(entry)).toEqual(before);
@@ -1013,7 +964,9 @@ describe("a scope's name cannot collide with what the workspace keeps", () => {
     cleanups.push(repo.cleanup);
     const scopesDir = join(repo.ctx.gitDir, LOCAL_DIR, "scopes");
 
-    (await Workspace.open({ dir: repo.workspace, scope: "scopes", now: fixedClock(FIXED_INSTANT) })).close();
+    (
+      await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: "scopes", now: fixedClock(FIXED_INSTANT) })
+    ).close();
 
     expect(await readdir(scopesDir)).toEqual(["scopes"]);
     expect((await stat(join(scopesDir, "scopes", "index.sqlite"))).isFile()).toBe(true);
@@ -1030,7 +983,12 @@ describe("a scope's name cannot collide with what the workspace keeps", () => {
     const beside = await readFile(join(besideDir, "index.sqlite"));
     expect(await readdir(localDir)).not.toContain("scopes");
 
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.read(id!)).toEqual(tripleClaim("written before"));
     expect((await stat(scopeIndexPath(repo.ctx.gitDir, repo.scope))).isFile()).toBe(true);
@@ -1045,7 +1003,7 @@ async function temporaryDirectory(prefix: string): Promise<string> {
 }
 
 async function refusalOfOpen(dir: string): Promise<unknown> {
-  return Workspace.open({ dir, scope: "default", now: fixedClock(FIXED_INSTANT) }).then(
+  return Workspace.open({ core: FIXTURE_CORE, dir, scope: "default", now: fixedClock(FIXED_INSTANT) }).then(
     () => undefined,
     (error: unknown) => error,
   );
@@ -1062,7 +1020,12 @@ describe("a workspace that arrives without local/, and a directory holding none"
     expect(await readdir(gitDir)).not.toContain(LOCAL_DIR);
     expect(await ownConfigValue(gitDir, "gc.auto")).toBeNull();
 
-    using opened = await Workspace.open({ dir: clone, scope: repo.scope, now: fixedClock(FIXED_INSTANT) });
+    using opened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: clone,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    });
 
     expect(opened.read(id!)).toEqual(tripleClaim("written before the clone"));
     expect((await stat(scopeIndexPath(gitDir, repo.scope))).isFile()).toBe(true);
@@ -1075,7 +1038,14 @@ describe("a workspace that arrives without local/, and a directory holding none"
     cleanups.push(repo.cleanup);
     await writeOwnConfig(repo.ctx.gitDir, ["--unset", "gc.auto"]);
 
-    (await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) })).close();
+    (
+      await Workspace.open({
+        core: FIXTURE_CORE,
+        dir: repo.workspace,
+        scope: repo.scope,
+        now: fixedClock(FIXED_INSTANT),
+      })
+    ).close();
 
     expect(await ownConfigValue(repo.ctx.gitDir, "gc.auto")).toBeNull();
   });

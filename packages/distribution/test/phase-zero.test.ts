@@ -16,8 +16,16 @@ import {
   slotFor,
 } from "@musai/records";
 import { initWorkspace, Store } from "@musai/store";
-import { blobStoreOf, declareClaimTypes, fixedClock, foldedIndex } from "@musai/test-support";
+import {
+  blobStoreOf,
+  declareClaimTypes,
+  fixedClock,
+  foldedIndex,
+  placeWorkspaceKey,
+  vouchInstall,
+} from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { claimStatus } from "../src/ops/claim.js";
 
 /** A stand-in for loom's phase 0: beats rest on atoms a holder holds, read through record needs. */
@@ -60,7 +68,7 @@ describe("loom's phase 0 loop, on a fixture world musai owns", () => {
   const beats = new Map<string, ClaimRecord>();
 
   function ctx(mode: OperationContext["mode"] = "perform"): OperationContext {
-    return { workspace, scope, now, mode };
+    return { core: MUSAI_CORE, workspace, scope, now, mode };
   }
 
   async function evaluationOf(holder: string): Promise<{ id: RecordId; run: ComputedRunRecord }> {
@@ -77,11 +85,13 @@ describe("loom's phase 0 loop, on a fixture world musai owns", () => {
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-phase-zero-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: claimTypesFrom([ATOM, BEAT]) });
     await declareClaimTypes(store, [ATOM, BEAT]);
     for (const dir of [CORE_MODULE_DIR, ATOMS_MODULE_DIR]) {
       using folded = await foldedIndex(store);
-      await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now });
+      const { moduleRecordId } = await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now });
+      await vouchInstall(store, moduleRecordId);
     }
     for (const [key, record] of [
       ["ada-sword", atom("ada", "sword")],
@@ -123,7 +133,7 @@ describe("loom's phase 0 loop, on a fixture world musai owns", () => {
     const sword = (await store.read(swordId, "claim")) as ClaimRecord;
     await store.putMany([{ kind: "claim", value: { ...atom("ada", "sword", "lost"), supersedes: [swordId] } }]);
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     const evaluation = await evaluationOf("ada");
     expect(opened.index.readersOf(`slot:${sword.slot}`).map((read) => read.reader)).toContain(evaluation.id);
     expect(opened.index.reachOf(`slot:${sword.slot}`).map((read) => read.reader)).toEqual([evaluation.id]);

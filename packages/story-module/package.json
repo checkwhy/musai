@@ -1,0 +1,15 @@
+{
+  "name": "musai.story",
+  "description": "A story's things over a world, as a Stave vocabulary: events and who is there, secrets and who they reach, lies and who believes them, wants left open.",
+  "version": "1",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@musai/packs": "workspace:*",
+    "musai.world": "workspace:*"
+  }
+}

@@ -18,9 +18,18 @@ import {
   slotFor,
 } from "@musai/records";
 import { initWorkspace, Store } from "@musai/store";
-import { blobStoreOf, declareClaimTypes, fixedClock, foldedIndex, rewriteBlob } from "@musai/test-support";
+import {
+  blobStoreOf,
+  declareClaimTypes,
+  fixedClock,
+  foldedIndex,
+  placeWorkspaceKey,
+  rewriteBlob,
+  vouchInstall,
+} from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { labelledClaim } from "../src/claim.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { evaluationRecipe, mintEvaluation } from "../src/evaluation.js";
 import { claimStatus } from "../src/ops/claim.js";
 
@@ -82,11 +91,14 @@ describe("a performed evaluation is a run naming what its rule was handed", () =
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-evaluation-run-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
     for (const dir of [CORE_MODULE_DIR, RECORD_NEED_MODULE_DIR]) {
       using folded = await foldedIndex(store);
-      await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now });
+      await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now }).then(({ moduleRecordId }) =>
+        vouchInstall(store, moduleRecordId),
+      );
     }
   }, 120_000);
 
@@ -95,7 +107,7 @@ describe("a performed evaluation is a run naming what its rule was handed", () =
   });
 
   function ctx(): OperationContext {
-    return { workspace, scope, now };
+    return { core: MUSAI_CORE, workspace, scope, now };
   }
 
   async function evaluations(): Promise<{ id: RecordId; run: ComputedRunRecord }[]> {
@@ -177,9 +189,10 @@ describe("a performed evaluation is a run naming what its rule was handed", () =
       reason: null,
     });
 
-    // A moving clock, so the other check spawns a receipt of its own rather than the same bytes.
-    await runHandler(claimStatus, { claim: slotOf("shares-the-recipe") }, { ...ctx(), now: clockFromEnvironment() });
-    const read = await runHandler(claimStatus, { claim: slotOf("receipt-landed") }, { ...ctx(), mode: "plan" });
+    // A moving clock, so the other check spawns a receipt of its own and the read comes after it.
+    const moving = { ...ctx(), now: clockFromEnvironment() };
+    await runHandler(claimStatus, { claim: slotOf("shares-the-recipe") }, moving);
+    const read = await runHandler(claimStatus, { claim: slotOf("receipt-landed") }, { ...moving, mode: "plan" });
 
     expect(read).toMatchObject({
       label: "open",
@@ -202,7 +215,7 @@ describe("a performed evaluation is a run naming what its rule was handed", () =
     await store.putMany([{ kind: "claim", value: claim("recorded", { [DECLARATIVE]: exitsCleanly() }) }]);
     const before = (await evaluations()).length;
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     await labelledClaim(opened, slotOf("recorded"), "recorded");
 
     expect((await evaluations()).length).toBe(before);
@@ -281,16 +294,23 @@ describe("a performed evaluation is a run naming what its rule was handed", () =
   test("an evaluation returning to an earlier verdict supersedes the latest and reads as latest", async () => {
     await store.putMany([{ kind: "claim", value: claim("flips", { [DECLARATIVE]: exitsCleanly() }) }]);
     using held = new DisposableStack();
-    const opened = async () => held.use(await openWorkspace({ workspace, scope, now }));
+    const opened = async () => held.use(await openWorkspace({ core: MUSAI_CORE, workspace, scope, now }));
     const contribution = (await opened()).index.contributionById(DECLARATIVE)!;
-    const recipe = evaluationRecipe(contribution, slotOf("flips"), undefined);
+    const recipe = evaluationRecipe(contribution, slotOf("flips"));
     const verdicts = ["holds", "fails", "holds"] as const;
 
     const ids: (RecordId | null)[] = [];
     for (const label of verdicts) {
       const current = await opened();
       ids.push(
-        await mintEvaluation(current, current.store.held(), recipe, [], { kind: "verdict", label, reason: label }),
+        await mintEvaluation(
+          current,
+          current.store.held(),
+          recipe,
+          [],
+          { kind: "verdict", label, reason: label },
+          null,
+        ),
       );
     }
 
@@ -310,11 +330,14 @@ describe("a claim read without performing answers from an evaluation nothing has
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-evaluation-recorded-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
     for (const dir of [CORE_MODULE_DIR, RECORD_NEED_MODULE_DIR]) {
       using folded = await foldedIndex(store);
-      await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now });
+      await buildModule(dir, store, { blobs: blobStoreOf(workspace), index: folded, now }).then(({ moduleRecordId }) =>
+        vouchInstall(store, moduleRecordId),
+      );
     }
   }, 120_000);
 
@@ -325,9 +348,13 @@ describe("a claim read without performing answers from an evaluation nothing has
   test("keeps its status with no rule invoked, though the rule's bundle can no longer be read", async () => {
     const [cited] = await store.putMany([{ kind: "claim", value: claim("stays-put") }]);
     await store.putMany([{ kind: "claim", value: claim("rests-on-it", { [RECORD_NEED_RULE]: cited! }) }]);
-    const performed = await runHandler(claimStatus, { claim: slotOf("rests-on-it") }, { workspace, scope, now });
+    const performed = await runHandler(
+      claimStatus,
+      { claim: slotOf("rests-on-it") },
+      { core: MUSAI_CORE, workspace, scope, now },
+    );
     expect(performed.label).toBe("holds");
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     const contribution = opened.index.contributionById(RECORD_NEED_RULE)!;
     const module = opened.read(contribution.moduleRecord) as ModuleRecord;
 
@@ -335,7 +362,7 @@ describe("a claim read without performing answers from an evaluation nothing has
     const read = await runHandler(
       claimStatus,
       { claim: slotOf("rests-on-it") },
-      { workspace, scope, now, mode: "plan" },
+      { core: MUSAI_CORE, workspace, scope, now, mode: "plan" },
     );
 
     expect(read).toMatchObject({ label: "holds", reason: null });

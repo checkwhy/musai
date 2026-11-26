@@ -28,6 +28,44 @@ interface MaskedSource {
   readonly interpolations: readonly number[];
 }
 
+const REGEX_PRECEDERS = new Set("(,=:[!&|?{};+-*%<>~^");
+const REGEX_KEYWORDS = /\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw)$/;
+
+/** The offset just past the regex literal opening at `start`, or undefined where `/` divides; a
+ * quote inside a regex would otherwise invert the masking of every literal after it. */
+function regexLiteralEnd(source: string, start: number, masked: readonly string[]): number | undefined {
+  let k = masked.length - 1;
+  while (k >= 0 && /\s/.test(masked[k]!)) {
+    k--;
+  }
+  const before = masked.slice(Math.max(0, k - 9), k + 1).join("");
+  const last = before.at(-1);
+  const opens =
+    last === undefined ||
+    (REGEX_PRECEDERS.has(last) && !before.endsWith("++") && !before.endsWith("--")) ||
+    REGEX_KEYWORDS.test(before);
+  if (!opens) {
+    return undefined;
+  }
+  let inClass = false;
+  for (let i = start + 1; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === "\n") {
+      return undefined;
+    }
+    if (ch === "\\") {
+      i++;
+    } else if (ch === "[") {
+      inClass = true;
+    } else if (ch === "]") {
+      inClass = false;
+    } else if (ch === "/" && !inClass) {
+      return i + 1;
+    }
+  }
+  return undefined;
+}
+
 /** The source with comments and literal contents blanked in place, so a specifier in prose is not
  * read as a dependency. An interpolation is blanked too, and reported by offset. */
 function maskCommentsAndLiterals(source: string): MaskedSource {
@@ -57,6 +95,18 @@ function maskCommentsAndLiterals(source: string): MaskedSource {
         i += 2;
       }
       continue;
+    }
+    if (ch === "/") {
+      const end = regexLiteralEnd(source, i, out);
+      if (end !== undefined) {
+        out.push("/");
+        for (let j = i + 1; j < end - 1; j++) {
+          out.push("x");
+        }
+        out.push("/");
+        i = end;
+        continue;
+      }
     }
     if (ch === "'" || ch === '"' || ch === "`") {
       const quote = ch;

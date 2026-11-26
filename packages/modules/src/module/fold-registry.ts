@@ -1,5 +1,6 @@
 import type { IndexDb, IndexedContribution } from "@musai/fold";
 import {
+  type ContributedRecordInput,
   type DeclaredFoldRefusal,
   type DeclaredFoldTable,
   type DeclaredFoldTables,
@@ -12,7 +13,6 @@ import {
   type FoldTable,
   type FoldTables,
   type IndexCapability,
-  type IndexedRecordInput,
   isIndexCapability,
   isSafeSqlIdentifier,
   KERNEL_INDEX_TABLES,
@@ -23,7 +23,7 @@ import type { ContributionEntry, ModuleRecord } from "@musai/records";
 import { isKernelError, isPlainObject, KernelError } from "@musai/records";
 import type { BlobStore } from "@musai/store";
 import { ENVELOPE_PROTOCOL, type EnvelopeRequest, type ErrorCode, kernelPoint } from "../rule/envelope.js";
-import { firstAvailableHost, type HostDescriptor, type ModuleHost } from "./hosts.js";
+import type { HostFactory, ModuleHost } from "./hosts.js";
 
 /** Raised when a `fold` contribution cannot become a table the workspace's engine serves. */
 export class FoldRefusedError extends KernelError {
@@ -322,23 +322,19 @@ async function bundlePathOf(index: IndexDb, blobs: BlobStore, table: FoldTable):
 }
 
 /** One extension per table, each module loaded once per pass rather than once per record. A
- * table this machine cannot run gets none and waits for a pass that can. */
+ * table whose bundle cannot load gets none and waits for a pass that can. */
 export async function foldExtensionsFrom(
   tables: readonly FoldTable[],
   index: IndexDb,
   blobs: BlobStore,
-  hosts: readonly HostDescriptor[],
+  makeHost: HostFactory,
 ): Promise<LoadedFoldExtensions> {
   if (tables.length === 0) {
     return { extensions: [], close: async () => {} };
   }
-  const descriptor = await firstAvailableHost(hosts);
-  if (descriptor === undefined) {
-    return { extensions: [], close: async () => {} };
-  }
   const point = kernelPoint("fold")!;
   const entries = new Map(index.contributionsOf("fold").map((row) => [row.entry.id, row.entry]));
-  const host: ModuleHost = descriptor.create();
+  const host: ModuleHost = makeHost();
   const loaded = new Map<string, { handle: unknown } | null>();
   const extensions: FoldExtension[] = [];
   try {
@@ -358,7 +354,7 @@ export async function foldExtensionsFrom(
       }
       extensions.push({
         table,
-        rows: async (record: IndexedRecordInput) => {
+        rows: async (record: ContributedRecordInput) => {
           const request: EnvelopeRequest = {
             protocol: ENVELOPE_PROTOCOL,
             contribution: entry.kind,

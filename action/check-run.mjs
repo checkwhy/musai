@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -46,12 +47,15 @@ export async function postCheckRun(
 
 /** @param {string[]} args @param {string} cwd @returns {Promise<Rendered>} */
 async function musai(args, cwd) {
-  const { stdout } = await run("musai", [...args, "--json"], { cwd, maxBuffer: 64 * 1024 * 1024 });
+  const { stdout } = await run("musai", [...args, "--workspace", resolve(cwd), "--json"], {
+    cwd,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   return JSON.parse(stdout);
 }
 
 /** @param {string[]} names */
-function required(names) {
+export function requiredEnvironment(names) {
   const unset = names.filter((name) => !process.env[name]);
   if (unset.length > 0) {
     throw new Error(`refusing to post a Check Run: ${unset.join(", ")} unset`);
@@ -61,10 +65,10 @@ function required(names) {
 
 /** Each claim re-checked here first, so the Check Run reads this commit's tree, not the receipts'. */
 async function main() {
-  const [token, repository, headSha] = required(["GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA"]);
+  const [token, repository, headSha] = requiredEnvironment(["GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA"]);
   const cwd = process.env.WORKSPACE ?? ".";
   for (const claim of (await musai(["render"], cwd)).claims) {
-    await run("musai", ["status", claim.short], { cwd }).catch(() => undefined);
+    await run("musai", ["status", claim.short, "--workspace", resolve(cwd)], { cwd }).catch(() => undefined);
   }
   const checkRun = checkRunOf(await musai(["render"], cwd), headSha);
   await postCheckRun(checkRun, {

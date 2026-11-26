@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { CURRENT_SCHEMA_VERSIONS, recordId, sidecarPath, timestamp } from "@musai/records";
-import { gitLsTree, gitRevParse, Store, scopeRefName } from "@musai/store";
+import { gitLsTree, gitRevParse, readTrustTip, Store, scopeRefName } from "@musai/store";
 import { type FixtureRepo, generateTestKey, makeFixtureRepo, type TestKey } from "@musai/test-support";
 import { mintAttestation, signAttestation } from "@musai/trust";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -29,6 +29,7 @@ describe("an attestation and its signature land in one commit", () => {
       via: "signature",
       purpose: "asserted",
       at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: await readTrustTip(repo.ctx),
     });
     const signature = await signAttestation({ attestation, keyPath: key.keyPath });
 
@@ -52,6 +53,7 @@ describe("an attestation and its signature land in one commit", () => {
       via: "model",
       purpose: "asserted",
       at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: await readTrustTip(repo.ctx),
     });
     await store.putMany([{ kind: "attestation", value: attestation.record }]);
     expect(await store.readSidecar(attestation.id)).toBeNull();

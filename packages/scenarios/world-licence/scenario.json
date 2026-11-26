@@ -1,0 +1,671 @@
+{
+  "steps": [
+    {
+      "id": "init-keeper",
+      "args": ["init", "$WORKSPACE"],
+      "key": "keeper"
+    },
+    {
+      "id": "build-keeper",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "signers-keeper",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "roles-keeper",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-keeper",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "init-vault",
+      "args": ["init", "$WORKSPACE-vault", "--workspace", "$WORKSPACE-vault"],
+      "key": "planner"
+    },
+    {
+      "id": "build-vault",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "signers-vault",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-vault"
+      }
+    },
+    {
+      "id": "roles-vault",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-vault",
+        "workspace": "$WORKSPACE-vault"
+      }
+    },
+    {
+      "id": "init-ines",
+      "args": ["init", "$WORKSPACE-ines", "--workspace", "$WORKSPACE-ines"],
+      "key": "ines"
+    },
+    {
+      "id": "build-ines",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "signers-ines",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-ines"
+      }
+    },
+    {
+      "id": "roles-ines",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-ines",
+        "workspace": "$WORKSPACE-ines"
+      }
+    },
+    {
+      "id": "init-odo",
+      "args": ["init", "$WORKSPACE-odo", "--workspace", "$WORKSPACE-odo"],
+      "key": "odo"
+    },
+    {
+      "id": "build-odo",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-odo"
+      ]
+    },
+    {
+      "id": "signers-odo",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-odo"
+      }
+    },
+    {
+      "id": "roles-odo",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-odo",
+        "workspace": "$WORKSPACE-odo"
+      }
+    },
+    {
+      "id": "winter",
+      "args": ["musai.world", "moment", "--world", "saltmere", "--name", "winter"]
+    },
+    {
+      "id": "thaw",
+      "args": ["musai.world", "moment", "--world", "saltmere", "--name", "thaw", "--after", "winter"]
+    },
+    {
+      "id": "regatta",
+      "args": ["musai.world", "moment", "--world", "saltmere", "--name", "regatta", "--after", "thaw"]
+    },
+    {
+      "id": "eyes-fixed",
+      "args": ["musai.world", "predicate", "--world", "saltmere", "--name", "eyes", "--kind", "fixed"]
+    },
+    {
+      "id": "warden",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "saltmere",
+        "--subject",
+        "lighthouse",
+        "--predicate",
+        "warden",
+        "--value",
+        "Orla Brisk",
+        "--at",
+        "winter"
+      ]
+    },
+    {
+      "id": "orla-eyes",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "saltmere",
+        "--subject",
+        "orla",
+        "--predicate",
+        "eyes",
+        "--value",
+        "grey",
+        "--at",
+        "winter"
+      ]
+    },
+    {
+      "id": "gannet-route",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "saltmere",
+        "--subject",
+        "the-gannet",
+        "--predicate",
+        "route",
+        "--value",
+        "Saltmere to Port Ash",
+        "--at",
+        "winter"
+      ]
+    },
+    {
+      "id": "gannet-captain",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "saltmere",
+        "--subject",
+        "the-gannet",
+        "--predicate",
+        "captain",
+        "--value",
+        "Hob Tarrant",
+        "--at",
+        "winter"
+      ]
+    },
+    {
+      "id": "land-lamp",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "saltmere",
+        "--name",
+        "the-lamp",
+        "--at",
+        "thaw",
+        "--order",
+        "1/1",
+        "--reads",
+        "orla",
+        "--states",
+        "{\"sentence\": \"Orla climbed the lighthouse stair, her grey eyes on the swell.\", \"subject\": \"orla\", \"predicate\": \"eyes\", \"value\": \"grey\"}"
+      ]
+    },
+    {
+      "id": "reserve-fate",
+      "args": [
+        "musai.world",
+        "reserve",
+        "--world",
+        "saltmere",
+        "--slot",
+        "orla/fate",
+        "--from",
+        "regatta",
+        "--note",
+        "what becomes of Orla after the regatta is held for the next season"
+      ]
+    },
+    {
+      "id": "reserve-bell",
+      "args": [
+        "musai.world",
+        "reserve",
+        "--world",
+        "saltmere",
+        "--slot",
+        "the-drowned-bell",
+        "--note",
+        "not licensed for use outside the main series"
+      ]
+    },
+    {
+      "id": "vault-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-vault"]
+    },
+    {
+      "id": "plans-fork",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "plans",
+        "--base",
+        "saltmere",
+        "--question",
+        "the next season, unannounced",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "plan-fate",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "plans",
+        "--subject",
+        "orla",
+        "--predicate",
+        "fate",
+        "--value",
+        "lost at sea",
+        "--at",
+        "regatta",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "plan-hob",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "plans",
+        "--subject",
+        "hob",
+        "--predicate",
+        "allegiance",
+        "--value",
+        "the smugglers",
+        "--at",
+        "thaw",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "ines-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-ines"]
+    },
+    {
+      "id": "odo-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-odo"]
+    },
+    {
+      "id": "ines-reserves",
+      "args": ["musai.world", "reserve", "--world", "saltmere", "--slot", "wren", "--workspace", "$WORKSPACE-ines"],
+      "exit": 5
+    },
+    {
+      "id": "ines-forks",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "ines-tidebook",
+        "--base",
+        "saltmere",
+        "--question",
+        "a winter novel: Orla takes an apprentice",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "ines-mentor",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ines-tidebook",
+        "--subject",
+        "wren",
+        "--predicate",
+        "mentor",
+        "--value",
+        "Orla Brisk",
+        "--at",
+        "thaw",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "ines-hob",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ines-tidebook",
+        "--subject",
+        "hob",
+        "--predicate",
+        "allegiance",
+        "--value",
+        "the harbour watch",
+        "--at",
+        "thaw",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "ines-fate",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ines-tidebook",
+        "--subject",
+        "orla",
+        "--predicate",
+        "fate",
+        "--value",
+        "retires to the mainland",
+        "--at",
+        "regatta",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "ines-scene",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "ines-tidebook",
+        "--name",
+        "the-apprentice",
+        "--at",
+        "thaw",
+        "--order",
+        "2/1",
+        "--reads",
+        "orla",
+        "--states",
+        "{\"sentence\": \"Wren watched Orla's green eyes narrow at the swell.\", \"subject\": \"orla\", \"predicate\": \"eyes\", \"value\": \"green\"}",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "odo-forks",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "odo-regatta",
+        "--base",
+        "saltmere",
+        "--question",
+        "a regatta game for the summer",
+        "--workspace",
+        "$WORKSPACE-odo"
+      ]
+    },
+    {
+      "id": "odo-route",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "odo-regatta",
+        "--subject",
+        "the-gannet",
+        "--predicate",
+        "route",
+        "--value",
+        "Saltmere to the Skerries",
+        "--at",
+        "thaw",
+        "--workspace",
+        "$WORKSPACE-odo"
+      ]
+    },
+    {
+      "id": "odo-prize",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "odo-regatta",
+        "--subject",
+        "regatta",
+        "--predicate",
+        "prize",
+        "--value",
+        "a silver oar",
+        "--at",
+        "regatta",
+        "--workspace",
+        "$WORKSPACE-odo"
+      ]
+    },
+    {
+      "id": "odo-bell",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "odo-regatta",
+        "--subject",
+        "the-drowned-bell",
+        "--predicate",
+        "location",
+        "--value",
+        "under the pier",
+        "--at",
+        "regatta",
+        "--workspace",
+        "$WORKSPACE-odo"
+      ]
+    },
+    {
+      "id": "ines-refetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-ines"]
+    },
+    {
+      "id": "ines-report",
+      "args": ["musai.world", "review", "--world", "ines-tidebook", "--report", "--workspace", "$WORKSPACE-ines"]
+    },
+    {
+      "id": "vault-fetches-ines",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ines/.musai", "--workspace", "$WORKSPACE-vault"]
+    },
+    {
+      "id": "vault-fetches-odo",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-odo/.musai", "--workspace", "$WORKSPACE-vault"]
+    },
+    {
+      "id": "vault-refetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-vault"]
+    },
+    {
+      "id": "owner-report-ines",
+      "args": [
+        "musai.world",
+        "review",
+        "--world",
+        "ines-tidebook",
+        "--plans",
+        "plans",
+        "--report",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "owner-review-ines",
+      "args": [
+        "musai.world",
+        "review",
+        "--world",
+        "ines-tidebook",
+        "--plans",
+        "plans",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "owner-report-odo",
+      "args": [
+        "musai.world",
+        "review",
+        "--world",
+        "odo-regatta",
+        "--plans",
+        "plans",
+        "--report",
+        "--workspace",
+        "$WORKSPACE-vault"
+      ]
+    },
+    {
+      "id": "keeper-fetches-ines",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ines/.musai"]
+    },
+    {
+      "id": "keeper-fetches-odo",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-odo/.musai"]
+    },
+    {
+      "id": "merge-odo-refused",
+      "args": ["musai.world", "merge", "--world", "saltmere", "--branch", "odo-regatta"],
+      "exit": 2
+    },
+    {
+      "id": "merge-odo-loose",
+      "args": [
+        "musai.world",
+        "merge",
+        "--world",
+        "saltmere",
+        "--branch",
+        "odo-regatta",
+        "--yield",
+        "the-gannet/route",
+        "--allow",
+        "orla/fate"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "merge-odo",
+      "args": [
+        "musai.world",
+        "merge",
+        "--world",
+        "saltmere",
+        "--branch",
+        "odo-regatta",
+        "--yield",
+        "the-gannet/route",
+        "--yield",
+        "the-drowned-bell"
+      ]
+    },
+    {
+      "id": "ines-relands",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "ines-tidebook",
+        "--name",
+        "the-apprentice",
+        "--at",
+        "thaw",
+        "--order",
+        "2/1",
+        "--reads",
+        "orla",
+        "--states",
+        "{\"sentence\": \"Wren watched Orla's grey eyes narrow at the swell.\", \"subject\": \"orla\", \"predicate\": \"eyes\", \"value\": \"grey\"}",
+        "--workspace",
+        "$WORKSPACE-ines"
+      ]
+    },
+    {
+      "id": "keeper-refetches-ines",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ines/.musai"]
+    },
+    {
+      "id": "review-ines-leaving",
+      "args": [
+        "musai.world",
+        "review",
+        "--world",
+        "ines-tidebook",
+        "--yield",
+        "orla/fate",
+        "--yield",
+        "hob/allegiance",
+        "--report"
+      ]
+    },
+    {
+      "id": "merge-ines",
+      "args": [
+        "musai.world",
+        "merge",
+        "--world",
+        "saltmere",
+        "--branch",
+        "ines-tidebook",
+        "--yield",
+        "orla/fate",
+        "--yield",
+        "hob/allegiance"
+      ]
+    },
+    {
+      "id": "canon-after",
+      "args": ["musai.world", "at", "--world", "saltmere", "--at", "regatta"]
+    },
+    {
+      "id": "lift-bell",
+      "args": ["musai.world", "reserve", "--world", "saltmere", "--slot", "the-drowned-bell", "--lift"]
+    },
+    {
+      "id": "lift-none",
+      "args": ["musai.world", "reserve", "--world", "saltmere", "--slot", "the-drowned-bell", "--lift"],
+      "exit": 2
+    }
+  ],
+  "replay": ["canon-after", "owner-review-ines"],
+  "holds": []
+}

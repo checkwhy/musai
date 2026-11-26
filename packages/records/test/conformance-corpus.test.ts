@@ -7,17 +7,20 @@ import {
   classifyPath,
   conformanceFiles,
   frozenCorpus,
+  INVARIANCE_CLAIM_TYPE,
   idShapedStrings,
+  readingRecords,
 } from "../scripts/conformance.js";
 import {
+  CURRENT_SCHEMA_VERSIONS,
   canonicalBytes,
   claimTypesFrom,
+  parseSubject,
   RECORD_KINDS,
   REFERENCE_TABLE,
   type RecordKind,
   rawId,
   recordId,
-  referencesOf,
   validateRecord,
 } from "../src/index.js";
 
@@ -61,17 +64,32 @@ function maximalRecords(): Record<string, unknown>[] {
   for (const { value } of recordFilesUnder(FIXTURE_DIR)) {
     byKind.set(value["kind"] as string, value);
   }
+  // The corpus's records stand in for kinds the fixture lacks, and a ruling is written here.
+  for (const { record } of readingRecords()) {
+    if (!byKind.has(record["kind"] as string)) {
+      byKind.set(record["kind"] as string, record);
+    }
+  }
+  byKind.set("ruling", {
+    kind: "ruling",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.ruling,
+    supersedes: [],
+    over: { claim: ID_A },
+    verdict: "holds",
+    reason: "the run reflects the fix",
+    reads: [ID_B],
+  });
   const edge = { run: ID_A, selector: { module: "m", parser: "p", version: "1", key: "k" }, item: ID_B };
   const fill: Record<RecordKind, (record: Record<string, unknown>) => Record<string, unknown>> = {
     claim: (record) => ({ ...record, evidence: [edge], supersedes: [ID_A] }),
-    argument: (record) => ({ ...record, evidence: [edge], premises: [ID_A], supersedes: [ID_B] }),
     run: (record) => ({ ...record, supersedes: [ID_A] }),
     ruling: (record) => ({ ...record, supersedes: [ID_A] }),
     rule: (record) => ({ ...record, supersedes: [ID_A] }),
-    case: (record) => ({ ...record, claims: [ID_A, ID_B], supersedes: [ID_A] }),
-    artifact: (record) => ({ ...record, supersedes: [ID_A] }),
     attestation: (record) => ({ ...record, principal: `key:SHA256:${"k".repeat(43)}`, supersedes: [ID_A] }),
     module: (record) => ({ ...record, bundle: ID_A, build: ID_B, supersedes: [ID_A] }),
+    reading: (record) => ({ ...record, value: { digest: ID_B }, supersedes: [ID_A] }),
+    refusal: (record) => ({ ...record, supersedes: [ID_A] }),
+    adoption: (record) => ({ ...record, supersedes: [ID_A] }),
   };
   return RECORD_KINDS.map((kind) => {
     const current = validateRecord(byKind.get(kind), { unregisteredClaimTypes: "admit", claimTypes: new Map() });
@@ -119,6 +137,31 @@ describe("the conformance corpus", () => {
     }
   });
 
+  it("spells a reading of every subject form, the clock, runs reading them by id, an invariance claim, a refusal and an adoption, each at the id the kernel validates", () => {
+    const corpus = JSON.parse(readFileSync(join(CONFORMANCE_DIR, "differential.json"), "utf8")) as {
+      cases: { name?: string; text: string; id: string }[];
+    };
+    const named = corpus.cases.filter((entry) => entry.name !== undefined);
+    expect(named.map((entry) => entry.name)).toEqual(readingRecords().map(({ name }) => name));
+    const options = { unregisteredClaimTypes: "refuse", claimTypes: claimTypesFrom([INVARIANCE_CLAIM_TYPE]) } as const;
+    const kinds = new Set<string>();
+    const subjectForms = new Set<unknown>();
+    for (const entry of named) {
+      const validated = validateRecord(JSON.parse(entry.text), options);
+      expect(validated.ok, entry.name).toBe(true);
+      expect(validated.ok && recordId(validated.record), entry.name).toBe(entry.id);
+      if (validated.ok) {
+        kinds.add(validated.record.kind);
+        if (validated.record.kind === "reading") {
+          const parsed = parseSubject(validated.record.subject);
+          subjectForms.add(parsed.ok ? parsed.subject.form : undefined);
+        }
+      }
+    }
+    expect([...kinds].sort()).toEqual(["adoption", "claim", "reading", "refusal", "run"]);
+    expect(subjectForms).toEqual(new Set(["named", "inline", "kernel"]));
+  });
+
   it("gives every differential case the id its canonical text digests to", () => {
     const corpus = JSON.parse(readFileSync(join(CONFORMANCE_DIR, "differential.json"), "utf8")) as {
       cases: { text: string; canonical: string; id: string }[];
@@ -137,7 +180,7 @@ describe("the reference table", () => {
 
   it("places every id-shaped string of every fixture record at a path it names", () => {
     const records = [...recordFilesUnder(FIXTURE_DIR), ...bundleRecordFiles()];
-    expect(records.length).toBeGreaterThanOrEqual(9);
+    expect(records.length).toBeGreaterThanOrEqual(4);
     for (const { path, value } of records) {
       for (const { path: at } of idShapedStrings(value)) {
         expect(classifyPath(value["kind"] as RecordKind, at), `${path} ${at}`).not.toBe("unlisted");
@@ -170,13 +213,13 @@ describe("the reference table", () => {
   });
 
   it("reads an id inside free text as opaque, never as unlisted", () => {
-    const brief = recordFilesUnder(FIXTURE_DIR).find(({ value }) => value["runKind"] === "brief")!.value;
-    const command = idShapedStrings(brief).filter(({ path }) => path === "$.recipe.command[*]");
+    const run = { kind: "run", recipe: { command: ["cat", ID_A] }, supersedes: [] };
+    const command = idShapedStrings(run).filter(({ path }) => path === "$.recipe.command[*]");
     expect(command).toHaveLength(1);
     expect(classifyPath("run", "$.recipe.command[*]")).toBe("opaque");
   });
 
-  it("follows a run's read-set, the records a brief showed, by the bare digests it consumed", () => {
+  it("follows a run's read-set, the records it read, by the bare digests it consumed", () => {
     expect(REFERENCE_TABLE.kinds.run.references).toContainEqual({
       path: "$.observation.reads[*].consumed.sha256",
       kinds: [],
@@ -189,16 +232,5 @@ describe("the reference table", () => {
       role: "pin",
       grammar: "digest",
     });
-  });
-
-  it("follows an artifact's receipts anchors as references", () => {
-    const artifact = recordFilesUnder(FIXTURE_DIR).find(({ value }) => value["kind"] === "artifact")!.value;
-    const anchors = referencesOf(artifact as { kind: RecordKind }).citations.filter(({ path }) => path === "$.content");
-    expect(anchors.map(({ id }) => id)).toEqual([
-      "sha256:946cb831732cdcf0a2fe465c7acb49e48fdb4015c92d7efc86ea930b4385e679",
-    ]);
-    expect(REFERENCE_TABLE.kinds.artifact.references).toContainEqual(
-      expect.objectContaining({ path: "$.content", grammar: "receipts" }),
-    );
   });
 });

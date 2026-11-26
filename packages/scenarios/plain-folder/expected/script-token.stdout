@@ -1,0 +1,1 @@
+{"about":["<commit>","deploy.txt"],"code":"invocation","detail":"refusing to write the script: the folder tree <commit> a receipt read holds deploy.txt, which holds what looks like a JSON web token, and the script carries every file of it; move it out of the folder or name it in a .gitignore there, check the claim again and script that","reason":"invalid-input"}

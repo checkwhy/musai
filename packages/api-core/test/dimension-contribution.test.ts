@@ -5,10 +5,12 @@ import { recordId, versionString } from "@musai/records";
 import { Store } from "@musai/store";
 import {
   blobStoreOf,
+  FIXTURE_CORE,
   type FixtureRepo,
   fixedClock,
   makeFixtureRepo,
   manifestWithContributions,
+  vouchInstall,
 } from "@musai/test-support";
 import { afterEach, describe, expect, it } from "vitest";
 import { Workspace } from "../src/workspace.js";
@@ -45,7 +47,7 @@ async function install(repo: FixtureRepo, name: string, manifest: ModuleManifest
   const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
   using index = new IndexDb(":memory:");
   await index.fold(store);
-  await installModule(
+  const { moduleRecordId } = await installModule(
     name,
     versionString("1.0.0"),
     manifest,
@@ -55,6 +57,7 @@ async function install(repo: FixtureRepo, name: string, manifest: ModuleManifest
     blobStoreOf(repo.workspace),
     index,
   );
+  await vouchInstall(store, moduleRecordId);
 }
 
 async function foldedDimensions(repo: FixtureRepo): Promise<ReturnType<typeof readDimensionDeclarations>> {
@@ -64,7 +67,14 @@ async function foldedDimensions(repo: FixtureRepo): Promise<ReturnType<typeof re
 }
 
 async function openOver(repo: FixtureRepo): Promise<Workspace> {
-  return repo.keep(await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) }));
+  return repo.keep(
+    await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    }),
+  );
 }
 
 describe("the five dimension types an installed module can declare", () => {

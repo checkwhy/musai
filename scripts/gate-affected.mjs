@@ -36,8 +36,8 @@ const steps = [
   ...(filters.length === 0
     ? []
     : [
-        ["pnpm", "-r", ...selection, "typecheck"],
-        ["pnpm", "-r", "--no-bail", ...selection, "test"],
+        ["pnpm", "-r", ...selection, "run", "--if-present", "typecheck"],
+        ["pnpm", "-r", "--no-bail", ...selection, "run", "--if-present", "test"],
       ]),
   ...checks,
 ];

@@ -6,9 +6,14 @@ const prose = (/** @type {string} */ path) => path.endsWith(".md");
 // The root depends on a package, so a change there would select the root's own gate scripts.
 const everythingButTheRoot = ["--filter", "!musai-workspace"];
 
-const GO = ["node", "scripts/check-go.mjs"];
-const VERIFIER_PAGE = ["node", "--test", "verify/web/test/page.test.mjs"];
-const ROOT_TESTS = ["node", "--test", "action/check-run.test.mjs", "scripts/*.test.mjs"];
+const ROOT_TESTS = [
+  "node",
+  "--test",
+  "action/check-run.test.mjs",
+  "action/docs-check.test.mjs",
+  "editors/vscode/findings.test.mjs",
+  "scripts/*.test.mjs",
+];
 const PLUGIN_SHELL = ["node", "scripts/validate-plugin-shell.mjs"];
 const INDEX_PROVIDER = ["node", "scripts/check-index-provider.mjs"];
 const SMOKE_PACK = ["node", "scripts/smoke-pack.mjs"];
@@ -31,17 +36,11 @@ const OUTSIDE = /** @type {Row[]} */ ([
   {
     matches: (path) => path.startsWith("conformance/"),
     packages: ["@musai/records", "@musai/run", "@musai/trust", "@musai/api-core", "@musai/distribution"],
-    checks: [GO, VERIFIER_PAGE],
-  },
-  {
-    matches: (path) => path.startsWith("verify/"),
-    packages: ["@musai/records"],
-    checks: [GO, VERIFIER_PAGE, SMOKE_PACK],
+    checks: [],
   },
   { matches: (path) => path.startsWith("corpus/"), packages: ["@musai/distribution"], checks: [] },
   { matches: (path) => path.startsWith("plugin/"), packages: ["@musai/distribution"], checks: [PLUGIN_SHELL] },
   { matches: (path) => path === "README.md" || path === "LICENSE", packages: ["checkwhy"], checks: [] },
-  { matches: (path) => path === "scripts/check-go.mjs", packages: SCRIPT_TYPES, checks: [GO] },
   { matches: (path) => path === "scripts/validate-plugin-shell.mjs", packages: SCRIPT_TYPES, checks: [PLUGIN_SHELL] },
   { matches: (path) => path === "scripts/check-index-provider.mjs", packages: SCRIPT_TYPES, checks: [INDEX_PROVIDER] },
   { matches: (path) => path === "scripts/smoke-pack.mjs", packages: SCRIPT_TYPES, checks: [SMOKE_PACK] },
@@ -50,6 +49,7 @@ const OUTSIDE = /** @type {Row[]} */ ([
   { matches: (path) => path.startsWith("scripts/"), packages: SCRIPTS_REACH, checks: [ROOT_TESTS] },
   { matches: (path) => path === "biome.jsonc", packages: [], checks: [LINT] },
   { matches: (path) => path.startsWith("action/"), packages: SCRIPT_TYPES, checks: [ROOT_TESTS] },
+  { matches: (path) => path.startsWith("editors/"), packages: [], checks: [ROOT_TESTS] },
   { matches: (path) => path.startsWith(".github/"), packages: [], checks: [] },
   { matches: prose, packages: [], checks: [] },
 ]);

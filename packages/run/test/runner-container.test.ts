@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RunRecipe } from "@musai/records";
-import { type LocalImage, localImageRunning, processEndedWithin } from "@musai/test-support";
+import {
+  FIXTURE_CORE,
+  fixtureCoreRegistry,
+  type LocalImage,
+  localImageRunning,
+  processEndedWithin,
+} from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import {
@@ -12,11 +18,9 @@ import {
   ContainerUnavailableError,
   containerArgv,
   containerEngineAvailable,
-  engineLineOf,
-  RECIPE_CHECKOUT_PLACEHOLDER,
 } from "../src/container.js";
 import type { ScratchPaths } from "../src/hygiene.js";
-import { ISOLATION_POLICY_SLOT_ID, performRecipe, RunRefusedError } from "../src/spawn.js";
+import { performRecipe, RunRefusedError } from "../src/spawn.js";
 
 const RUN_DIST = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const NONEXISTENT_ENGINE = "musai-test-nonexistent-container-engine";
@@ -140,6 +144,9 @@ describe("containerArgv: a pure function over a recipe, a resolved digest and a 
       "SSH_AUTH_SOCK=",
       "GIT_CONFIG_NOSYSTEM=1",
       "GIT_CONFIG_GLOBAL=/musai/scratch/unwritten-global-config",
+      "LANG=C",
+      "LC_ALL=C",
+      "TZ=UTC",
       "EXAMPLE_NAME=example-value",
     ]);
     const tmpfs = argv.filter((_, index) => argv[index - 1] === "--tmpfs");
@@ -196,35 +203,6 @@ describe("containerArgv: a pure function over a recipe, a resolved digest and a 
   });
 });
 
-describe("engineLineOf: the engine line a stranger types to re-run a container recipe by hand", () => {
-  test("mounts the checkout a placeholder names, with the recipe's working directory after it, and a fresh scratch", () => {
-    const line = engineLineOf(imageRecipe(["true"], "pkg/sub/"), PINNED_DIGEST);
-
-    expect(line[0]).toBe("docker");
-    expect(line).toContain(`${RECIPE_CHECKOUT_PLACEHOLDER}/pkg/sub/:${CONTAINER_MOUNT_ROOT}:ro`);
-    expect(line).toContain("$(mktemp -d):/musai/scratch:rw");
-    expect(engineLineOf(imageRecipe(["true"], "."), PINNED_DIGEST)).toContain(
-      `${RECIPE_CHECKOUT_PLACEHOLDER}:${CONTAINER_MOUNT_ROOT}:ro`,
-    );
-  });
-
-  test("keeps a working directory above the checkout under the placeholder, never cleaned against it", () => {
-    expect(engineLineOf(imageRecipe(["true"], "../sibling"), PINNED_DIGEST)).toContain(
-      `${RECIPE_CHECKOUT_PLACEHOLDER}/../sibling:${CONTAINER_MOUNT_ROOT}:ro`,
-    );
-  });
-
-  test("names no container, since a run's name is its own and reaches no receipt", () => {
-    expect(engineLineOf(imageRecipe(["true"], "."), PINNED_DIGEST)).not.toContain("--name");
-  });
-
-  test("keeps an absolute working directory as the recipe spells it", () => {
-    expect(engineLineOf(imageRecipe(["true"], "/srv/app"), PINNED_DIGEST)).toContain(
-      `/srv/app:${CONTAINER_MOUNT_ROOT}:ro`,
-    );
-  });
-});
-
 describe("performRecipe: an image branch inside the existing refusal block, before anything spawns", () => {
   const scratchDirs: string[] = [];
 
@@ -270,11 +248,33 @@ describe("performRecipe: an image branch inside the existing refusal block, befo
   test("a registry no installed module of which declares it refuses the isolation-policy slot, workspace-incomplete, naming it", async () => {
     const markerPath = await scratchFile("spawned-marker");
     const recipe = imageRecipe(["node", "-e", `require('fs').writeFileSync(${JSON.stringify(markerPath)}, '')`], "/");
+    const slotRegistry = Object.assign(new Map(), { core: FIXTURE_CORE });
+
+    await expect(performRecipe(recipe, { containerEngine: NONEXISTENT_ENGINE, slotRegistry })).rejects.toMatchObject({
+      reason: "workspace-incomplete",
+      code: "workspace",
+      about: [FIXTURE_CORE.slots.isolationPolicy],
+    });
+    await expect(readFile(markerPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("a registry read under no core refuses the isolation-policy slot, workspace-incomplete, before anything spawns", async () => {
+    const markerPath = await scratchFile("spawned-marker");
+    const recipe = imageRecipe(["node", "-e", `require('fs').writeFileSync(${JSON.stringify(markerPath)}, '')`], "/");
 
     await expect(
       performRecipe(recipe, { containerEngine: NONEXISTENT_ENGINE, slotRegistry: new Map() }),
-    ).rejects.toMatchObject({ reason: "workspace-incomplete", code: "workspace", about: [ISOLATION_POLICY_SLOT_ID] });
+    ).rejects.toMatchObject({ reason: "workspace-incomplete", code: "workspace", about: ["isolationPolicy"] });
     await expect(readFile(markerPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("the isolation-policy slot resolves by the id the registry's core declares it under", async () => {
+    const recipe = imageRecipe(["node", "-e", "process.exit(0)"], "/");
+    const slotRegistry = fixtureCoreRegistry({ isolationPolicy: "degrade" });
+
+    const { observation } = await performRecipe(recipe, { containerEngine: NONEXISTENT_ENGINE, slotRegistry });
+
+    expect(observation.isolationHeld).toBe("hygiene");
   });
 
   test("with a permitting policy and no engine available, the run proceeds under hygiene and the receipt's declared and held isolation values differ", async () => {
@@ -306,7 +306,7 @@ describe("performRecipe: an image branch inside the existing refusal block, befo
     await expect(readFile(markerPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  test("a host run binds a name an engine's client reads as it binds any other", async () => {
+  test("a host run refuses to bind a name an engine's client reads, saying which and why", async () => {
     const recipe: RunRecipe = {
       command: ["node", "-e", "process.stdout.write(process.env.DOCKER_HOST)"],
       workingDirectory: "/",
@@ -315,11 +315,10 @@ describe("performRecipe: an image branch inside the existing refusal block, befo
       substrates: [],
       isolation: "hygiene",
     };
-    const { observation } = await performRecipe(recipe, {
-      bindings: { DOCKER_HOST: { secret: false, value: "unix:///elsewhere.sock" } },
-    });
 
-    expect([observation.exitCode, observation.output]).toEqual([0, "unix:///elsewhere.sock"]);
+    await expect(
+      performRecipe(recipe, { bindings: { DOCKER_HOST: { secret: false, value: "unix:///elsewhere.sock" } } }),
+    ).rejects.toThrow("it sets DOCKER_HOST, which steers what a runtime loads or which program runs");
   });
 
   test("a declared-image run names no host binary, and names the image it ran in by its digest", async () => {
@@ -547,47 +546,6 @@ describe.skipIf(process.platform === "win32")(
 );
 
 // The engine stands in as a `#!` script, which Windows does not execute.
-describe.skipIf(process.platform === "win32")("the engine line a stranger types beside the run it took", () => {
-  const dirs: string[] = [];
-
-  afterEach(async () => {
-    for (const dir of dirs.splice(0)) {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("engineLineOf equals the argv a live run took, placeholders aside, and holds no bound value", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "musai-container-line-"));
-    dirs.push(dir);
-    const { engine, argvs } = await loggingEngine(dir, "exits");
-    const checkout = join(dir, "checkout");
-    await mkdir(join(checkout, "pkg"), { recursive: true });
-    await mkdir(join(dir, "local"));
-    const recipe = imageRecipe(["sh", "-c", 'echo "$HOME" && ls'], "pkg", {
-      environment: { ZED: "last", ALPHA: "a value" },
-      declared: [{ name: BOUND_NAME, secret: true }],
-    });
-
-    await performRecipe(recipe, {
-      containerEngine: engine,
-      workingRoot: checkout,
-      localDir: join(dir, "local"),
-      bindings: { [BOUND_NAME]: { secret: true, value: "bound-secret-value" } },
-    });
-
-    const run = (await argvs()).find((argv) => argv[0] === "run")!;
-    const scratchRoot = run[run.findIndex((entry) => entry.endsWith(":/musai/scratch:rw"))]!.split(":")[0]!;
-    const named = run.indexOf("--name");
-    const asStranger = [...run.slice(0, named), ...run.slice(named + 2)].map((entry) =>
-      entry.replace(join(checkout, "pkg"), `${RECIPE_CHECKOUT_PLACEHOLDER}/pkg`).replace(scratchRoot, "$(mktemp -d)"),
-    );
-    const line = engineLineOf(recipe, PINNED_DIGEST);
-    expect(line).toEqual(["docker", ...asStranger]);
-    expect(line).toContain(BOUND_NAME);
-    expect(line.join(" ")).not.toContain("bound-secret-value");
-  });
-});
-
 describe("the container path is reached only from the spawn path", () => {
   test("performRecipe is the one caller building an image branch's argument array", async () => {
     const source = await readFile(new URL("../src/spawn.ts", import.meta.url), "utf8");

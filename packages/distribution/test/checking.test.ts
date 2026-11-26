@@ -5,13 +5,9 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { clockFromEnvironment, type OperationContext, openWorkspace, runHandler } from "@musai/api-core";
 import { buildModule } from "@musai/devkit";
-import { INVOCATION_LIMITS_SLOT_ID } from "@musai/modules";
 import {
-  type ArgumentRecord,
-  type CaseRecord,
   type ClaimRecord,
   type ClaimTypeDeclaration,
-  type ComputedRunRecord,
   type ContributionEntry,
   CURRENT_SCHEMA_VERSIONS,
   claimTypesFrom,
@@ -35,19 +31,14 @@ import {
   fixedClock,
   foldedIndex,
   manifestWithContributions,
+  placeWorkspaceKey,
   receiptIds,
+  vouchInstall,
   writeTrustFile,
 } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { parseBriefSubstrates } from "../src/brief/recipe.js";
-import { fullReadIds } from "../src/brief/render.js";
-import { contentIdsOf } from "../src/claim.js";
-import { briefRender } from "../src/ops/brief.js";
-import { caseBook, caseSoundcheck } from "../src/ops/case.js";
-import { caseStatus } from "../src/ops/case-status.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { claimStatus } from "../src/ops/claim.js";
-import { rulingMake } from "../src/ops/ruling.js";
-import { viewRun } from "../src/ops/view.js";
 import { claimWhy } from "../src/ops/why.js";
 
 const CORE_MODULE_DIR = fileURLToPath(new URL("../../core-module", import.meta.url));
@@ -61,7 +52,8 @@ const ALLOCATES_MODULE_DIR = fileURLToPath(new URL("./fixtures/allocates", impor
 const ALLOCATES_RULE = "allocates/holds-after-allocating";
 /** A module whose subscription asks, on every claim put, for the run its own rule asks for. */
 const SENTINEL_MODULE_DIR = fileURLToPath(new URL("./fixtures/sentinel", import.meta.url));
-const SENTINEL_KIND = "sentinel/watch";
+const SENTINEL_RULE = "sentinel/runs-cleanly";
+const SENTINEL_CLAIM_TYPE: ClaimTypeDeclaration = { type: "sentinel/watched@1", identityDimensions: ["watch"] };
 /** The one recipe the sentinel's subscription and rule both name. */
 const SENTINEL_COMMAND = ["node", "-e", "process.stdout.write('sentinel')"];
 const CLAIM_TYPE = "musai.checking-test/claim@1";
@@ -155,26 +147,6 @@ function idsIn(node: unknown): string[] {
   return [...here, ...below];
 }
 
-/** A case citing `claims` in `case.book`'s shape; `case.book` cannot mint one over a check. */
-function caseOver(slug: string, claims: readonly RecordId[], projectCommit: string): CaseRecord {
-  return {
-    kind: "case",
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug,
-    claims: [...claims],
-    preset: {
-      module: "musai.core",
-      contribution: "musai.core/bare",
-      moduleRecord: recordId({ marker: "the module record a preset names, never installed here" }),
-    },
-    projectCommit,
-    overrides: {},
-    evaluatorVersion: versionString("1"),
-  };
-}
-
 describe("a claim whose conditions name a rule is settled by running it", () => {
   let workspace: string;
   let localDir: string;
@@ -185,6 +157,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-checking-"));
     const initialised = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(initialised.gitDir, now);
     const gitDir = initialised.gitDir;
     localDir = initialised.localDir;
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
@@ -194,7 +167,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
   }, 120_000);
 
   afterAll(async () => {
@@ -202,12 +175,12 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
   });
 
   function ctx(): OperationContext {
-    return { workspace, scope, now };
+    return { core: MUSAI_CORE, workspace, scope, now };
   }
 
   /** A wall clock: under one fixed instant a second spawn mints the record the first did. */
   function wallClockCtx(): OperationContext {
-    return { workspace, scope, now: clockFromEnvironment() };
+    return { core: MUSAI_CORE, workspace, scope, now: clockFromEnvironment() };
   }
 
   async function runCount(): Promise<number> {
@@ -229,7 +202,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
 
   test("a check whose expectation the run does not meet fails", async () => {
     await store.putMany([
-      { kind: "claim", value: checkClaim("faults", exitCodeCheck(["node", "-e", "process.exit(3)"], 0)) },
+      { kind: "claim", value: checkClaim("faults", exitCodeCheck(["node", "-e", "process.exit(1)"], 0)) },
     ]);
 
     const status = await runHandler(claimStatus, { claim: slotOf("faults") }, ctx());
@@ -242,7 +215,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
     await store.putMany([
       {
         kind: "claim",
-        value: checkClaim("contested", exitCodeCheck(["node", "-e", "process.exit(4)"], 0), [
+        value: checkClaim("contested", exitCodeCheck(["node", "-e", "process.exitCode = 1"], 0), [
           edgeOn(held!, "exitCode"),
         ]),
       },
@@ -390,7 +363,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     await store.putMany([
       {
         kind: "claim",
@@ -408,7 +381,9 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
     await writeTrustFile(
       trust,
       "config.json",
-      JSON.stringify({ [SLOTS_CONFIG_KEY]: { [INVOCATION_LIMITS_SLOT_ID]: { timeLimitMs: 2000, memoryLimitMb: 8 } } }),
+      JSON.stringify({
+        [SLOTS_CONFIG_KEY]: { [MUSAI_CORE.slots.invocationLimits]: { timeLimitMs: 2000, memoryLimitMb: 8 } },
+      }),
     );
     try {
       const bounded = await runHandler(claimStatus, { claim: slotOf("allocates-under-a-ceiling") }, ctx());
@@ -418,64 +393,6 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
     } finally {
       await writeTrustFile(trust, "config.json", "{}\n");
     }
-  }, 120_000);
-
-  test("a check over a claim both cases of a forked slug cite layers neither case's booking", async () => {
-    using folded = await foldedIndex(store);
-    await buildModule(ALLOCATES_MODULE_DIR, store, {
-      blobs: blobStoreOf(workspace),
-      index: folded,
-      now,
-    });
-    const allocates = (id: string): ClaimRecord => ({
-      ...checkClaim(id, null),
-      conditions: { id, [ALLOCATES_RULE]: "" },
-    });
-    const [bounded, shared] = await store.putMany([
-      { kind: "claim", value: allocates("allocates-under-one-booking") },
-      { kind: "claim", value: allocates("allocates-under-a-forked-slug") },
-    ]);
-    const projectCommit = "0".repeat(40);
-    const ceiling = { [INVOCATION_LIMITS_SLOT_ID]: { timeLimitMs: 2000, memoryLimitMb: 8 } };
-    await store.putMany([
-      { kind: "case", value: { ...caseOver("one-booking", [bounded!], projectCommit), overrides: ceiling } },
-      { kind: "case", value: { ...caseOver("a-forked-booking", [shared!], projectCommit), overrides: ceiling } },
-      { kind: "case", value: caseOver("a-forked-booking", [shared!], projectCommit) },
-    ]);
-
-    const layered = await runHandler(claimStatus, { claim: slotOf("allocates-under-one-booking") }, ctx());
-    const unlayered = await runHandler(claimStatus, { claim: slotOf("allocates-under-a-forked-slug") }, ctx());
-
-    expect([layered.label, layered.detail]).toEqual(["open", expect.stringContaining("memory-limit")]);
-    expect(unlayered.label).toBe("holds");
-  }, 120_000);
-
-  test("a check over a claim cases under two slugs cite layers neither booking, though each would bound it", async () => {
-    using folded = await foldedIndex(store);
-    await buildModule(ALLOCATES_MODULE_DIR, store, {
-      blobs: blobStoreOf(workspace),
-      index: folded,
-      now,
-    });
-    const [shared] = await store.putMany([
-      {
-        kind: "claim",
-        value: {
-          ...checkClaim("allocates-under-two-slugs", null),
-          conditions: { id: "allocates-under-two-slugs", [ALLOCATES_RULE]: "" },
-        },
-      },
-    ]);
-    const projectCommit = "0".repeat(40);
-    const ceiling = { [INVOCATION_LIMITS_SLOT_ID]: { timeLimitMs: 2000, memoryLimitMb: 8 } };
-    await store.putMany([
-      { kind: "case", value: { ...caseOver("one-slug", [shared!], projectCommit), overrides: ceiling } },
-      { kind: "case", value: { ...caseOver("another-slug", [shared!], projectCommit), overrides: ceiling } },
-    ]);
-
-    const status = await runHandler(claimStatus, { claim: slotOf("allocates-under-two-slugs") }, ctx());
-
-    expect(status.label).toBe("holds");
   }, 120_000);
 
   test("a check whose recipe declares a name secret that the bindings file binds plain holds on the receipt it minted", async () => {
@@ -533,169 +450,16 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
     expect(idsIn(why.derivation).some((id) => runs.includes(id as RecordId))).toBe(true);
   }, 60_000);
 
-  test("a case's own verbs settle every check it cites, and a sweep over the same case settles none", async () => {
-    const claim = checkClaim("cited-by-a-case", exitCodeCheck(["node", "-e", "process.exit(0)"], 0));
-    const [claimId] = await store.putMany([{ kind: "claim", value: claim }]);
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("a-case-over-a-check", [claimId!], opened.matrix.commit) }]);
-
-    // The sweep reads this case's claims, so the count below is a control, not an empty workspace.
-    const beforeSweep = await runCount();
-    const listed = await runHandler(viewRun, { view: "musai.core/cases" }, wallClockCtx());
-    expect(JSON.stringify(listed)).toContain("a-case-over-a-check");
-    expect(await runCount()).toBe(beforeSweep);
-
-    const sound = await runHandler(caseSoundcheck, { case: "a-case-over-a-check" }, wallClockCtx());
-    expect(sound.claims.map((entry) => entry.label)).toEqual(["holds"]);
-    expect(await runCount()).toBeGreaterThan(beforeSweep);
-
-    const afterSoundcheck = await runCount();
-    await runHandler(caseStatus, { case: "a-case-over-a-check" }, wallClockCtx());
-    expect(await runCount()).toBeGreaterThan(afterSoundcheck);
-  }, 120_000);
-
-  test("a case its check's receipt settled is listed done and previewed done, and neither runs anything", async () => {
-    const claim = checkClaim("settled-by-its-check", exitCodeCheck(["node", "-e", "process.exit(0)"], 0));
-    const [claimId] = await store.putMany([{ kind: "claim", value: claim }]);
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("a-settled-case", [claimId!], opened.matrix.commit) }]);
-    await runHandler(caseSoundcheck, { case: "a-settled-case" }, wallClockCtx());
-    const before = await runCount();
-
-    const listed = await runHandler(viewRun, { view: "musai.core/cases" }, wallClockCtx());
-    const previewed = await runHandler(caseStatus, { case: "a-settled-case" }, { ...wallClockCtx(), mode: "plan" });
-
-    const rows = (listed as unknown as { rows: { slug: string; status: string }[] }).rows;
-    expect(rows.find((row) => row.slug === "a-settled-case")?.status).toBe("done");
-    expect(previewed).toMatchObject({ done: true, counts: { holds: 1, fails: 0, open: 0 } });
-    expect(await runCount()).toBe(before);
-  }, 120_000);
-
-  test("a case one of whose checks fails is listed open and previewed open, and neither runs anything", async () => {
-    const holding = checkClaim("a-check-that-holds", exitCodeCheck(["node", "-e", "process.exit(0)"], 0));
-    const failing = checkClaim("a-check-that-fails", exitCodeCheck(["node", "-e", "process.exit(1)"], 0));
-    const claimIds = await store.putMany([
-      { kind: "claim", value: holding },
-      { kind: "claim", value: failing },
-    ]);
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("a-failing-case", claimIds, opened.matrix.commit) }]);
-    await runHandler(caseSoundcheck, { case: "a-failing-case" }, wallClockCtx());
-    const before = await runCount();
-
-    const listed = await runHandler(viewRun, { view: "musai.core/cases" }, wallClockCtx());
-    const previewed = await runHandler(caseStatus, { case: "a-failing-case" }, { ...wallClockCtx(), mode: "plan" });
-
-    const rows = (listed as unknown as { rows: { slug: string; status: string; reason?: string }[] }).rows;
-    expect(rows.find((row) => row.slug === "a-failing-case")).toMatchObject({ status: "open", reason: "claim-fails" });
-    expect(previewed).toMatchObject({ done: false, reason: "claim-fails", counts: { holds: 1, fails: 1, open: 0 } });
-    expect(await runCount()).toBe(before);
-  }, 120_000);
-
-  test("a failing check's brief packs its receipt as attacking evidence, and a challenge to that receipt opens the claim, packed beside it", async () => {
-    const claim = checkClaim("fails-then-challenged", exitCodeCheck(["node", "-e", "process.exit(1)"], 0));
-    const [claimId] = await store.putMany([{ kind: "claim", value: claim }]);
-    const opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("a-challenged-failure", [claimId!], opened.matrix.commit) }]);
-    opened.close();
-    const failing = await runHandler(claimStatus, { claim: slotOf("fails-then-challenged") }, ctx());
-    const receipt = failing.decidedBy!.id as RecordId;
-    const [counter] = await store.putMany([{ kind: "run", value: bareRun("the challenge's own run") }]);
-    const challenge: ArgumentRecord = {
-      kind: "argument",
-      premises: [],
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.argument,
-      target: receipt,
-      reason: "it fails for the wrong reason",
-      evidence: [edgeOn(counter!, "exitCode")],
-    };
-    const [argument] = await store.putMany([{ kind: "argument", value: challenge }]);
-    const planned: OperationContext = { ...ctx(), mode: "plan" };
-
-    const challenged = await runHandler(claimStatus, { claim: slotOf("fails-then-challenged") }, planned);
-    const rendered = await runHandler(briefRender, { claim: claimId! }, ctx());
-    const run = (await store.read(rendered.brief, "run")) as ComputedRunRecord;
-    const { head, caseId } = parseBriefSubstrates(run.recipe);
-    const reader = await openWorkspace(ctx());
-    const staleness = await fullReadIds(reader, caseId, claimId!, head, undefined);
-    reader.close();
-    const verdict = { claim: claimId!, verdict: "holds", reason: "it holds", brief: rendered.brief } as const;
-    await runHandler(rulingMake, verdict, { ...ctx(), via: "tty", principalName: "person@example.com" });
-    const ruled = await runHandler(claimStatus, { claim: slotOf("fails-then-challenged") }, planned);
-
-    expect(failing).toMatchObject({ label: "fails", decidedBy: { kind: "run" } });
-    expect(challenged.label).toBe("open");
-    expect(rendered.output).toContain(
-      `## Attacking evidence\n- receipt ${receipt} (rule ${DECLARATIVE}, which fails)\n`,
-    );
-    expect(rendered.output).toContain(
-      `- receipt ${counter} (musai.core/exit-code@1:exitCode) against the run ${receipt}: it fails for the wrong reason`,
-    );
-    expect(new Set(contentIdsOf(run.observation.reads))).toEqual(new Set(staleness));
-    expect(staleness).toEqual(expect.arrayContaining([receipt, counter, argument]));
-    expect(ruled).toMatchObject({ label: "holds", decidedBy: { kind: "ruling" } });
-    expect(ruled.decidedOnStaleEvidence).toBeUndefined();
-  }, 120_000);
-
-  test("a case whose check nothing has run lists that check unchecked, as its preview does, and only performing runs it", async () => {
-    const claim = checkClaim("never-run", exitCodeCheck(["node", "-e", "process.exit(0) /* never-run */"], 0));
-    const [claimId] = await store.putMany([{ kind: "claim", value: claim }]);
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("an-unchecked-case", [claimId!], opened.matrix.commit) }]);
-    const before = await runCount();
-
-    const rowOf = async () => {
-      const listed = await runHandler(viewRun, { view: "musai.core/cases" }, wallClockCtx());
-      const rows = (listed as unknown as { rows: { slug: string; status: string; reason?: string }[] }).rows;
-      return rows.find((row) => row.slug === "an-unchecked-case");
-    };
-    const previewed = await runHandler(caseStatus, { case: "an-unchecked-case" }, { ...wallClockCtx(), mode: "plan" });
-    expect(await rowOf()).toMatchObject({ status: "open", reason: "claim-unchecked" });
-    expect(previewed).toMatchObject({
-      done: false,
-      reason: "claim-unchecked",
-      counts: { holds: 0, fails: 0, open: 1 },
-    });
-    expect(caseStatus.renderText!(previewed).split("\n")[0]).toBe(
-      "no gate awaits an answer, and 1 check has not run here",
-    );
-    expect(await runCount()).toBe(before);
-
-    const performed = await runHandler(caseStatus, { case: "an-unchecked-case" }, wallClockCtx());
-    expect(performed).toMatchObject({ done: true, counts: { holds: 1, fails: 0, open: 0 } });
-    expect(await runCount()).toBeGreaterThan(before);
-    expect(await rowOf()).toMatchObject({ status: "done" });
-  }, 120_000);
-
-  test("a case with an unrun check and a claim no run settles lists the claim open, not unchecked", async () => {
-    const unrun = checkClaim(
-      "unrun-beside-a-judgment",
-      exitCodeCheck(["node", "-e", "process.exit(0) /* beside */"], 0),
-    );
-    const judgment = checkClaim("a-judgment-nothing-settles", null);
-    const claimIds = await store.putMany([
-      { kind: "claim", value: unrun },
-      { kind: "claim", value: judgment },
-    ]);
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([{ kind: "case", value: caseOver("an-open-case", claimIds, opened.matrix.commit) }]);
-
-    const listed = await runHandler(viewRun, { view: "musai.core/cases" }, wallClockCtx());
-    const rows = (listed as unknown as { rows: { slug: string; status: string; reason?: string }[] }).rows;
-    expect(rows.find((row) => row.slug === "an-open-case")).toMatchObject({ status: "open", reason: "claim-open" });
-  }, 120_000);
-
-  test("a claim naming two rules in its conditions is refused rather than settled by either, and so is the sweep listing a case citing it", async () => {
+  test("a claim naming two rules in its conditions is refused rather than settled by either", async () => {
     // A second module's rule, so the claim below names two.
     using folded = await foldedIndex(store);
     await buildModule(FIXTURE_MODULE_DIR, store, {
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     const parameters = exitCodeCheck(["node", "-e", "process.exit(0)"], 0);
-    const [claimId] = await store.putMany([
+    await store.putMany([
       {
         kind: "claim",
         value: {
@@ -706,16 +470,6 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
     ]);
 
     await expect(runHandler(claimStatus, { claim: slotOf("two-rulers") }, ctx())).rejects.toThrow(/more than one rule/);
-
-    // A sweep settles no check but still reads which rule a claim names, so the refusal reaches it.
-    using opened = await openWorkspace({ workspace, scope, now });
-    await store.putMany([
-      { kind: "case", value: caseOver("a-case-over-two-rulers", [claimId!], opened.matrix.commit) },
-    ]);
-    await expect(runHandler(viewRun, { view: "musai.core/cases" }, ctx())).rejects.toMatchObject({
-      reason: "invalid-input",
-      about: [slotOf("two-rulers")],
-    });
   }, 120_000);
 
   test("a check whose rule requested a record does not read that record as a run", async () => {
@@ -724,7 +478,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     const [cited] = await store.putMany([{ kind: "claim", value: checkClaim("cited-by-a-rule", null) }]);
     await store.putMany([
       {
@@ -782,7 +536,7 @@ describe("a claim whose conditions name a rule is settled by running it", () => 
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     using index = await foldedIndex(store);
     expect(index.contributionsOf("requirement").filter((row) => row.moduleName === "record-need")).toHaveLength(0);
 
@@ -840,6 +594,7 @@ describe("a check is performed only where the rule record naming its rule admits
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-checking-scoped-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
     using folded = await foldedIndex(store);
@@ -847,7 +602,7 @@ describe("a check is performed only where the rule record naming its rule admits
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     [goldRule] = await store.putMany([{ kind: "rule", value: declarativeRule("gold-only", "gold") }]);
   }, 120_000);
 
@@ -856,7 +611,7 @@ describe("a check is performed only where the rule record naming its rule admits
   });
 
   function ctx(): OperationContext {
-    return { workspace, scope, now };
+    return { core: MUSAI_CORE, workspace, scope, now };
   }
 
   async function runCount(): Promise<number> {
@@ -923,15 +678,18 @@ describe("a subscription is a run at its trigger, and its receipt is evidence li
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-subscription-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now });
     using folded = await foldedIndex(store);
-    await buildModule(CORE_MODULE_DIR, store, { blobs: blobStoreOf(workspace), index: folded, now });
+    await buildModule(CORE_MODULE_DIR, store, { blobs: blobStoreOf(workspace), index: folded, now }).then(
+      ({ moduleRecordId }) => vouchInstall(store, moduleRecordId),
+    );
     using refolded = await foldedIndex(store);
     await buildModule(SENTINEL_MODULE_DIR, store, {
       blobs: blobStoreOf(workspace),
       index: refolded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
   }, 120_000);
 
   afterAll(async () => {
@@ -939,7 +697,7 @@ describe("a subscription is a run at its trigger, and its receipt is evidence li
   });
 
   function ctx(): OperationContext {
-    return { workspace, scope, now: clockFromEnvironment() };
+    return { core: MUSAI_CORE, workspace, scope, now: clockFromEnvironment() };
   }
 
   /** Every run of the sentinel recipe; under the wall clock each spawn is its own record. */
@@ -954,21 +712,38 @@ describe("a subscription is a run at its trigger, and its receipt is evidence li
     return runs;
   }
 
-  test("an evaluation within the resolution age its case allows rests on the receipt a subscription minted at the event, and why walks down to it", async () => {
-    const booked = await runHandler(
-      caseBook,
-      { slug: "watched", kind: SENTINEL_KIND, overrides: { "musai.core/resolution-age": 3600000 } },
-      ctx(),
+  test("an evaluation within the resolution age the project allows rests on the receipt a subscription minted at the event, and why walks down to it", async () => {
+    await writeTrustFile(
+      { gitDir: join(workspace, ".musai") },
+      "config.json",
+      JSON.stringify({ [SLOTS_CONFIG_KEY]: { [MUSAI_CORE.slots.resolutionAge]: 3600000 } }),
     );
-    const claim = booked.minted.find((item) => item.kind === "claim")!.record as ClaimRecord;
+    const conditions = { watch: "watched", [SENTINEL_RULE]: "{}" };
+    const claim: ClaimRecord = {
+      kind: "claim",
+      supersedes: [],
+      schemaVersion: CURRENT_SCHEMA_VERSIONS.claim,
+      type: SENTINEL_CLAIM_TYPE.type,
+      about: [],
+      slot: slotFor(SENTINEL_CLAIM_TYPE, conditions),
+      conditions,
+      canonical: { watch: "watched" },
+      rendering: "the sentinel run for watched exits cleanly",
+      evidence: [],
+      exclusiveGroup: null,
+    };
+    {
+      using opened = await openWorkspace(ctx());
+      await opened.put([{ kind: "claim", value: claim }]);
+    }
 
-    // Booking puts the claim, and the subscription runs the recipe before any rule asks.
+    // Putting the claim raises the event, and the subscription runs the recipe before a rule asks.
     const atTheEvent = await sentinelRuns();
     expect(atTheEvent).toHaveLength(1);
 
     const why = await runHandler(claimWhy, { claim: claim.slot, full: true }, ctx());
 
-    // The rule's recipe is the subscription's, within the case's age, so its receipt is cited.
+    // The rule's recipe is the subscription's, within the project's age, so its receipt is cited.
     expect(await sentinelRuns()).toEqual(atTheEvent);
     expect(idsIn(why.derivation)).toContain(atTheEvent[0]);
   }, 120_000);
@@ -997,6 +772,7 @@ describe("a check over a fold whose slot set the registry refuses", () => {
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-checking-colliding-slot-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
     using folded = await foldedIndex(store);
@@ -1004,7 +780,7 @@ describe("a check over a fold whose slot set the registry refuses", () => {
       blobs: blobStoreOf(workspace),
       index: folded,
       now,
-    });
+    }).then(({ moduleRecordId }) => vouchInstall(store, moduleRecordId));
     const colliding: ModuleRecord = {
       kind: "module",
       supersedes: [],
@@ -1015,7 +791,7 @@ describe("a check over a fold whose slot set the registry refuses", () => {
       bundle: null,
       build: null,
     };
-    await store.put("module", colliding);
+    await vouchInstall(store, await store.put("module", colliding));
   }, 120_000);
 
   afterAll(async () => {
@@ -1028,7 +804,11 @@ describe("a check over a fold whose slot set the registry refuses", () => {
     ]);
     const before = (await store.list("run")).length;
 
-    const status = runHandler(claimStatus, { claim: slotOf("unreadable") }, { workspace, scope, now });
+    const status = runHandler(
+      claimStatus,
+      { claim: slotOf("unreadable") },
+      { core: MUSAI_CORE, workspace, scope, now },
+    );
 
     await expect(status).rejects.toBeInstanceOf(SlotRefusedError);
     await expect(status).rejects.toThrow(COLLIDING_SLOT);

@@ -9,24 +9,30 @@ import {
   validateAgainstSchema,
 } from "@musai/api-core";
 import {
-  type CaseRecord,
   type ClaimRecord,
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
   claimTypesFrom,
   EFFECT_CLASSES,
   type RecordId,
-  recordId,
   slotFor,
   timestamp,
   versionString,
 } from "@musai/records";
 import { initWorkspace, Store } from "@musai/store";
-import { declareClaimTypes, fixedClock, fixWorkspaceKey, pseudonymOf, writeTrustFile } from "@musai/test-support";
-import { afterEach, describe, expect, test } from "vitest";
+import {
+  allowedSignersLine,
+  declareClaimTypes,
+  fixedClock,
+  generateTestKey,
+  placeWorkspaceKey,
+  type TestKey,
+  writeTrustFile,
+} from "@musai/test-support";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { REGISTRY } from "../src/index.js";
-import { briefRender } from "../src/ops/brief.js";
-import { gateAnswer } from "../src/ops/gate.js";
+import { MUSAI } from "../src/musai.js";
 import { rulingMake } from "../src/ops/ruling.js";
 
 function fakeOperation(overrides: Partial<OperationDescriptor> = {}): OperationDescriptor {
@@ -97,9 +103,14 @@ describe("the projection contract every declared operation holds, which a lint o
     }
   });
 
-  test("every operation that takes a path or works for the author alone declares the invalid-input a clearance gives it", () => {
+  test("every operation the distribution offers outside lab, or lets make a workspace, is one its registry holds", () => {
+    const named = [...(MUSAI.publicOperations ?? []), ...(MUSAI.startsWorkspace ?? [])];
+    expect(named.filter((key) => !MUSAI.registry.has(key))).toEqual([]);
+  });
+
+  test("every operation that takes a path declares the invalid-input a path outside it gives it", () => {
     const undeclared = [...REGISTRY.entries()]
-      .filter(([, descriptor]) => (descriptor.paths?.length ?? 0) > 0 || descriptor.authorOnly === true)
+      .filter(([, descriptor]) => (descriptor.paths?.length ?? 0) > 0)
       .filter(([, descriptor]) => !descriptor.reasons.includes("invalid-input"))
       .map(([key]) => key);
     expect(undeclared).toEqual([]);
@@ -108,11 +119,11 @@ describe("the projection contract every declared operation holds, which a lint o
   test("every operation's output is closed: an object in it names every field, save a value open by nature", () => {
     const openByNature: Readonly<Record<string, string>> = {
       "minted[].record": "a minted record's body, which its kind's own schema holds",
+      "claim.list@1 claims[].conditions": "a claim's conditions, which its type's own dimensions name",
+      "claim.list@1 claims[].canonical": "a claim's canonical payload, which its type's own schema holds",
       "config.get@1 value": "a configuration value, any JSON, which its key's own reader holds",
       "config.set@1 value": "a configuration value, any JSON, which its key's own reader holds",
-      "gate.ask@1 pending.input": "the input for the operation it names, held by that one's input schema",
-      "module.new@1 testReport.results[].mismatches[].expected": "a golden's response, any JSON value",
-      "module.new@1 testReport.results[].mismatches[].actual": "a contribution's response, any JSON value",
+      "draft.audit@1 sentences[].next[].input": "the input for the operation it names, held by that one's input schema",
       "module.test@1 results[].mismatches[].expected": "a golden's response, any JSON value",
       "module.test@1 results[].mismatches[].actual": "a contribution's response, any JSON value",
     };
@@ -147,12 +158,8 @@ describe("the projection contract every declared operation holds, which a lint o
   test("every operation declaring a role-matrix action is one whose own minting path checks it", () => {
     // `perform` checks the declared action; this lists the finer check a verb's mint still makes.
     const checkedElsewhere: Readonly<Record<string, string>> = {
-      "ruling.make@2":
+      "ruling.make@3":
         "perform checks `rule`; mintRuling's own authorityOf checks the tier the channel declared, and maySupersede which rulings it may retire",
-      "gate.answer@2": "perform checks `rule`; mintRuling's own authorityOf checks the tier the channel declared",
-      "release.grant@2": "perform checks `publish`; admitPlan refuses a release relayed through model",
-      "release.revoke@2": "perform checks `publish`; admitPlan refuses lifting a seal relayed through model",
-      "release.seal@1": "perform checks `publish`; admitPlan refuses a seal relayed through model",
     };
     const declaring = [...REGISTRY.entries()]
       .filter(([, descriptor]) => descriptor.authority !== null)
@@ -165,28 +172,20 @@ describe("the projection contract every declared operation holds, which a lint o
     // A hand-built writer honours plan mode or declares `plans: false`; a new one says which.
     const honoursPlanMode: Readonly<Record<string, string>> = {
       "blobs.import@1": "puts blobs only when the call is performing",
-      "bundle.rerun@3": "performs a recipe only when the call is performing and says yes",
-      "brief.render@1": "definedOperation",
-      "case.book@1": "definedOperation",
-      "case.save@1": "definedOperation",
-      "challenge.file@2": "definedOperation",
-      "fork.keep@1": "definedOperation",
+      "private.declare@1": "writes the private paths only when the call is performing",
+      "fork.keep@2": "definedOperation",
       "config.set@1": "validates the value, and writes the trust branch only when the call is performing",
       "config.unset@1": "removes the key only when the call is performing",
-      "gate.answer@2": "definedOperation",
-      "release.grant@2": "definedOperation",
-      "release.revoke@2": "definedOperation",
-      "release.seal@1": "definedOperation",
-      "ruling.make@2": "definedOperation",
+      "ruling.make@3": "definedOperation",
       "store.relayout@1": "rewrites the history only when the call is performing",
+      "remote.fetch@1": "fetches with git's dry run when the call is planning",
+      "remote.push@1": "pushes with git's dry run when the call is planning",
       "scope.fork@1": "forks only when the call is performing",
       "scope.merge@1": "merges only when the call is performing",
       "scope.drop@1": "drops only when the call is performing",
-      "case.soundcheck@1": "performs a check only when the call is performing",
-      "case.status@2": "performs a check only when the call is performing",
-      "claim.status@3": "performs a check only when the call is performing",
-      "claim.why@5": "performs a check only when the call is performing",
-      "gate.ask@1": "reaches brief.render through the same context, whose plan mode it carries",
+      "claim.status@4": "performs a check only when the call is performing",
+      "claim.why@8": "performs a check only when the call is performing",
+      "narrow.adopt@1": "definedOperation",
     };
     const planning = [...REGISTRY.entries()]
       .filter(([, descriptor]) => descriptor.effect !== "read" && descriptor.plans)
@@ -201,9 +200,17 @@ describe("the authority a ruling-minting operation declares, driven through runH
   const CLAIM_TYPE = "musai.registry-authority-fixture-test/claim@1";
   const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: CLAIM_TYPE, identityDimensions: ["id"] };
   const CLAIM_TYPES = claimTypesFrom([CLAIM_DECLARATION]);
-  const UNAUTHORISED_PRINCIPAL = "someone-else@example.com";
 
   let workspace: string;
+  let unauthorised: TestKey;
+
+  beforeAll(async () => {
+    unauthorised = await generateTestKey("someone-else");
+  });
+
+  afterAll(async () => {
+    await rm(unauthorised.dir, { recursive: true, force: true });
+  });
 
   afterEach(async () => {
     if (workspace) {
@@ -211,23 +218,15 @@ describe("the authority a ruling-minting operation declares, driven through runH
     }
   });
 
-  /** A booked claim and its brief, with a role grant to another principal: with no trust files
-   * every principal holds every action, and a test would pass vacuously. */
-  async function fixtureWithClaimAndBrief(): Promise<{
-    readonly scope: string;
-    readonly claim: string;
-    readonly brief: string;
-  }> {
+  /** A stored claim, in a workspace whose trust lists a second key and grants it
+   * nothing, so a refusal of that key is for its missing grant, not its missing signer. */
+  async function fixtureWithClaim(): Promise<{ readonly scope: string; readonly claim: string }> {
     workspace = await mkdtemp(join(tmpdir(), "musai-registry-authority-"));
-    await initWorkspace(workspace, { now });
-    await fixWorkspaceKey(workspace);
-    await writeTrustFile(
-      { gitDir: join(workspace, ".musai") },
-      "roles",
-      `${pseudonymOf("arbiter-person")} owner any\n`,
-    );
+    const { gitDir } = await initWorkspace(workspace, { now });
+    const own = await placeWorkspaceKey(gitDir, now);
+    await writeTrustFile({ gitDir }, "allowed-signers", allowedSignersLine(own) + allowedSignersLine(unauthorised));
     const scope = "default";
-    const store = new Store({ ctx: { gitDir: join(workspace, ".musai") }, scope, now, claimTypes: CLAIM_TYPES });
+    const store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
 
     const conditions = { id: "only" };
@@ -246,58 +245,28 @@ describe("the authority a ruling-minting operation declares, driven through runH
     };
     const [claimId] = await store.putMany([{ kind: "claim", value: claim }]);
 
-    const caseRecord: CaseRecord = {
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "registry-authority-fixture",
-      claims: [claimId as RecordId],
-      preset: {
-        module: "musai.core",
-        contribution: "musai.core/bare",
-        moduleRecord: recordId({ marker: "registry-authority-fixture" }),
-      },
-      projectCommit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    };
-    await store.putMany([{ kind: "case", value: caseRecord }]);
-
-    const briefed = await runHandler(briefRender, { claim: claimId as RecordId }, { workspace, scope, now });
-
-    return { scope, claim: claimId as RecordId, brief: briefed.brief };
+    return { scope, claim: claimId as RecordId };
   }
 
-  test("ruling.make@2 refuses not-authorised for a principal the matrix does not grant, before anything is minted", async () => {
-    const { scope, claim, brief } = await fixtureWithClaimAndBrief();
-    const context = { workspace, scope, now, via: "tty" as const, principalName: UNAUTHORISED_PRINCIPAL };
+  test("ruling.make@3 refuses not-authorised for a principal the matrix does not grant, before anything is minted", async () => {
+    const { scope, claim } = await fixtureWithClaim();
+    const context = {
+      core: MUSAI_CORE,
+      workspace,
+      scope,
+      now,
+      via: "tty" as const,
+    };
 
     const refusal = await runHandler(
       rulingMake,
-      { claim, verdict: "holds", reason: "an unauthorised attempt", brief },
+      { claim, verdict: "holds", reason: "an unauthorised attempt", key: unauthorised.keyPath },
       context,
     ).catch((error: unknown) => error);
 
     expect(refusal).toMatchObject({
       reason: "not-authorised",
-      about: [pseudonymOf(UNAUTHORISED_PRINCIPAL), expect.any(String)],
-    });
-  });
-
-  test("gate.answer@2 is gated exactly as ruling.make@2, for the same unauthorised principal", async () => {
-    const { scope, claim, brief } = await fixtureWithClaimAndBrief();
-    const context = { workspace, scope, now, via: "tty" as const, principalName: UNAUTHORISED_PRINCIPAL };
-
-    const refusal = await runHandler(
-      gateAnswer,
-      { pending: claim, brief, choice: "holds", reason: "an unauthorised attempt" },
-      context,
-    ).catch((error: unknown) => error);
-
-    expect(refusal).toMatchObject({
-      reason: "not-authorised",
-      about: [pseudonymOf(UNAUTHORISED_PRINCIPAL), expect.any(String)],
+      about: [unauthorised.principal, expect.any(String)],
     });
   });
 });

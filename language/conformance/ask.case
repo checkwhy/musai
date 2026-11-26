@@ -1,0 +1,112 @@
+=== case a-question-answers-each-row-with-the-lines-it-rests-on
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+moment noon after dawn
+moment dusk after noon
+@dawn
+  cass.in = Mill
+  bram.in = Quay
+@noon
+  bram.in = Mill
+--- expect
+ask cass.in = ?p at story-time: dusk is holds
+  row Mill rests reed.canon:7
+ask bram.in = ?p at story-time: ?m is holds
+  row Mill, dusk rests reed.canon:10
+  row Mill, noon rests reed.canon:10
+  row Quay, dawn rests reed.canon:8
+ask cass with bram at story-time: noon is holds
+  rests reed.canon:7, reed.canon:10
+
+=== case a-closed-question-that-fails-still-names-what-it-read
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@dawn
+  cass.in = Mill
+--- expect
+ask cass.in = Quay at story-time: dawn is fails
+  rests reed.canon:5
+
+=== case a-question-over-a-hole-is-open-and-names-what-would-fill-it
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  colour(p) = red
+  hole colour(q) ; by ruling ann ; candidates [red, green]
+--- expect
+ask colour(q) = red is open
+  unsettled hole colour(q) by ruling ann rests a.stave:4
+ask colour(?x) = red is holds
+  row p rests a.stave:3
+  open q
+  unsettled hole colour(q) by ruling ann rests a.stave:4
+
+=== case a-contested-slot-is-unsettled-with-both-values
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade changes
+moment dawn
+@dawn
+  cass.trade = smuggler
+  cass.trade = miller
+--- expect
+finding contradiction(cass, trade, dawn)
+ask cass.trade = smuggler at story-time: dawn is open
+  rests reed.canon:5, reed.canon:6
+  unsettled contested trade(cass) = miller | smuggler rests reed.canon:5, reed.canon:6
+
+=== case a-question-naming-an-undeclared-predicate-is-refused
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@dawn
+  cass.in = Mill
+--- expect
+ask cass.whereabouts = ?p is refused
+
+=== case a-variable-a-quantifier-binds-is-no-column-of-the-question
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  colour(p) = red
+  colour(q) = green
+--- expect
+ask colour(?x) = red and (some y in item: colour(y) = green) is holds
+  row p rests a.stave:3, a.stave:4
+
+=== case what-a-party-knows-rests-on-the-lines-that-gave-it-the-belief
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+predicate trade moves
+moment dawn
+moment noon after dawn
+@dawn
+  cass.in = Mill
+  bram.in = Mill
+  dina.in = Quay
+  cass.trade = smuggler
+  dina.trade = baker
+  bram learns cass.trade
+@noon
+  bram.in = Quay
+--- expect
+ask bram knows cass.trade = smuggler at story-time: noon is holds
+  rests reed.canon:10, reed.canon:12
+ask bram knows bram.in = Quay at story-time: noon is holds
+  rests reed.canon:14

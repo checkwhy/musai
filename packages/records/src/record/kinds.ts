@@ -1,13 +1,13 @@
 export const RECORD_KINDS = [
   "claim",
-  "argument",
   "run",
   "ruling",
   "rule",
-  "case",
-  "artifact",
   "attestation",
   "module",
+  "reading",
+  "refusal",
+  "adoption",
 ] as const;
 
 export type RecordKind = (typeof RECORD_KINDS)[number];

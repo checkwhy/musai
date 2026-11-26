@@ -9,7 +9,10 @@ import {
   readAllowedSignersLine,
   secondsOf,
 } from "../src/allowed-signers.js";
-import { CONFORMANCE_DIR, SOME_KEY as ED25519 } from "./conformance-bundles.js";
+
+export const CONFORMANCE_DIR = fileURLToPath(new URL("../../../conformance", import.meta.url));
+
+const ED25519 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK2BQWDJDXC+Z7BUUruH+wCErasTO3aYNeoSUkCdWdb5";
 
 const ECDSA =
   "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLyXQ58Vd/sPi8ChbwrxUUonffJNNUCpmvbDj3xNQy356BCE4UQHrvZmwNpzBIoJL6IneUqmCFS/N287UplxuVE=";

@@ -1,0 +1,812 @@
+vocabulary musai.world@1
+uses musai.kernel@1
+
+# The world pack: a world's story time, its facts, who knows what, its laws, the things that are
+# subjects (events, secrets, lies, rules, wants, relations), and the telling. The canon language
+# is this vocabulary's forms, at the end of the file.
+
+# ---------------------------------------------------------------------------------------------
+# Kinds
+
+kind world
+  part base: many world
+  part dropped: one bool
+kind moment
+  part after: many moment
+  part within: one moment
+  part on: one date
+  part gap: one duration
+  part wait-after: many wait
+  part lasts: one duration
+  part telling-point: one bool
+kind wait
+  part from-moment: one moment
+  part takes: one duration
+kind subject is party ; open
+kind relation is subject ; open
+  part member: many subject
+kind reader is party
+the-reader is reader
+# Where the author's material says a line: a source kind, and a date or a number within it.
+kind source
+  part source-kind-of: one source-kind
+author is source-kind
+picture is source-kind
+turn is source-kind
+kind event is thing
+  part happens: one moment
+  part place: one text
+  part takes-part: many subject
+  part sees: many subject
+  part misses: many subject
+kind secret is thing
+  part covers: many statement-ref
+  part keeper: many subject ; over story-time
+kind lie is thing
+  part tells: one statement-ref
+  part teller: many subject
+  part audience: many subject
+  part told-at: one moment
+kind want is thing
+  part wanter: one subject
+  part aim: one statement-ref
+  part by-moment: one moment
+  part given-up: one bool ; persistence once ; over story-time
+  state open
+  state met when aim(this)
+  state given-up from open
+kind rule is thing
+kind law is thing
+  part form: one text ; candidates ["travel", "elapsed", "bound", "requires"]
+  part governs: one predicate-name
+  part value: one text
+  part law-route: many route
+  part since: one predicate-name
+  part unit: one text
+  part least: one number
+  part most: one number
+  part needs: many predicate-name
+  part excludes: many predicate-name
+  part where: many statement-ref
+kind route
+  part from-place: one text
+  part to-place: one text
+  part takes: one duration
+  part oneway: one bool
+kind scene is thing
+  part happens: one moment
+  part order: one telling
+  part pov: one subject
+  part uses: many statement-ref
+  part uses-thing: many thing
+  part relies: many statement-ref
+  part asks: many statement-ref
+  part hints: many statement-ref
+  part reveals: many statement-ref
+
+# ---------------------------------------------------------------------------------------------
+# Dimensions
+
+token gap-term: {moment: name} ["+" {wait: duration}]
+
+dimension story-time: dag of moment ; order by after, within, on, wait-after ; persistence inertial
+  ; metric duration ; expansions within
+dimension telling: ordered ; order segments ; persistence inertial
+# How a fact shows: a line written `; face public` holds only in what others see, `; face private`
+# only in what is so behind it, and a line with no face in both.
+dimension face: identity ; persistence pointwise ; default private
+# A subject written as members joined by `+` is the relation of those members, in any order.
+join relation-of
+
+# ---------------------------------------------------------------------------------------------
+# Contexts
+
+# A world that names no base is canon; one that names bases is a what-if, or a proposal when its
+# adoption is a hole (see `adopted` below).
+context canon(w: world) ; held by world-owner(w)
+context fork(w: world) over world-context(base(w)) ; held by world-author(w)
+
+# A mind: what one character believes, in the world asked about. It inherits the same mind in
+# each base of that world, so a what-if's minds read as canon's until it says otherwise. Its clock
+# is story time: each belief is held from the moment it is learned, and is about the moment the
+# learning names, kept only where its predicate is over story time (spec §6.1, §6.3).
+context belief(k: subject, c: context) over belief(k, bases(c)) ; held by k ; mind along story-time
+  # What others show: a witness sees the public face of what holds.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?m
+    when observes(k, ?s, ?p, ?m) and says(c, ?s, ?p, ?v) at story-time: ?m, face: public
+  # What a party is told or reads with a value: that value, whoever said it.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?m
+    when hears(k, ?s, ?p, ?v, ?m)
+  # Told by someone with no value named: what the teller believed there.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?m
+    when some j: hears-from(k, j, ?s, ?p, ?m) and says(belief(j, c), ?s, ?p, ?v) at story-time: ?m
+  # Who takes part in an event or sees it learns that it happened and what it brings about.
+  derive says(this, ?e, happens, ?m) ; held ?m
+    when witness(?e, k) and happens(?e) = ?m
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?m
+    when some e: brings-about(e, ?s, ?p, ?v) and witness(e, k) and happens(e) = ?m
+  # A lie's listener holds the lie's one statement, and nothing of the other listeners.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?m
+    when some l: audience(l) has k and tells(l) = ref(?s, ?p, ?v) and told-at(l) = ?m
+  # What holds of the mind's own subject, behind its face, save a slot a secret covers and keeps
+  # from it: learned where the fact is stated or a keeper joins, and held on from there.
+  derive says(this, k, ?p, ?v) at story-time: ?m ; held ?m
+    when (stated says(c, k, ?p, ?v) at story-time: ?m
+        or some s in secret: covers-slot(s, k, ?p, ?v) and stated keeper(s) has k at story-time: ?m)
+      and says(c, k, ?p, ?v) at story-time: ?m
+      and not unnoticed(k, ?p, ?v)
+      and (not covered(k, ?p, ?v) or no s in secret: covers-slot(s, k, ?p, ?v)
+        and not keeper(s) has k at story-time: ?m)
+  # A mind that starts from others: from the moment, what each of them held of every moment up
+  # to it, as lived, and nothing after.
+  derive says(this, ?s, ?p, ?v) at story-time: ?a ; held ?m
+    when some j: inherits(k, j, ?m)
+      and says(belief(j, c), ?s, ?p, ?v) at story-time: ?a held at ?m
+      and (?a before ?m or ?a = ?m)
+
+# A lie: the one statement its tellers put to its audience. Sparse, so no listener reads another
+# listener's beliefs through it.
+context lie(l: lie, c: context) ; held by teller(l)
+  derive says(this, ?s, ?p, ?v) at story-time: ?m
+    when tells(l) = ref(?s, ?p, ?v) and told-at(l) = ?m
+
+# The reader: a mind whose clock is the telling. What a scene reveals is held from the scene's
+# place in the telling, and is about the scene's moment in story time.
+context reader-belief(r: reader, c: context) ; held by r ; mind along telling
+  derive says(this, ?s, ?p, ?v) at story-time: ?m ; held ?o
+    when some sc: reveals(sc) has ref(?s, ?p, ?v) and order(sc) = ?o and happens(sc) = ?m
+
+predicate world-owner(w: world) -> principal
+predicate world-author(w: world) -> principal
+function world-context(w: world) -> context ; by musai.world/context-of ; steps 10
+
+# A proposal waits for its keeper's yes.
+hole adopted(w: world) ; by ruling world-owner(base(w))
+
+# ---------------------------------------------------------------------------------------------
+# Knowledge
+
+predicate sees-slot(k: subject, s: subject, p: predicate-name, m: moment) ; many
+predicate learns-value(k: subject, s: subject, p: predicate-name, v: value, m: moment) ; many
+predicate learns-from(k: subject, j: subject, s: subject, p: predicate-name, m: moment) ; many
+predicate told-by(k: subject, t: subject, s: subject, p: predicate-name, m: moment) ; many
+predicate inherits(k: subject, j: subject, m: moment) ; many
+# What a party takes in: what the world's lines say it learns, and whatever a pack using this one
+# derives into the same three, as a drill derives a look at a dashboard.
+derive observes(k: subject, s: subject, p: predicate-name, m: moment) when sees-slot(k, s, p, m)
+derive hears(k: subject, s: subject, p: predicate-name, v: value, m: moment)
+  when learns-value(k, s, p, v, m)
+derive hears-from(k: subject, j: subject, s: subject, p: predicate-name, m: moment)
+  when learns-from(k, j, s, p, m)
+# A fact true of its subject and unknown to it, as a flaw its owner does not see.
+predicate unnoticed(s: subject, p: predicate-name, v: value) ; many
+# The relation of some subjects, named by their names sorted by code point and joined by `+`, so
+# `tom+ana` and `ana+tom` are one relation.
+function relation-of(members: many subject) -> relation ; by musai.world/relation-of ; steps 100
+predicate brings-about(e: event, s: subject, p: predicate-name, v: value) ; many
+
+# A slot some secret covers: of a `many` predicate, one value of it.
+derive covers-slot(s: secret, k: subject, p: predicate-name, v: value)
+  when some f in covers(s): subject(f) = k and predicate(f) = p
+    and (cardinality(p) != "many" or value(f) = v)
+derive covered(k: subject, p: predicate-name, v: value) when some s in secret: covers-slot(s, k, p, v)
+derive witness(e: event, k: subject)
+  when (takes-part(e) has k or sees(e) has k) and not misses(e) has k
+
+# Whereabouts: a canon file restates `predicate in moves`, which this declaration is.
+predicate in(subject: subject) -> value ; one ; over story-time ; persistence inertial ; change free
+predicate with(a: subject, b: subject) ; infix
+derive with(a: subject, b: subject) when a != b and in(a) = in(b)
+
+# Knowing what holds of a slot, whatever its value.
+# What a belief may pass along: two people in one place.
+channel together(j: subject, k: subject) when j with k
+
+derive knows-slot(k: subject, s: subject, p: predicate-name)
+  when says(here, s, p, ?v) and says(belief(k, here), s, p, ?v)
+
+# ---------------------------------------------------------------------------------------------
+# Laws: each law form is a finding over the predicate the author named
+
+# The least total of `takes` over a path of the law's routes from a to b, `--` going both ways
+# and `->` one way; unbounded where no path joins them.
+function shortest-route(l: law, a: text, b: text) -> duration ; by musai.world/route ; steps 100000
+function whole-years(a: date, b: date) -> number ; by musai.world/whole-years ; steps 100
+function date-of(m: moment) -> date ; by musai.world/date-of ; steps 10000
+# The minutes from the end of a to the start of b, where story time fixes them exactly.
+function minutes-between(a: moment, b: moment) -> number ; by musai.world/minutes-between ; steps 10000
+
+derive moved(s: subject, p: predicate-name, a: text, m1: moment, b: text, m2: moment)
+  when next-stated(here, s, p, m1, m2)
+    and stated says(here, s, p, b) at story-time: m2
+    and stated says(here, s, p, a) at story-time: m1 and a != b
+
+finding law-travel(l: law) -> (s: subject, a: text, m1: moment, b: text, m2: moment)
+  where form(l) = travel and moved(s, governs(l), a, m1, b, m2)
+    and span(m1, m2) < shortest-route(l, a, b)
+  says "law {l} breaks at {m2}: {s} goes {a} to {b}, {shortest-route(l, a, b)}, in {span(m1, m2)}, {short-by(shortest-route(l, a, b), span(m1, m2))} short"
+  severity error ; group laws
+
+finding law-elapsed(l: law) -> (s: subject, m: moment, n: value, d: value)
+  where form(l) = elapsed and says(here, s, governs(l), n) at story-time: m
+    and says(here, s, since(l), d) at story-time: m
+    and n != whole-years(d, date-of(m))
+  says "law {l} breaks at {m}: {s} is {n}, {whole-years(d, date-of(m))} years after {d}"
+  severity error ; group laws
+
+finding law-bound(l: law) -> (s: subject, m: moment, n: value)
+  where form(l) = bound and says(here, s, governs(l), n) at story-time: m
+    and (n < least(l) or n > most(l))
+    and no m0: m0 before m and some n0: says(here, s, governs(l), n0) at story-time: m0
+      and (n0 < least(l) or n0 > most(l))
+  says "law {l} breaks at {m}: {s}.{governs(l)} is {n}"
+  severity error ; group laws
+
+finding law-requires(l: law) -> (s: subject, m: moment)
+  where form(l) = requires and says(here, s, governs(l), value(l)) at story-time: m
+    and (some q in needs(l): not says(here, s, q, true) at story-time: m
+      or some q in excludes(l): says(here, s, q, true) at story-time: m)
+  says "law {l} breaks at {m}: {s} has {governs(l)} = {value(l)} without what it needs"
+  severity error ; group laws
+
+# ---------------------------------------------------------------------------------------------
+# Plot: causes, and what characters act on
+
+predicate caused-by(s: subject, p: predicate-name, m: moment, cause: statement-ref) ; many
+predicate by-chance(s: subject, p: predicate-name, m: moment) ; many
+
+finding uncaused() -> (s: subject, p: predicate-name, m: moment)
+  where change(p) = caused and moved(s, p, ?a, ?m1, ?b, m)
+    and not caused-by(s, p, m, ?c) and not by-chance(s, p, m)
+    and not some e: brings-about(e, s, p, ?b) and happens(e) = m
+  says "{s}.{p} changes at {m} with no cause"
+  severity warning ; group plot
+
+finding acts-unknowing() -> (s: subject, p: predicate-name, a: value, m: moment, k: subject, f: statement-ref)
+  where caused-by(s, p, m, f) and stated says(here, s, p, a) at story-time: m
+    and believer(f) = k and not k believes f at story-time: m
+    and not says(belief(k, here), subject(f), predicate(f), ?v) at story-time: m
+  says "[unknown] {s} {p} = {a} at {m}, acting on {f}, which {k} does not know"
+  severity warning ; group plot
+
+finding acts-otherwise() -> (s: subject, p: predicate-name, a: value, m: moment, k: subject, f: statement-ref)
+  where caused-by(s, p, m, f) and stated says(here, s, p, a) at story-time: m
+    and believer(f) = k and not k believes f at story-time: m
+    and says(belief(k, here), subject(f), predicate(f), ?v) at story-time: m
+  says "[otherwise] {s} {p} = {a} at {m}, acting on {f}, which {k} believes otherwise"
+  severity warning ; group plot
+
+derive story-end(m: moment) when m is moment and no n in moment: m before n
+
+# ---------------------------------------------------------------------------------------------
+# Knowledge holes: a learning or a scene's reliance nothing in the story explains
+
+derive holds-slot(k: subject, s: subject, p: predicate-name)
+  when says(belief(k, here), s, p, ?v)
+derive learns-slot(k: subject, s: subject, p: predicate-name, m: moment)
+  when told-by(k, ?j, s, p, m) or learns-value(k, s, p, ?v, m) or sees-slot(k, s, p, m)
+# A party knows of a slot at a moment what it holds there, or has learned by then.
+derive knew(k: subject, s: subject, p: predicate-name, m: moment)
+  when m is moment and (holds-slot(k, s, p) at story-time: m
+    or (learns-slot(k, s, p, ?m0) and not m before ?m0))
+derive first-learns(k: subject, s: subject, p: predicate-name, m: moment)
+  when learns-slot(k, s, p, m) and no m2: learns-slot(k, s, p, m2) and m2 before m
+derive told-blind(k: subject, j: subject, s: subject, p: predicate-name, m: moment)
+  when learns-from(k, j, s, p, m) and not knew(j, s, p, m)
+derive told-unsourced(k: subject, j: subject, s: subject, p: predicate-name, m: moment)
+  when told-by(k, j, s, p, m) and learns-value(k, s, p, ?v, m) and not knew(j, s, p, m)
+
+query learnt(k: subject, s: subject, p: predicate-name) -> (m: moment)
+  where learns-slot(k, s, p, m)
+# What a party, at a moment, believes holds of a slot there; and what holds there.
+query believed(k: subject, s: subject, p: predicate-name, m: moment) -> (v: value)
+  where says(belief(k, here), s, p, v) at story-time: m
+query holding(s: subject, p: predicate-name, m: moment) -> (v: value)
+  where says(here, s, p, v) at story-time: m
+
+finding teller-unknowing() -> (k: subject, s: subject, p: predicate-name, m: moment, j: subject)
+  where told-blind(k, j, s, p, m) and not learns-slot(j, s, p, ?m2)
+  says "{k} learns {s} {p} from {j} at {m}, where {j} does not know it; {j} never learns it"
+  severity warning ; group holes
+
+finding teller-unknowing-then() -> (k: subject, s: subject, p: predicate-name, m: moment, j: subject, m2: moment)
+  where told-blind(k, j, s, p, m) and first-learns(j, s, p, m2)
+  says "{k} learns {s} {p} from {j} at {m}, where {j} does not know it; {j} learns it at {m2}"
+  severity warning ; group holes
+
+finding unsourced() -> (k: subject, s: subject, p: predicate-name, m: moment, j: subject)
+  where told-unsourced(k, j, s, p, m) and not learns-slot(j, s, p, ?m2)
+  says "{k} learns {s} {p} from {j} at {m}, and nothing records how {j} knows it; {j} never learns it"
+  severity warning ; group holes
+
+finding unsourced-then() -> (k: subject, s: subject, p: predicate-name, m: moment, j: subject, m2: moment)
+  where told-unsourced(k, j, s, p, m) and first-learns(j, s, p, m2)
+  says "{k} learns {s} {p} from {j} at {m}, and nothing records how {j} knows it; {j} learns it at {m2}"
+  severity warning ; group holes
+
+finding learns-nothing() -> (k: subject, s: subject, p: predicate-name, m: moment)
+  where sees-slot(k, s, p, m) and not says(here, s, p, ?v) at story-time: m
+  says "{k} learns {s} {p} at {m} by seeing it, where the world holds nothing for it"
+  severity warning ; group holes
+
+finding foreknown() -> (k: subject, s: subject, p: predicate-name, v: value, m: moment, m2: moment)
+  where learns-value(k, s, p, v, m) and not told-by(k, ?j, s, p, m)
+    and not says(here, s, p, v) at story-time: m
+    and stated says(here, s, p, v) at story-time: m2 and m before m2
+    and no m3: m before m3 and m3 before m2 and stated says(here, s, p, v) at story-time: m3
+  says "{k} learns {s} {p} = {v} at {m} with no one telling them, but the world holds it only from {m2}"
+  severity warning ; group holes
+
+finding relies-unknowing(sc: scene) -> (f: statement-ref)
+  where relies(sc) has f and believer(f) = ?k
+    and not knew(?k, subject(f), predicate(f), happens(sc))
+  says "{sc} ({happens(sc)}, told at {order(sc)}): {believer(f)} acts on {subject(f)} {predicate(f)} without knowing it there"
+  severity warning ; group holes
+
+finding relies-empty(sc: scene) -> (f: statement-ref)
+  where relies(sc) has f and believer(f) = ?k
+    and knew(?k, subject(f), predicate(f), happens(sc))
+    and not holds-slot(?k, subject(f), predicate(f)) at story-time: happens(sc)
+  says "{sc} ({happens(sc)}, told at {order(sc)}): {believer(f)} acts on {f}, but believes nothing there"
+  severity warning ; group holes
+
+finding relies-otherwise(sc: scene) -> (f: statement-ref, b: value)
+  where relies(sc) has f and believer(f) = ?k
+    and says(belief(?k, here), subject(f), predicate(f), b) at story-time: happens(sc)
+    and not ?k believes f at story-time: happens(sc)
+  says "{sc} ({happens(sc)}, told at {order(sc)}): {believer(f)} acts on {f}, but believes {b} there"
+  severity warning ; group holes
+
+# ---------------------------------------------------------------------------------------------
+# Story time
+
+# A moment no `after` or `within` joins to another starts a line of story time, which a date alone
+# does not join to the rest. One written after another start opens a line of its own, and the
+# moment written just before it is the likeliest it follows.
+derive starts-story(m: moment) when m is moment and no n: (after(m) has n or within(m) = n) and n is moment
+derive on-line(m: moment, s: moment) when starts-story(s) and (s = m or s before m)
+finding loose() -> (m: moment, w: moment)
+  where m is moment and starts-story(m) and (some o in moment: starts-story(o) and written-before(o, m))
+    and w is moment and written-before(w, m)
+    and no x in moment: written-before(w, x) and written-before(x, m)
+  says "moment {m} opens a line of story time of its own, so nothing stated before it holds there; if it follows moment {w}, write \"moment {m} after {w}\""
+  severity warning ; group story-order
+
+# Two fine moments on one line that nothing orders: story order sets them by name. The finding
+# names the later written, which is the one an `after` is likeliest missing from.
+finding unordered() -> (a: moment, b: moment)
+  where unordered(a, b) and a is moment and b is moment and written-before(b, a)
+    and not within(a) = within(b)
+    and (no x in moment: within(x) = a) and (no x in moment: within(x) = b)
+    and (some s in moment: on-line(a, s) and on-line(b, s))
+  says "moment {a} has no order against {b}, so story order sets them by name; add the after that says which comes first"
+  severity warning ; group story-order
+
+# A slot one voice gives two values nothing ranks apart, where it first is; two voices that
+# differ are a dispute, which the story may mean.
+finding contradiction() -> (s: subject, p: predicate-name, m: moment)
+  where contested(here, s, p) at story-time: m
+    and no m2: contested(here, s, p) at story-time: m2 and m2 before m
+  says "[contradiction] {s}.{p} holds two values at {m}"
+  severity error ; group contradictions
+
+view dispute() -> (s: subject, p: predicate-name, m: moment)
+  where disputed(here, s, p) at story-time: m
+    and no m2: disputed(here, s, p) at story-time: m2 and m2 before m
+  says "[dispute] voices differ on {s}.{p} at {m}"
+
+# A line a higher-ranked source overrules: build lists it, as it does today.
+finding overruled() -> (s: statement)
+  where overruled(s) and context-of(s) = here
+  says "{s} is overruled by a higher-ranked source"
+  severity lint
+
+# ---------------------------------------------------------------------------------------------
+# The telling
+
+predicate planted(s: subject, p: predicate-name, m: moment, note: text) ; many
+
+finding unprepared(sc: scene) -> (f: statement-ref)
+  where relies(sc) has f
+    and not the-reader believes (f at story-time: happens(sc)) at telling: order(sc)
+  says "[unprepared] {sc} leans on {f} before the reader is told it"
+  severity lint
+
+finding unfired() -> (s: subject, p: predicate-name, m: moment)
+  where planted(s, p, m, ?n)
+    and not some sc: (uses(sc) has ref(s, p) or relies(sc) has ref(s, p)) and m before happens(sc)
+  says "[unfired] the setup {s}.{p} at {m} is never paid off"
+  severity lint ; group plot
+
+# For the writer of a scene: each fact it leans on, what holds there, and what its point of view
+# believes: the same value, another one, or nothing. A scene goes wrong both ways, by stating what
+# the character does not know and by denying what the character does.
+derive leans-on(sc: scene, s: subject, p: predicate-name)
+  when some f in uses(sc): subject(f) = s and predicate(f) = p
+derive leans-on(sc: scene, s: subject, p: predicate-name)
+  when some f in relies(sc): subject(f) = s and predicate(f) = p
+derive pov-holds-some(sc: scene, s: subject, p: predicate-name)
+  when says(belief(pov(sc), here), s, p, ?w) at story-time: happens(sc)
+
+# A `many` slot is judged value by value: held and believed (same), held and not believed
+# (unknown), believed and not held (wrong).
+brief scene-brief(sc: scene) -> (s: subject, p: predicate-name, v: value, stance: text, b: value)
+  where leans-on(sc, s, p)
+    and (cardinality(p) != "many" and says(here, s, p, v) at story-time: happens(sc)
+        and ((says(belief(pov(sc), here), s, p, b) at story-time: happens(sc)
+            and (b = v and stance = "same" or b != v and stance = "other"))
+          or (not pov-holds-some(sc, s, p) and stance = "nothing" and b = ""))
+      or cardinality(p) = "many" and says(here, s, p, v) at story-time: happens(sc)
+        and (says(belief(pov(sc), here), s, p, v) at story-time: happens(sc)
+            and stance = "same" and b = v
+          or not says(belief(pov(sc), here), s, p, v) at story-time: happens(sc)
+            and stance = "unknown" and b = "")
+      or cardinality(p) = "many" and says(belief(pov(sc), here), s, p, b) at story-time: happens(sc)
+        and not says(here, s, p, b) at story-time: happens(sc) and stance = "wrong" and v = "")
+  says "{s}.{p} = {v}; {pov(sc)} believes {stance} {b}"
+
+# ---------------------------------------------------------------------------------------------
+# Openings: what the world makes possible now
+
+opening near-leak(s: secret) -> (k: subject, m: moment)
+  where some f in covers(s): some j: keeper(s) has j and j with k at story-time: m
+    and not keeper(s) has k at story-time: m and not k knows f at story-time: m
+  says "{k} is with a keeper of {s} at {m}"
+
+opening wanting(w: want) -> ()
+  where not met(w) and not given-up(w)
+  says "{wanter(w)} still wants {aim(w)}"
+
+# ---------------------------------------------------------------------------------------------
+# Holes
+
+# A canon line `s.p = ?` declares a hole at its slot, with the fillers its `; by` names; see the
+# `unknown` form.
+
+# =============================================================================================
+# Forms: the canon language
+
+form world-line
+  pattern "world" {w: name} ["uses" {v: list of vocabulary}]
+  means {w} is world
+  means uses {v} when {v}
+
+form predicate-line
+  pattern "predicate" {p: name} [("changes" | "moves" | "fixed" | "once" | "many" | "amount"):kind]
+    ["by" {key: name}]
+  attributes means: text
+  means predicate {p}(subject: subject) {properties} ; over story-time, face ; means {means}
+    ; keyed by {key}: text
+  table properties by kind
+    changes: "-> value ; one ; persistence inertial ; change caused"
+    moves:   "-> value ; one ; persistence inertial ; change free"
+    fixed:   "-> value ; one ; persistence fixed"
+    once:    "; one ; persistence once"
+    many:    "-> value ; many ; persistence inertial"
+    amount:  "-> number ; sum ; persistence inertial"
+    default: changes
+
+form moment-line
+  pattern "moment" {m: name}
+    ( "after" {after: list of gap-term}
+    & "within" {within: name}
+    & "on" {on: date}
+    & "gap" {gap: duration}
+    & "lasts" {lasts: duration}
+    & "telling":telling )
+  attributes note: text
+  means {m} is moment
+  means for each {a} in {after}: after({m}) = {a.moment}
+  means for each {a} in {after}: wait-after({m}) = wait({a.moment}, {a.wait}) when {a.wait}
+  means within({m}) = {within}
+  means on({m}) = {on}
+  means gap({m}) = {gap}
+  means lasts({m}) = {lasts}
+  means telling-point({m}) = {telling}
+
+form at-moment opens moment-block
+  pattern "@" {at: coordinate}
+  means at story-time: {at}
+
+form fact inside moment-block, event-block, scene-block
+  pattern {s: phrase} "." {p: name} ["[" {key: name} "]"] "=" {v: rest}
+  attributes until: moment, voice: subject, from: source, note: text, because: list of ref,
+    chance: flag, planted: text, name: name, face: text, by: event, unnoticed: flag
+  means {p}({s}) = {v} at story-time: {block.at}, face: {face} ; key {key}
+  means unnoticed({s}, {p}, {v}) when {unnoticed}
+  means for each {c} in {because}: caused-by({s}, {p}, {block.at}, {c})
+  means by-chance({s}, {p}, {block.at}) when {chance}
+  means planted({s}, {p}, {block.at}, {planted})
+  means brings-about({block.event}, {s}, {p}, {v})
+
+form unknown inside moment-block
+  pattern {s: phrase} "." {p: name} "=" "?"
+  attributes by: list of text, candidates: list of value, sealed: subject
+  means hole {p}({s}) at story-time: {block.at} ; by {by} ; candidates {candidates}
+    ; sealed from {sealed}
+
+form fill inside moment-block
+  pattern "fill" {s: phrase} "." {p: name} ["=" {v: rest}]
+  attributes by: text, seed: text
+  means fill {p}({s}) = {v} at story-time: {block.at} ; by {by} ; seed {seed}
+  means fill {p}({s}) at story-time: {block.at} ; by {by} ; seed {seed} unless {v}
+
+form amount inside moment-block, event-block, scene-block
+  pattern {s: phrase} "." {p: name} ("+" | "-"):sign {n: number}
+  attributes note: text, voice: subject, from: source, because: list of ref, by: event
+  means {p}({s}) = {negate}{n} at story-time: {block.at} ; note {note}
+  table negate by sign
+    "+": ""
+    "-": "-"
+
+form flag inside moment-block, event-block, scene-block
+  pattern {s: phrase} "." {p: name}
+  attributes until: moment, voice: subject, from: source, because: list of ref, chance: flag,
+    name: name, face: text
+  means {p}({s}) at story-time: {block.at}, face: {face}
+
+# One form for every learning. With a value, the party holds that value, and `; from` records
+# who said it; with none, it holds what holds there, or what the one it learns from believed; a
+# label names one statement, whose value it holds.
+form learns inside moment-block, event-block, scene-block
+  pattern {k: name} "learns" {f: ref}
+  attributes from: subject
+  means sees-slot({k}, {f.s}, {f.p}, {block.at}) unless {f.v} unless {from}
+  means learns-value({k}, {f.s}, {f.p}, {f.v}, {block.at})
+  means told-by({k}, {from}, {f.s}, {f.p}, {block.at})
+  means learns-from({k}, {from}, {f.s}, {f.p}, {block.at}) unless {f.v}
+
+# A subject that starts from the minds of others, at the block's moment or the one it names.
+form inherits-line
+  pattern {k: name} "inherits" {from: list of name} ["at" {at: coordinate}]
+  means for each {j} in {from}: inherits({k}, {j}, {at})
+  means for each {j} in {from}: inherits({k}, {j}, {block.at}) unless {at}
+
+# A relation is written by its members, in any order.
+token members: {a: name} "+" {b: name} ["+" {c: name}]
+
+form relation-fact inside moment-block, event-block, scene-block
+  pattern {r: members} "." {p: name} ["[" {key: name} "]"] "=" {v: rest}
+  attributes until: moment, voice: subject, from: source, note: text, because: list of ref,
+    face: text
+  means relation-of([{r.a}, {r.b}, {r.c}]) is relation
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.a}
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.b}
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.c}
+  means {p}(relation-of([{r.a}, {r.b}, {r.c}])) = {v} at story-time: {block.at}, face: {face}
+    ; key {key}
+
+form relation-flag inside moment-block, event-block, scene-block
+  pattern {r: members} "." {p: name}
+  attributes until: moment, voice: subject, from: source, because: list of ref, face: text
+  means relation-of([{r.a}, {r.b}, {r.c}]) is relation
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.a}
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.b}
+  means member(relation-of([{r.a}, {r.b}, {r.c}])) = {r.c}
+  means {p}(relation-of([{r.a}, {r.b}, {r.c}])) at story-time: {block.at}, face: {face}
+
+form law-line opens law-block
+  pattern "law" {l: name} ":" ("travel" | "elapsed" | "bound" | "requires"):form {p: name}
+    ["=" {v: value}]
+  binds block.l = {l}
+  attributes means: text, apart: duration, since: name, unit: text, least: number, most: number,
+    needs: list of name, excludes: list of name, where: list of ref
+  means {l} is law
+  means form({l}) = {form}
+  means governs({l}) = {p}
+  means value({l}) = {v}
+  means since({l}) = {since}
+  means least({l}) = {least}
+  means most({l}) = {most}
+  means for each {q} in {needs}: needs({l}) = {q}
+  means for each {q} in {excludes}: excludes({l}) = {q}
+
+form route-line inside law-block
+  pattern {a: phrase} ("--" | "->"):way {b: phrase} {t: duration}
+  means law-route({block.l}) = route({a}, {b}, {t}, {way})
+
+form same-line
+  pattern "same" "predicate":of-predicate {alias: value} "=" {name: value}
+  means same predicate {alias} = {name} when {of-predicate}
+  means same {alias} = {name} unless {of-predicate}
+
+form rank-line
+  pattern "rank" {order: list of name}
+  means for each {k} in {order}: {k} is source-kind
+  means rank from: {order}
+
+form event-line opens event-block
+  pattern "event" {e: name} "at" {at: coordinate} ["in" {place: phrase}]
+  means {e} is event
+  means happens({e}) = {at}
+  means place({e}) = {place}
+  binds block.at = {at}, block.event = {e}
+
+form event-with inside event-block
+  pattern ("with" | "sees" | "misses"):role {who: list of name}
+  means for each {k} in {who}: {role-part}({block.event}) = {k}
+  table role-part by role
+    with: takes-part
+    sees: sees
+    misses: misses
+
+form secret-line inside moment-block
+  pattern "secret" {s: name} ":" {covers: list of ref}
+  attributes keepers: list of name
+  means {s} is secret
+  means for each {f} in {covers}: covers({s}) = {f}
+  means for each {k} in {keepers}: keeper({s}) = {k} at story-time: {block.at}
+
+form lie-line inside moment-block
+  pattern "lie" {l: name} ":" {f: ref}
+  attributes by: list of name, to: list of name
+  means {l} is lie
+  means tells({l}) = {f}
+  means told-at({l}) = {block.at}
+  means for each {t} in {by}: teller({l}) = {t}
+  means for each {a} in {to}: audience({l}) = {a}
+
+form want-line inside moment-block
+  pattern "want" {w: name} ":" {k: name} "wants" {f: ref}
+  attributes by: moment
+  means {w} is want
+  means wanter({w}) = {k}
+  means aim({w}) = {f}
+  means by-moment({w}) = {by}
+
+form rule-line
+  pattern "rule" {r: name} ":" "whenever" {when: expr}
+  attributes require: expr
+  means {r} is rule
+  means finding rule-{r}() -> *
+    where (({when}) and not ({require})) at story-time: ?m
+    says "[rule] {r} breaks at {m} where {reason-of({when})}: it requires {require}"
+    severity error ; group story
+
+form scene-line opens scene-block
+  pattern "scene" {sc: name} "at" {at: coordinate} ("order" {order: segments} & "pov" {pov: name})
+  means {sc} is scene
+  means happens({sc}) = {at}
+  means order({sc}) = {order}
+  means pov({sc}) = {pov}
+  binds block.at = {at}, block.scene = {sc}
+
+form scene-part inside scene-block
+  pattern ("uses" | "relies" | "asks" | "hints" | "reveals"):part {refs: list of ref}
+  means for each {f} in {refs}: {part}({block.scene}) = {f}
+
+form scene-uses-things inside scene-block
+  pattern "uses" {refs: list of ref} "," {things: list of name}
+  means for each {f} in {refs}: uses({block.scene}) = {f}
+  means for each {t} in {things}: uses-thing({block.scene}) = {t}
+
+form scene-uses-only-things inside scene-block
+  pattern "uses" {things: list of name}
+  means for each {t} in {things}: uses-thing({block.scene}) = {t}
+
+# ---------------------------------------------------------------------------------------------
+# Examples: each is a conformance case of this vocabulary
+
+example an-undeclared-predicate-is-a-type-finding
+  world reed
+  predicate look moves
+  moment dawn
+  @dawn
+    cass.looks = tall
+  expect finding type/undeclared-predicate at 5 edit 5:8-13 "look"
+
+example a-learning-follows-the-author-not-the-story
+  world reed
+  predicate in moves
+  moment dawn
+  moment dusk after dawn
+  @dawn
+    cass.in = Mill
+    bram learns cass.in
+  @dusk
+    cass.in = Quay
+  expect bram believes cass.in = Mill at story-time: dusk is holds
+  expect bram knows cass.in = Quay at story-time: dusk is fails
+
+example a-gap-the-story-does-not-fix-is-open-not-a-break
+  world reed
+  predicate in moves
+  law road: travel in
+    Mill -- Quay 5h
+  moment dawn
+  moment dusk after dawn
+  @dawn
+    cass.in = Mill
+  @dusk
+    cass.in = Quay
+  expect no finding law-travel(road)
+  expect span(dawn, dusk) >= 5h is open
+
+example an-inherited-mind-holds-two-minds-up-to-a-moment-and-nothing-after
+  world reed
+  predicate in moves
+  predicate trade moves
+  moment dawn
+  moment noon after dawn
+  moment dusk after noon
+  @dawn
+    irina.in = Mill
+    cass.trade = smuggler
+    radu learns cass.trade
+  @noon
+    ra inherits irina, radu
+  @dusk
+    irina.in = Docks
+  expect ra believes (irina.in = Mill at story-time: dawn) at story-time: noon is holds
+  expect ra believes cass.trade = smuggler at story-time: noon is holds
+  expect ra believes cass.trade = smuggler at story-time: dawn is fails
+  expect ra believes (irina.in = Docks at story-time: dusk) at story-time: dusk is fails
+
+example a-subject-knows-itself-save-what-a-secret-keeps-or-it-does-not-notice
+  world reed
+  predicate in moves
+  predicate trait many
+  moment dawn
+  @dawn
+    bogdan.in = Mill
+    bogdan.trait = tall
+    bogdan.trait = handsome ; unnoticed
+    bogdan.trait = kind
+    secret softness: bogdan.trait = kind ; keepers ana
+  expect bogdan knows bogdan.in = Mill at story-time: dawn is holds
+  expect bogdan believes bogdan.trait = tall at story-time: dawn is holds
+  expect bogdan believes bogdan.trait = handsome at story-time: dawn is fails
+  expect bogdan believes bogdan.trait = kind at story-time: dawn is fails
+
+example a-learned-value-keeps-its-value-and-its-teller
+  world reed
+  predicate trade moves
+  moment dawn
+  @dawn
+    cass.trade = smuggler
+    nell learns cass.trade
+    bram learns cass.trade = fisher ; from nell
+  expect bram believes cass.trade = fisher at story-time: dawn is holds
+  expect told-by(bram, nell, cass, trade, dawn) is holds
+
+example each-listener-of-a-lie-holds-only-the-lie
+  world reed
+  predicate in moves
+  predicate trade moves
+  moment dawn
+  moment dusk after dawn
+  @dawn
+    cass.in = Mill
+    cass.trade = smuggler
+    ana learns cass.trade = fisher
+  @dusk
+    lie cover: cass.in = Quay ; by cass ; to ana, bram
+  expect bram believes cass.in = Quay at story-time: dusk is holds
+  expect bram believes cass.trade = fisher at story-time: dusk is fails
+
+example two-faces-of-one-slot-hold-apart
+  world reed
+  predicate bond moves
+  moment dawn
+  @dawn
+    tom+ana.bond = friends ; face public
+    ana+tom.bond = lovers ; face private
+  expect ana+tom.bond = lovers at story-time: dawn is holds
+  expect ana+tom.bond = friends at story-time: dawn, face: public is holds
+  expect tom+ana.bond = friends at story-time: dawn is fails
+
+example the-brief-judges-a-many-slot-value-by-value
+  world reed
+  predicate trait many
+  moment dawn
+  @dawn
+    cass.trait = brave
+    cass.trait = proud
+    bram learns cass.trait = brave
+    bram learns cass.trait = cruel
+  scene s1 at dawn order 1 pov bram
+    uses cass.trait
+  expect scene-brief(s1) has (cass, trait, brave, "same", brave) is holds
+  expect scene-brief(s1) has (cass, trait, proud, "unknown", "") is holds
+  expect scene-brief(s1) has (cass, trait, "", "wrong", cruel) is holds
+  expect count {x for x in scene-brief(s1)} = 3 is holds

@@ -1,4 +1,5 @@
 export {
+  type ContributedRecordInput,
   type DeclaredFoldRefusal,
   type DeclaredFoldTable,
   type DeclaredFoldTables,
@@ -20,27 +21,26 @@ export {
   refusedDdl,
 } from "./fold-extension.js";
 export {
-  type Admission,
+  ContributionIdConflictError,
   INDEX_SCHEMA_VERSION,
   IndexDb,
+  type IndexRebuilt,
   RuleRecordConflictError,
 } from "./index-db.js";
+export { latestFirst, latestOf, type Ordered, orderedOf, ownInstantOf } from "./record-order.js";
 export type {
   DeclaredQuery,
   EventCursor,
   FoldInterruptEvent,
   FoldInterruptPhase,
-  IndexedAnchor,
-  IndexedArgument,
-  IndexedArtifact,
   IndexedAttestation,
-  IndexedCase,
   IndexedClaim,
   IndexedContribution,
   IndexedEvent,
   IndexedEvidenceEdge,
   IndexedModuleInstall,
   IndexedRead,
+  IndexedReading,
   IndexedReceipt,
   IndexedRecord,
   IndexedRefusal,
@@ -48,7 +48,6 @@ export type {
   IndexedRuling,
   IndexedRulingOnSlot,
   IndexedSuccessor,
-  IndexedWithdrawing,
   QueryDeclaration,
 } from "./rows.js";
 export { isSafeSqlIdentifier, KERNEL_INDEX_TABLES, QUERYABLE_KERNEL_TABLES } from "./schema.js";

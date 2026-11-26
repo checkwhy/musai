@@ -8,7 +8,16 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const scanRoot = process.argv[2] ? resolve(process.argv[2]) : repoRoot;
 
 // Loaded by no production caller by design, or orphaned on purpose to make the check bite.
-const EXCLUDED_PACKAGES = new Set(["core-module", "lint-fixtures", "scenarios", "test-support"]);
+const EXCLUDED_PACKAGES = new Set([
+  "world-module",
+  "packs",
+  "team-module",
+  "core-module",
+  "harness-claude",
+  "lint-fixtures",
+  "scenarios",
+  "test-support",
+]);
 const EXCLUDED_DIRECTORIES = ["devkit/src/templates"];
 
 const ALLOWLIST_PATH = join("scripts", "orphan-allowlist.md");

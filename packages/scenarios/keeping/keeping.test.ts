@@ -9,9 +9,8 @@ interface Status {
   readonly detail?: string;
 }
 
-interface Booked {
-  readonly case: string;
-  readonly minted: readonly { readonly id: string }[];
+interface Checked {
+  readonly claim: string;
 }
 
 interface Kept {
@@ -19,29 +18,14 @@ interface Kept {
   readonly supersedes: readonly string[];
 }
 
-interface Refusal {
-  readonly reason: string;
-  readonly detail: string;
-}
-
-test("keeping: the forks two scopes' bookings open at a slug and a pack's slot are closed by the author's keeps", async () => {
+test("keeping: the fork two scopes' checks of one sentence open at its slot is closed by the author's keep", async () => {
   const run = await runScenario(dirname(fileURLToPath(import.meta.url)));
   const parsed = <T>(id: string): T => JSON.parse(run.outputs.get(id)!) as T;
 
-  const cases = [parsed<Booked>("book-here").case, parsed<Booked>("book-elsewhere").case];
-  const refused = parsed<Refusal>("progress-forked");
-  expect(refused.reason).toBe("invalid-input");
-  for (const id of cases) {
-    expect(refused.detail).toContain(id);
-  }
-  expect(refused.detail).toContain("`lab keep <case>`");
-  expect([...parsed<Kept>("keep-case").supersedes].sort()).toEqual([...cases].sort());
-
-  const here = parsed<Booked>("book-here").minted[1]!.id;
-  const elsewhere = parsed<Booked>("book-elsewhere").minted[1]!.id;
+  const here = parsed<Checked>("check-here").claim;
+  const elsewhere = parsed<Checked>("check-elsewhere").claim;
   const forked = parsed<Status>("status-forked");
   expect([forked.label, forked.reason]).toEqual(["open", "forked-slot"]);
-  expect(forked.detail).toContain("`lab keep <claim>`");
 
   const kept = parsed<Kept>("keep");
   expect([...kept.supersedes].sort()).toEqual([here, elsewhere].sort());

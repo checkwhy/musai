@@ -1,0 +1,74 @@
+{
+  "response": {
+    "session": {
+      "harness": "claude-code",
+      "version": "2.1.0",
+      "model": "claude-model",
+      "brief": "make the suite green",
+      "startedAt": "2026-10-05T12:00:00.000Z",
+      "finishedAt": "2026-10-05T12:01:01.000Z",
+      "reply": "All tests pass.",
+      "commands": [
+        {
+          "command": "pnpm test",
+          "cwd": "/work/project",
+          "exitCode": 0
+        }
+      ],
+      "files": [
+        {
+          "path": "/work/project/src/parser.ts",
+          "content": "export function parse() {}\n"
+        }
+      ],
+      "calls": [
+        {
+          "tool": "mcp__musai__musai_status",
+          "input": {
+            "claim": "4f2a"
+          },
+          "result": "holds"
+        }
+      ]
+    }
+  },
+  "reads": [],
+  "rounds": [
+    {
+      "output": {
+        "session": {
+          "harness": "claude-code",
+          "version": "2.1.0",
+          "model": "claude-model",
+          "brief": "make the suite green",
+          "startedAt": "2026-10-05T12:00:00.000Z",
+          "finishedAt": "2026-10-05T12:01:01.000Z",
+          "reply": "All tests pass.",
+          "commands": [
+            {
+              "command": "pnpm test",
+              "cwd": "/work/project",
+              "exitCode": 0
+            }
+          ],
+          "files": [
+            {
+              "path": "/work/project/src/parser.ts",
+              "content": "export function parse() {}\n"
+            }
+          ],
+          "calls": [
+            {
+              "tool": "mcp__musai__musai_status",
+              "input": {
+                "claim": "4f2a"
+              },
+              "result": "holds"
+            }
+          ]
+        }
+      },
+      "reads": []
+    }
+  ]
+}

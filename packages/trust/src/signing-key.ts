@@ -1,8 +1,8 @@
 import type { Stats } from "node:fs";
-import { access, chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { isPlainObject, KernelError } from "@musai/records";
+import { basename, dirname, join } from "node:path";
+import { isKernelError, isPlainObject, KernelError } from "@musai/records";
 import { execa } from "execa";
 import { type AllowedSigner, keyPrincipalOf, principalsOf } from "./allowed-signers.js";
 
@@ -74,16 +74,154 @@ export async function readSignerConfig(localDir: string): Promise<SignerConfig> 
   return { keyPath };
 }
 
-/** The public line `ssh-keygen` wrote beside a private key; `null` where the private half is
- * absent or the public half is no key `ssh-keygen` reads. */
+/** The public line `ssh-keygen` wrote beside a private key; `null` where neither the private half
+ * nor an `ssh-agent` holding the key is there, or the public half is no key `ssh-keygen` reads. */
 export async function publicKeyBeside(keyPath: string): Promise<string | null> {
   try {
-    await access(keyPath);
     await execa("ssh-keygen", ["-l", "-f", `${keyPath}.pub`]);
-    return (await readFile(`${keyPath}.pub`, "utf8")).trim();
+    const publicKey = (await readFile(`${keyPath}.pub`, "utf8")).trim();
+    return (await signingHalf(keyPath)) === null ? null : publicKey;
   } catch {
     return null;
   }
+}
+
+/** The environment `ssh-add` and a signing `ssh-keygen` reach the agent through, and no more. */
+export function agentEnv(): Record<string, string> {
+  const socket = process.env["SSH_AUTH_SOCK"];
+  return {
+    PATH: process.env["PATH"] ?? "",
+    HOME: process.env["HOME"] ?? "",
+    ...(socket === undefined || socket === "" ? {} : { SSH_AUTH_SOCK: socket }),
+  };
+}
+
+/** How long `ssh-add -L` may go unanswered before the key's file, where there is one, signs. */
+export const AGENT_ANSWER_TIMEOUT_MS = 3_000;
+
+/** Whether the `ssh-agent` at `SSH_AUTH_SOCK` holds the key whose public half is `publicKey`. */
+async function agentHolds(publicKey: string): Promise<"holds" | "lacks" | "silent"> {
+  const env = agentEnv();
+  if (env["SSH_AUTH_SOCK"] === undefined) {
+    return "lacks";
+  }
+  const [keyType, key] = publicKey.trim().split(/\s+/);
+  const listed = await execa("ssh-add", ["-L"], {
+    env,
+    extendEnv: false,
+    reject: false,
+    timeout: AGENT_ANSWER_TIMEOUT_MS,
+  }).catch(() => null);
+  if (listed?.timedOut === true) {
+    return "silent";
+  }
+  const holds =
+    listed?.exitCode === 0 &&
+    listed.stdout.split("\n").some((line) => {
+      const [heldType, held] = line.trim().split(/\s+/);
+      return heldType === keyType && held === key;
+    });
+  return holds ? "holds" : "lacks";
+}
+
+/** Who signs for a key: an `ssh-agent` holding it, alone or beside its private file, or that file,
+ * where no agent holds the key or the agent did not answer in time. */
+export type KeyCustody = "agent-alone" | "agent-beside-file" | "file" | "file-agent-silent";
+
+export interface SigningHalf {
+  /** What `ssh-keygen -Y sign -f` takes. */
+  readonly path: string;
+  readonly custody: KeyCustody;
+}
+
+/** The half that signs for `keyPath`: the public one where an `ssh-agent` holds the key, since the
+ * agent may ask for a touch, else the private one where it is a file here. */
+export async function signingHalf(keyPath: string): Promise<SigningHalf | null> {
+  const publicPath = `${keyPath}.pub`;
+  const publicKey = await readFile(publicPath, "utf8").catch(() => null);
+  const agent = publicKey === null ? "lacks" : await agentHolds(publicKey);
+  const file = await isFile(keyPath);
+  if (agent === "holds") {
+    return { path: publicPath, custody: file ? "agent-beside-file" : "agent-alone" };
+  }
+  return file ? { path: keyPath, custody: agent === "silent" ? "file-agent-silent" : "file" } : null;
+}
+
+/** Who signs for the key at `keyPath`, or `null` where nothing here can. */
+export async function keyCustody(keyPath: string): Promise<KeyCustody | null> {
+  return (await signingHalf(keyPath))?.custody ?? null;
+}
+
+/** Whether only an `ssh-agent` holds the key at `keyPath`, its private half being no file here. */
+export async function agentHeld(keyPath: string): Promise<boolean> {
+  return (await keyCustody(keyPath)) === "agent-alone";
+}
+
+const PAIR_FILE_NAME = "key";
+
+/** Runs the system `ssh-keygen`, refusing with the remedy where it is not installed. */
+async function sshKeygen(args: readonly string[]): Promise<string> {
+  try {
+    return (await execa("ssh-keygen", args)).stdout;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+    throw new KernelError({
+      reason: "tool-unavailable",
+      about: ["ssh-keygen"],
+      detail:
+        "a workspace signs every attestation with a key of its own, which ssh-keygen mints, and ssh-keygen is not on PATH: install OpenSSH and run the call again",
+    });
+  }
+}
+
+/** Refuses where `ssh-keygen` is not installed, before a workspace that could sign nothing. */
+export async function requireSshKeygen(): Promise<void> {
+  try {
+    await sshKeygen(["-l", "-f", "/dev/null"]);
+  } catch (error) {
+    if (isKernelError(error)) {
+      throw error;
+    }
+  }
+}
+
+/** The private half of the ed25519 pair in `dir`, which `ssh-keygen` makes there when it is absent;
+ * the pair lands by renaming its directory, so two callers racing keep the first. */
+export async function mintedKeyPair(dir: string, comment: string): Promise<string> {
+  const keyPath = join(dir, PAIR_FILE_NAME);
+  if (await isFile(`${keyPath}.pub`)) {
+    return keyPath;
+  }
+  if ((await stat(dir).catch(() => null))?.isDirectory() === true) {
+    await completedPair(keyPath, comment);
+    return keyPath;
+  }
+  const staging = await mkdtemp(join(dirname(dir), `.${basename(dir)}-`));
+  try {
+    await sshKeygen(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", join(staging, PAIR_FILE_NAME)]);
+    await rename(staging, dir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EEXIST" && code !== "ENOTEMPTY") {
+      throw error;
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+  return keyPath;
+}
+
+/** A directory left holding no public half gets one: derived from the private half where that is
+ * there, else a pair is minted in place, since nothing there signs yet. */
+async function completedPair(keyPath: string, comment: string): Promise<void> {
+  if (await isFile(keyPath)) {
+    const publicLine = (await sshKeygen(["-y", "-f", keyPath])).trim();
+    await writeFile(`${keyPath}.pub`, `${publicLine} ${comment}\n`);
+    return;
+  }
+  await sshKeygen(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyPath]);
 }
 
 /** Names the key this machine signs with in this workspace. */
@@ -179,30 +317,4 @@ export async function resolveSigningKey(input: ResolveSigningKeyInput): Promise<
     }
   }
   return null;
-}
-
-/** Every key this machine holds a private half for: the one named at the invocation, the one
- * configured here, and each allowed signer's pair under `sshDir`, rotated keys included. */
-export async function heldKeyPrincipals(input: Omit<ResolveSigningKeyInput, "principal">): Promise<Set<string>> {
-  const sshDir = input.sshDir ?? join(homedir(), ".ssh");
-  const paths: string[] = [];
-  for (const path of [input.named, (await readSignerConfig(input.localDir)).keyPath]) {
-    if (path !== undefined && path.length > 0 && (await isFile(path))) {
-      paths.push(path);
-    }
-  }
-  for (const signer of input.allowedSigners) {
-    const found = await privateKeyBeside(sshDir, signer.keyType, signer.key);
-    if (found !== null) {
-      paths.push(found);
-    }
-  }
-  const held = new Set<string>();
-  for (const path of paths) {
-    const principal = await keyPrincipalAt(path);
-    if (principal !== null) {
-      held.add(principal);
-    }
-  }
-  return held;
 }

@@ -1,9 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { runHandler } from "@musai/api-core";
-import { buildModule } from "@musai/devkit";
 import { IndexDb } from "@musai/fold";
 import { installModule } from "@musai/modules";
 import {
@@ -18,23 +16,19 @@ import {
   timestamp,
   versionString,
 } from "@musai/records";
-import { initWorkspace, Store } from "@musai/store";
+import { initWorkspace, readTrustTip, Store } from "@musai/store";
 import {
   blobStoreOf,
   declareClaimTypes,
   fixedClock,
-  fixtureBrief,
-  fixtureCase,
-  foldedIndex,
   manifestWithContributions,
-  pseudonymOf,
+  placeWorkspaceKey,
+  type TestKey,
+  vouchInstall,
 } from "@musai/test-support";
+import { mintAttestation, signAttestation } from "@musai/trust";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { claimStatus } from "../src/ops/claim.js";
-import { gatePending } from "../src/ops/gate.js";
-import { viewRun } from "../src/ops/view.js";
-
-const CORE_MODULE_DIR = fileURLToPath(new URL("../../core-module", import.meta.url));
 
 const MODULE_NAME = "builds";
 const now = fixedClock("2026-08-31T00:00:00.000Z");
@@ -53,7 +47,7 @@ const BUILD: ContributionEntry = {
   documentation: "the build a claim was measured at, numbered from one",
 };
 
-function claimAtBuild(id: string, build: string, gateClass?: string): ClaimRecord {
+function claimAtBuild(id: string, build: string): ClaimRecord {
   return {
     kind: "claim",
     supersedes: [],
@@ -61,7 +55,7 @@ function claimAtBuild(id: string, build: string, gateClass?: string): ClaimRecor
     type: CLAIM_TYPE,
     about: [],
     slot: slotFor(CLAIM_DECLARATION, { id }),
-    conditions: gateClass === undefined ? { id, build } : { id, build, gateClass },
+    conditions: { id, build },
     canonical: { statement: id },
     rendering: id,
     evidence: [],
@@ -69,14 +63,8 @@ function claimAtBuild(id: string, build: string, gateClass?: string): ClaimRecor
   };
 }
 
-/** A policy from build 9 on, with its brief and a person's made attestation vouching for it. */
-async function vouchedPolicyFromBuildNine(store: Store, at: string): Promise<RecordId> {
-  const [brief] = await store.putMany([
-    {
-      kind: "run",
-      value: fixtureBrief("the brief a policy was decided on"),
-    },
-  ]);
+/** A policy from build 9 on, with a made attestation `by` signs vouching for it. */
+async function vouchedPolicyFromBuildNine(store: Store, by: TestKey, at: string): Promise<RecordId> {
   const [policy] = await store.putMany([
     {
       kind: "ruling",
@@ -86,43 +74,40 @@ async function vouchedPolicyFromBuildNine(store: Store, at: string): Promise<Rec
         over: { type: CLAIM_TYPE, scope: { build: { kind: "from", value: "9" } } },
         verdict: "fails",
         reason: "every build from 9 on is out of support",
-        brief: brief!,
+        reads: [],
         supersedes: [],
       },
     },
   ]);
-  await store.putMany([
-    {
-      kind: "attestation",
-      value: {
-        kind: "attestation",
-        schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation,
-        subject: policy!,
-        principal: pseudonymOf("person@example.com"),
-        principalClass: "person",
-        via: "signature",
-        purpose: "made",
-        at: timestamp(at),
-        supersedes: [],
-      },
-    },
-  ]);
+  const attestation = mintAttestation({
+    subject: policy!,
+    principal: by.principal,
+    principalClass: "person",
+    via: "signature",
+    purpose: "made",
+    at: timestamp(at),
+    trust: await readTrustTip({ gitDir: store.gitDir }),
+  });
+  const signature = await signAttestation({ attestation, keyPath: by.keyPath });
+  await store.putMany([{ kind: "attestation", value: attestation.record, signature }]);
   return policy!;
 }
 
 describe("a policy is applied under the dimensions the workspace's installed modules declare", () => {
   let workspace: string;
   let store: Store;
+  let key: TestKey;
 
   beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-ruling-dimension-"));
     await initWorkspace(workspace, { now });
     const gitDir = join(workspace, ".musai");
+    key = await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: claimTypesFrom([CLAIM_DECLARATION]) });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
     using index = new IndexDb(":memory:");
     await index.fold(store);
-    await installModule(
+    const { moduleRecordId } = await installModule(
       MODULE_NAME,
       versionString("1.0.0"),
       manifestWithContributions([BUILD]),
@@ -132,6 +117,7 @@ describe("a policy is applied under the dimensions the workspace's installed mod
       blobStoreOf(workspace),
       index,
     );
+    await vouchInstall(store, moduleRecordId);
   });
 
   afterEach(async () => {
@@ -149,7 +135,7 @@ describe("a policy is applied under the dimensions the workspace's installed mod
           over: { type: CLAIM_TYPE, scope: { build: { kind: "from", value: "9" } } },
           verdict: "fails",
           reason: "every build from 9 on is out of support",
-          brief: recordId({ marker: "policy-brief" }),
+          reads: [],
           supersedes: [],
         },
       },
@@ -167,40 +153,17 @@ describe("a policy is applied under the dimensions the workspace's installed mod
 
   // Only the declared numeric order puts build 10 inside a policy from build 9 on.
 
-  test("a gate claim at build 10 that a vouched policy over every build from 9 on rules is not awaiting an answer", async () => {
-    const [tenth, eighth] = await store.putMany([
-      { kind: "claim", value: claimAtBuild("tenth", "10", "judgment") },
-      { kind: "claim", value: claimAtBuild("eighth", "8", "judgment") },
+  test("a vouched policy over every build from 9 on decides a claim at build 10 and leaves one at build 8 open", async () => {
+    await store.putMany([
+      { kind: "claim", value: claimAtBuild("tenth", "10") },
+      { kind: "claim", value: claimAtBuild("eighth", "8") },
     ]);
-    await store.putMany([{ kind: "case", value: fixtureCase("builds-case", [tenth!, eighth!]) }]);
-    await vouchedPolicyFromBuildNine(store, "2026-08-31T00:00:00.000Z");
+    await vouchedPolicyFromBuildNine(store, key, "2026-08-31T00:00:00.000Z");
 
-    const pending = await runHandler(gatePending, {}, { workspace, scope, now });
+    const statusOf = (id: string) =>
+      runHandler(claimStatus, { claim: slotFor(CLAIM_DECLARATION, { id }) }, { workspace, scope, now });
 
-    expect(pending.gates.map((gate) => gate.claim)).toEqual([eighth!]);
+    expect((await statusOf("tenth")).label).toBe("fails");
+    expect((await statusOf("eighth")).label).toBe("open");
   });
-
-  test("a case whose claim at build 10 a later policy over every build from 9 on reaches is as recent as that policy", async () => {
-    using folded = await foldedIndex(store);
-    await buildModule(CORE_MODULE_DIR, store, { blobs: blobStoreOf(workspace), index: folded, now });
-    const [tenth] = await store.putMany([{ kind: "claim", value: claimAtBuild("tenth", "10") }]);
-    await store.putMany([{ kind: "case", value: fixtureCase("recent-case", [tenth!]) }]);
-    const dayLater = "2026-09-01T00:00:00.000Z";
-    await vouchedPolicyFromBuildNine(
-      new Store({
-        ctx: { gitDir: join(workspace, ".musai") },
-        scope,
-        now: fixedClock(dayLater),
-        claimTypes: claimTypesFrom([CLAIM_DECLARATION]),
-      }),
-      dayLater,
-    );
-
-    const listed = await runHandler(viewRun, {}, { workspace, scope, now: fixedClock(dayLater) });
-
-    // Git records seconds and spells UTC as `Z` or `+00:00` by version, so the instant is compared.
-    expect(listed.rows).toMatchObject([{ slug: "recent-case" }]);
-    const [row] = listed.rows as Array<{ recency: string }>;
-    expect(Date.parse(row!.recency)).toBe(Date.parse(dayLater));
-  }, 120_000);
 });

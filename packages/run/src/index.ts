@@ -20,8 +20,8 @@ export {
   BindingError,
   type BindingSource,
   type BindingsFile,
-  bindCheckout,
   bindDeclaredNames,
+  CALLER_TREE_NAME,
   type CheckoutBindings,
   DECLARED_NAMES_CONFIG_KEY,
   type LayerDeclaration,
@@ -46,10 +46,9 @@ export {
 export {
   containerEngineAvailable,
   DEFAULT_CONTAINER_ENGINE,
-  type EngineLine,
-  engineLineOfRun,
   isContainerImageSubstrate,
 } from "./container.js";
+export { type CredentialFound, credentialIn, credentialInBytes, SNIFF_MAX_BYTES } from "./credentials.js";
 export {
   FetchRefusedError,
   type FetchResult,
@@ -58,6 +57,7 @@ export {
   type PerformFetchOptions,
   performFetch,
 } from "./fetch.js";
+export { folderContext, type LeftOut, linkLeaves, secretShaped } from "./folder.js";
 export {
   AMBIENT_CHANNELS,
   type AmbientChannel,
@@ -69,9 +69,37 @@ export {
   UndeclaredBinaryError,
   withScratch,
 } from "./hygiene.js";
+export { localTags } from "./image-engine.js";
 export { MACHINE_TOOLS_FILE, readMachineTools } from "./machine-tools.js";
+export {
+  type Observed,
+  type Observer,
+  observeRecipe,
+  observerHere,
+  traceModeOf,
+} from "./observe.js";
 export { RUNNER_PERFORMER } from "./performer.js";
 export { printable } from "./printable.js";
+export {
+  type ImageReference,
+  imageVariableOf,
+  inputCoversPath,
+  inputKindOf,
+  inputMovesWith,
+  inputSubject,
+  type LocalImage,
+  namesProbe,
+  type PinnedImage,
+  type PlannedTouch,
+  pinnedImages,
+  probeSubject,
+  probeSubstrate,
+  probeValueText,
+  readingLifetimeMs,
+  readsCheckoutOnly,
+  readsImage,
+  subjectText,
+} from "./probe.js";
 export { PROCESS_TABLE, ProcessTableError, readProcessTable } from "./process-table.js";
 export {
   type Reference,
@@ -82,6 +110,14 @@ export {
   resolveReference,
 } from "./resolve.js";
 export {
+  type AllowedRead,
+  deniedReadsIn,
+  type Enforced,
+  enforceReads,
+  seatbeltHere,
+  seatbeltProfile,
+} from "./seatbelt.js";
+export {
   type BoundSecret,
   movedSecretReads,
   refuseSecretInArgv,
@@ -89,39 +125,47 @@ export {
   secretObservation,
   secretReadId,
 } from "./secrets.js";
-export { commandLine, DOLLAR_QUOTE_SHELLS, holdsDollarWord } from "./shell.js";
+export { commandLine, DOLLAR_QUOTE_SHELLS, holdsDollarWord, shellWord } from "./shell.js";
 export {
   authorisedProgram,
   containerPolicyFromSlot,
   currentWorkspaceKey,
   type HygieneProof,
-  ISOLATION_POLICY_SLOT_ID,
   type PerformRecipeOptions,
   performRecipe,
-  refuseStationRun,
   type SpawnResult,
-  signalOfExitCode,
+  TRACER,
+  type TraceMode,
 } from "./spawn.js";
 export {
-  STATION_IMAGE_CONFIG_KEY,
-  type Station,
-  StationRefusedError,
-  stationImageFromConfig,
-  stationMasks,
-  stationRecipe,
-  stationRecipeReady,
-} from "./station.js";
-export {
+  boundContext,
   checkoutBindingsFor,
   commitTree,
   fileSubstrate,
+  imagesMovedSince,
   insideCheckout,
+  leftOutOf,
+  type MovedImage,
+  measuredObjects,
   namesCommit,
   namesRoot,
   namesTree,
+  readingsOfResolved,
+  readsWithoutFiles,
+  rereadInput,
   resolveSubstrates,
+  scratchObjects,
   standingRoots,
   substrateReadId,
-  TREE_SUBSTRATE_URI,
   treeSubstrate,
 } from "./substrate.js";
+export {
+  crossedSymlinks,
+  type FoundProgram,
+  openedUnder,
+  type TracedPaths,
+  type TracedValue,
+  tracedReading,
+  tracedValue,
+  traceSubject,
+} from "./trace.js";

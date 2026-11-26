@@ -6,7 +6,8 @@ export const ALLOWED_SIGNERS_FILE = "allowed-signers";
 
 export const ROLES_FILE = "roles";
 
-export const AUDIENCES_FILE = "audiences";
+/** The keys whose every signature stops counting, at whatever trust commit it was made under. */
+export const REVOKED_KEYS_FILE = "revoked-keys";
 
 /** A trust-branch file a reader cannot take, refused with what to change there, so a surface
  * reports a workspace to fix and `doctor` lists them though the open refuses. */

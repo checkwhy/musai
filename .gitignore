@@ -24,3 +24,4 @@ packages/musai/pack/
 # own default sample hooks carry no content of this project's own.
 .musai/local/
 .musai/hooks/
+__pycache__/

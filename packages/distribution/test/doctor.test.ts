@@ -16,10 +16,18 @@ import {
   versionString,
 } from "@musai/records";
 import { PROCESS_TABLE } from "@musai/run";
-import { CALL_LOG_DIR, initWorkspace, LOCAL_DIR, MUSAI_DIR, materialiseView, mintKeyFile, Store } from "@musai/store";
-import { commitAroundTheStore, fixedClock, splitByShell, writeTrustFile } from "@musai/test-support";
+import { CALL_LOG_DIR, initWorkspace, LOCAL_DIR, MUSAI_DIR, mintKeyFile, Store } from "@musai/store";
+import {
+  commitAroundTheStore,
+  fixedClock,
+  placeWorkspaceKey,
+  splitByShell,
+  vouchInstall,
+  writeTrustFile,
+} from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { REGISTRY } from "../src/musai.js";
 import { type DoctorRunOutput, doctorRun } from "../src/ops/doctor.js";
 
@@ -61,7 +69,8 @@ async function installRequirementsModule(
     bundle: null,
     build: null,
   };
-  await store.putMany([{ kind: "module", value: moduleRecord }]);
+  const [installed] = await store.putMany([{ kind: "module", value: moduleRecord }]);
+  await vouchInstall(store, installed!);
 }
 
 const FOLD_MODULE_NAME = "doctor-fold-pack";
@@ -147,7 +156,8 @@ async function writeFoldModule(
     bundle: null,
     build: null,
   };
-  await store.putMany([{ kind: "module", value: moduleRecord }]);
+  const [installed] = await store.putMany([{ kind: "module", value: moduleRecord }]);
+  await vouchInstall(store, installed!);
 }
 
 describe("doctor.run@2", () => {
@@ -160,7 +170,7 @@ describe("doctor.run@2", () => {
   beforeEach(async () => {
     ownWorkspace = await mkdtemp(join(tmpdir(), "musai-doctor-"));
     workspace = ownWorkspace;
-    await initWorkspace(workspace, { now });
+    await placeWorkspaceKey((await initWorkspace(workspace, { now })).gitDir, now);
   });
 
   afterEach(async () => {
@@ -168,7 +178,7 @@ describe("doctor.run@2", () => {
   });
 
   function ctx() {
-    return { workspace, scope, now };
+    return { core: MUSAI_CORE, workspace, scope, now };
   }
 
   function storeAt(): Store {
@@ -188,6 +198,27 @@ describe("doctor.run@2", () => {
     const output = await runHandler(doctorRun, {}, ctx());
     expect(output.requirements).toEqual([]);
     expect(output.local.length).toBeGreaterThan(0);
+  });
+
+  test("names a reading no run cites as a warning that never sets the exit, and passes once nothing is uncited", async () => {
+    expect((await runHandler(doctorRun, {}, ctx())).local).toContainEqual({
+      name: "uncited-readings",
+      ok: true,
+      detail: "every reading is cited by a run",
+    });
+    const id = await storeAt().put("reading", {
+      kind: "reading",
+      schemaVersion: CURRENT_SCHEMA_VERSIONS.reading,
+      subject: "musai:clock#instant",
+      value: "2026-01-01T00:00:00.000Z",
+    });
+
+    const output = await runHandler(doctorRun, {}, ctx());
+
+    const row = output.local.find((check) => check.name === "uncited-readings");
+    expect(row).toMatchObject({ ok: false });
+    expect(row?.detail).toContain(id.slice("sha256:".length, "sha256:".length + 12));
+    expect(doctorRun.exitCode(output)).toBe(0);
   });
 
   test("lists the workspace's tools beside the modules' requirements, each resolved on this machine", async () => {
@@ -381,7 +412,7 @@ describe("doctor.run@2", () => {
 
   test("refuses the scenario suite's key, whose private half is published, wherever a workspace trusts it", async () => {
     const published = await readFile(
-      fileURLToPath(new URL("../../scenarios/releasing/keys/scenario-test-key.pub", import.meta.url)),
+      fileURLToPath(new URL("../../scenarios/claim-reads/keys/scenario-test-key.pub", import.meta.url)),
       "utf8",
     );
     const [keyType, key] = published.split(" ");
@@ -399,13 +430,11 @@ describe("doctor.run@2", () => {
     expect(doctorRun.exitCode(output)).toBe(3);
   });
 
-  test("reports the index schema version and no stale view worktree in a fresh workspace", async () => {
+  test("reports the index schema version in a fresh workspace", async () => {
     const output = await runHandler(doctorRun, {}, ctx());
     const schemaCheck = output.local.find((check) => check.name === "index-schema");
     expect(schemaCheck?.ok).toBe(true);
     expect(schemaCheck?.detail).toContain(String(INDEX_SCHEMA_VERSION));
-    const worktreeCheck = output.local.find((check) => check.name === "view-worktrees");
-    expect(worktreeCheck?.ok).toBe(true);
   });
 
   test("a fresh workspace, whose every declaration stands, reports no refused contributed table or query", async () => {
@@ -464,6 +493,16 @@ describe("doctor.run@2", () => {
       expect(row.class).toBe(codeClass);
       expect(row.description.length).toBeGreaterThan(0);
     });
+  });
+
+  test("prints the policy in force, each key with its value, the trust branch's own beside the defaults", async () => {
+    await writeTrustFile({ gitDir: join(workspace, MUSAI_DIR) }, "policy.json", '{"floor.requires":"hermetic"}');
+
+    const output = await runHandler(doctorRun, {}, ctx());
+
+    expect(output.policy).toMatchObject({ "floor.requires": "hermetic", "inline.network": "refuse" });
+    const text = doctorRun.renderText!(output);
+    expect(text).toContain('## Policy\nfloor.defended  "allow"\nfloor.refs  {}\nfloor.requires  "hermetic"');
   });
 
   test("doctor's table gives code 7 to a claim that does not hold", async () => {
@@ -598,7 +637,9 @@ describe("doctor.run@2", () => {
     };
 
     const failing = machineDown.local.filter((check) => !check.ok).map((check) => check.name);
-    expect(failing.every((name) => name === "container-engine" || name.startsWith("canary"))).toBe(true);
+    expect(
+      failing.every((name) => ["container-engine", "claude-code-hooks"].includes(name) || name.startsWith("canary")),
+    ).toBe(true);
     expect(doctorRun.exitCode(machineDown)).toBe(0);
   });
 
@@ -786,7 +827,7 @@ describe("doctor.run@2", () => {
             name: "binding-paths",
             ok: true,
             detail: expect.stringContaining(
-              "IN_PROJECT in bindings.json names an absolute path under the working tree holding the workspace",
+              "IN_PROJECT in bindings.json names an absolute path under the working tree a run here stands in",
             ),
           },
         ]);
@@ -841,7 +882,7 @@ describe("doctor.run@2", () => {
     }
 
     function subscription(id: string): CallLogRequest {
-      return { contribution: "subscription", id, version: "1", input: { kind: "case.opened" } };
+      return { contribution: "subscription", id, version: "1", input: { kind: "claim.put" } };
     }
 
     test("count each extension tool's and each subscription's rows across every session, and how many failed", async () => {
@@ -903,45 +944,6 @@ describe("doctor.run@2", () => {
     });
   });
 
-  test("a stale view worktree is named by its commit and the command listing it, never by its slug or path", async () => {
-    // A registered worktree for a slug no case names: what listViewWorktrees reports stale.
-    const view = await materialiseView({ gitDir: join(workspace, MUSAI_DIR) }, "a-stray-case", [], new Set(), now);
-
-    const output = await runHandler(doctorRun, {}, ctx());
-    const worktreeChecks = output.local.filter((check) => check.name === "view-worktrees");
-    expect(worktreeChecks).toEqual([{ name: "view-worktrees", ok: false, detail: expect.any(String) }]);
-    expect(worktreeChecks[0]?.detail).toContain(`at commit ${view.headCommit.slice(0, 12)}`);
-    expect(worktreeChecks[0]?.detail).toContain("worktree list --porcelain");
-    expect(JSON.stringify(output)).not.toContain("a-stray-case");
-  });
-
-  test("a stale view worktree on a branch holding no commit is named as such, never by its slug", async () => {
-    const gitDir = join(workspace, MUSAI_DIR);
-    const path = join(gitDir, LOCAL_DIR, "open", "an-unborn-view");
-    await execa("git", [
-      "--git-dir",
-      gitDir,
-      "worktree",
-      "add",
-      "--quiet",
-      "--orphan",
-      "-b",
-      "view/an-unborn-view",
-      path,
-    ]);
-
-    const output = await runHandler(doctorRun, {}, ctx());
-
-    expect(output.local.filter((check) => check.name === "view-worktrees")).toEqual([
-      {
-        name: "view-worktrees",
-        ok: false,
-        detail: expect.stringContaining("a view worktree whose branch holds no commit carries a slug no case holds"),
-      },
-    ]);
-    expect(JSON.stringify(output)).not.toContain("an-unborn-view");
-  });
-
   test("doctor names a trust file that does not parse, one failed row per line, and still reports the machine", async () => {
     const gitDir = join(workspace, MUSAI_DIR);
     await writeTrustFile({ gitDir }, "allowed-signers", "alice ssh-ed25519\n# the team\nbob ssh-foo AAAA\n");
@@ -961,14 +963,14 @@ describe("doctor.run@2", () => {
   });
 
   test("doctor names a configuration value on the trust branch no reader takes", async () => {
-    await writeTrustFile({ gitDir: join(workspace, MUSAI_DIR) }, "config.json", JSON.stringify({ signing: "often" }));
+    await writeTrustFile({ gitDir: join(workspace, MUSAI_DIR) }, "config.json", JSON.stringify({ tools: "often" }));
 
     const output = await runHandler(doctorRun, {}, ctx());
 
     const rows = output.local.filter((check) => check.name === "trust-files");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ ok: false });
-    expect(rows[0]?.detail).toContain("fix or remove signing in config.json on the trust branch");
+    expect(rows[0]?.detail).toContain("fix or remove tools in config.json on the trust branch");
     expect(doctorRun.exitCode(output)).toBe(3);
   });
 
@@ -985,23 +987,6 @@ describe("doctor.run@2", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ ok: false });
     expect(rows[0]?.detail).toContain("fix or remove declaredNames in config.json on the trust branch");
-    expect(doctorRun.exitCode(output)).toBe(3);
-  });
-
-  test("doctor names the audiences line closing a cycle of includes as a trust-file row", async () => {
-    await writeTrustFile(
-      { gitDir: join(workspace, MUSAI_DIR) },
-      "audiences",
-      "known\npeer\npeer includes known\nknown includes peer\n",
-    );
-
-    const output = await runHandler(doctorRun, {}, ctx());
-
-    const rows = output.local.filter((check) => check.name === "trust-files");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ ok: false });
-    expect(rows[0]?.detail).toContain("known includes peer includes known");
-    expect(rows[0]?.detail).toContain("fix or remove line 3 of audiences on the trust branch");
     expect(doctorRun.exitCode(output)).toBe(3);
   });
 

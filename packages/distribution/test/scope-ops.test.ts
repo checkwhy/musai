@@ -1,7 +1,13 @@
 import { fileURLToPath } from "node:url";
 import { runHandler } from "@musai/api-core";
 import { callTool } from "@musai/mcp";
-import { type ClaimRecord, type ClaimTypeDeclaration, CURRENT_SCHEMA_VERSIONS, slotFor } from "@musai/records";
+import {
+  type ClaimRecord,
+  type ClaimTypeDeclaration,
+  CURRENT_SCHEMA_VERSIONS,
+  canonicalBytes,
+  slotFor,
+} from "@musai/records";
 import { Store } from "@musai/store";
 import { type FixtureRepo, makeFixtureRepo, SCENARIO_INSTANT } from "@musai/test-support";
 import { execa } from "execa";
@@ -108,7 +114,7 @@ describe("the lab scope verbs", () => {
         tool,
         input,
       );
-      return result.content[0]!.type === "text" ? result.content[0]!.text : "";
+      return new TextDecoder().decode(canonicalBytes(result.structuredContent));
     };
 
     expect(await cli(["fork", "fork"])).toBe(await mcp("scope_fork", { name: "fork" }));

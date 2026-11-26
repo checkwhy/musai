@@ -1,0 +1,14 @@
+predicate purse  amount
+law ferry: travel in
+  Orrel -- Fort 2h
+law fare: requires in=Fort ; needs purse -2 ; means each crossing to the fort costs two shillings
+moment start
+moment cross    after start  gap 3h
+moment back     after cross  gap 3h
+moment again    after back   gap 3h
+@start  wenna.in = Orrel
+@start  wenna.purse + 10
+@cross  wenna.in = Fort
+@cross  wenna.purse - 2
+@back   wenna.in = Orrel
+@again  wenna.in = Fort

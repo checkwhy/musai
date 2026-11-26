@@ -1,0 +1,1 @@
+{"about":["musai.world/import"],"code":"invocation","detail":"musai.world/import refused: learns[0] is refused, so nothing of the batch lands: maid cannot learn from themselves: name who tells them, or leave --from out","reason":"invalid-input"}

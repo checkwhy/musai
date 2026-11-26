@@ -1,0 +1,108 @@
+{
+  "steps": [
+    {
+      "id": "first-draft",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/first",
+        "message": "the first draft of the fen"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "compiled",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "refused",
+      "args": ["musai.world", "declare", "--world", "fen", "--sources", "canon"],
+      "exit": 2
+    },
+    {
+      "id": "no-sources",
+      "args": ["musai.world", "build", "--world", "fen"],
+      "exit": 2
+    },
+    {
+      "id": "outside",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "../elsewhere"],
+      "exit": 2
+    },
+    {
+      "id": "fixed-draft",
+      "copy": {
+        "from": "$SCENARIO/fixed/canon",
+        "to": "$WORKSPACE/canon"
+      }
+    },
+    {
+      "id": "previewed",
+      "args": ["musai.world", "declare", "--world", "fen", "--sources", "canon", "--plan"]
+    },
+    {
+      "id": "declared",
+      "args": ["musai.world", "declare", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "fen"]
+    },
+    {
+      "id": "unchanged",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "nothing-to-land",
+      "args": ["musai.world", "declare", "--world", "fen", "--sources", "canon"],
+      "exit": 2
+    },
+    {
+      "id": "at-flood",
+      "args": ["musai.world", "at", "--world", "fen", "--at", "flood"]
+    },
+    {
+      "id": "edited-draft",
+      "copy": {
+        "from": "$SCENARIO/edited/canon",
+        "to": "$WORKSPACE/canon"
+      }
+    },
+    {
+      "id": "recompiled",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "redeclared",
+      "args": ["musai.world", "declare", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "at-flood-after",
+      "args": ["musai.world", "at", "--world", "fen", "--at", "flood"]
+    },
+    {
+      "id": "settled",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "canon"]
+    },
+    {
+      "id": "across-draft",
+      "copy": {
+        "from": "$SCENARIO/across/later.canon",
+        "to": "$WORKSPACE/canon/later.canon"
+      }
+    },
+    {
+      "id": "across",
+      "args": ["musai.world", "build", "--world", "fen", "--sources", "canon/later.canon"]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

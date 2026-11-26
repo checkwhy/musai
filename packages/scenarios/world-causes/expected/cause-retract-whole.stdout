@@ -1,0 +1,1 @@
+{"about":["musai.world/cause"],"code":"invocation","detail":"musai.world/cause refused: rumours holds many values: name the one to retract with --value (a thief in the mill)","next":[{"input":{"at":"noon","because":[],"predicate":"rumours","retract":true,"subject":"village","value":"a thief in the mill","world":"mill"},"operation":"musai.world/cause"}],"reason":"invalid-input"}

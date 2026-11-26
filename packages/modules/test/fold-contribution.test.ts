@@ -12,10 +12,13 @@ import {
   isSafeSqlIdentifier,
   openIndexProvider,
 } from "@musai/fold";
-import type { ClaimRecord, ContributionEntry, ModuleRecord } from "@musai/records";
 import {
+  type ClaimRecord,
   type ClaimTypeDeclaration,
+  type ContributionEntry,
   CURRENT_SCHEMA_VERSIONS,
+  type ModuleRecord,
+  RECORD_KINDS,
   type RecordId,
   recordId,
   slotFor,
@@ -40,7 +43,7 @@ import {
   foldTablesFrom,
   readFoldDeclarations,
 } from "../src/module/fold-registry.js";
-import { HOSTS, type HostDescriptor, type ModuleHost } from "../src/module/hosts.js";
+import { type HostFactory, inProcessHost, type ModuleHost } from "../src/module/hosts.js";
 import { type EnvelopeRequest, ERROR_CODES, type ErrorCode } from "../src/rule/envelope.js";
 import { type HostInvocation, readLogForRequest } from "../src/rule/host.js";
 
@@ -116,8 +119,8 @@ function rowSchema(
   };
 }
 
-/** Every field of the tuple a row function is handed, so a walk handed a wrong commit, kind or
- * position answers differently from a backfill. */
+/** Every field of the tuple a row function is handed, so a walk handed a wrong id, kind or record
+ * answers differently from a backfill. */
 const FIXTURE_COLUMNS = {
   id: { type: "string" },
   kind: { type: "string" },
@@ -153,7 +156,16 @@ function moduleDeclaring(name: string, entries: readonly ContributionEntry[], bu
 }
 
 const tupleRows: FoldExtension["rows"] = async (record) =>
-  record.kind === "claim" ? [{ id: record.id, kind: record.kind, at: record.commit, position: record.position }] : [];
+  record.kind === "claim"
+    ? [
+        {
+          id: record.id,
+          kind: record.kind,
+          at: (record.record as { slot: string }).slot,
+          position: Object.keys(record).length,
+        },
+      ]
+    : [];
 
 /** The row function above for every table; varying `adjust` moves a version or module record
  * without rewriting a record. */
@@ -283,7 +295,7 @@ describe("a fold contribution's declared table", () => {
     const folded = rowsOf(path, TABLE);
     const settled = folded[0]!["record_id"] as RecordId;
 
-    // Two records in one commit, so a row carrying the other's position differs from its own.
+    // Two records in one commit, so a row carrying the other's record differs from its own.
     const [first, second] = await writeFixtureRecords(repo, [
       { kind: "claim", value: claim("walked-first") },
       { kind: "claim", value: claim("walked-second") },
@@ -299,7 +311,9 @@ describe("a fold contribution's declared table", () => {
 
     const walked = rowsOf(path, TABLE);
     expect(walked.filter((row) => row["record_id"] === first || row["record_id"] === second)).toHaveLength(2);
-    expect(new Set(walked.map((row) => row["position"])).size).toBeGreaterThan(1);
+    expect(new Set(walked.map((row) => row["at"])).size).toBeGreaterThan(1);
+    // A row function is handed the record alone, never where or when it landed.
+    expect(walked.every((row) => row["position"] === 3)).toBe(true);
     expect(walked.find((row) => row["record_id"] === settled)).toEqual(folded[0]);
     expect(walked).toEqual(rowsOf(freshPath, TABLE));
   });
@@ -577,7 +591,7 @@ async function scopeWithBundle(
 }
 
 /** The pair a fold is handed when its row functions come from a bundle loaded through a host. */
-function loaded(index: IndexDb, blobs: GitBlobStore, hosts: readonly HostDescriptor[] = HOSTS): FoldContributions {
+function loaded(index: IndexDb, blobs: GitBlobStore, hosts: HostFactory = inProcessHost): FoldContributions {
   return {
     declarations: () => readFoldDeclarations(index, index.engine()).tables,
     extensions: (tables) => foldExtensionsFrom(tables, index, blobs, hosts),
@@ -605,7 +619,7 @@ describe("a row function reached through a host", () => {
     const { store, index, blobs, path } = await scopeWithBundle(
       "fold-row-admitted",
       foldBundle(
-        "input.kind === 'claim' ? [{ id: input.id, kind: input.kind, at: input.commit, position: input.position }] : []",
+        "input.kind === 'claim' ? [{ id: input.id, kind: input.kind, at: input.record.slot, position: Object.keys(input).length }] : []",
       ),
     );
 
@@ -638,7 +652,7 @@ describe("a bundle this workspace cannot load", () => {
     await index.fold(store, undefined, {
       declarations: () =>
         readFoldDeclarations(index, index.engine()).tables.map((table) => ({ ...table, version: versionString("2") })),
-      extensions: (tables) => foldExtensionsFrom(tables, index, blobs, HOSTS),
+      extensions: (tables) => foldExtensionsFrom(tables, index, blobs, inProcessHost),
     });
 
     expect(holdsTable(path, TABLE)).toBe(false);
@@ -647,7 +661,7 @@ describe("a bundle this workspace cannot load", () => {
 
 /** The one host the counting rows below are invoked through, and what it was asked to do. */
 interface CountingHost {
-  readonly hosts: readonly HostDescriptor[];
+  readonly hosts: HostFactory;
   readonly counts: { loads: number; invocations: number; closes: number };
 }
 
@@ -681,7 +695,7 @@ function countingHost(answer: (request: EnvelopeRequest) => CountedAnswer): Coun
       counts.closes += 1;
     },
   };
-  return { hosts: [{ name: "counting", available: () => true, create: () => host }], counts };
+  return { hosts: () => host, counts };
 }
 
 describe("what a fold pass asks of a host", () => {
@@ -692,10 +706,11 @@ describe("what a fold pass asks of a host", () => {
     }));
 
     await index.fold(store, undefined, loaded(index, blobs, counting.hosts));
+    const held = await Promise.all(RECORD_KINDS.map((kind) => store.list(kind)));
 
     // The walk and the reconcile together load the module once, not once per record.
     expect(counting.counts.loads).toBe(1);
-    expect(counting.counts.invocations).toBe(3);
+    expect(counting.counts.invocations).toBe(held.flat().length);
     expect(counting.counts.closes).toBe(1);
   });
 
@@ -777,10 +792,14 @@ describe("a contributed table whose row function refuses", () => {
     // The same declaration from a record whose bundle answers; the refusal was keyed to the record.
     const answering = await blobs.put(
       foldBundle(
-        "input.kind === 'claim' ? [{ id: input.id, kind: input.kind, at: input.commit, position: input.position }] : []",
+        "input.kind === 'claim' ? [{ id: input.id, kind: input.kind, at: input.record.slot, position: Object.keys(input).length }] : []",
       ),
     );
-    await writeFixtureRecords(repo, [{ kind: "module", value: moduleDeclaring(MODULE_NAME, [entry], answering) }]);
+    const repinned = {
+      ...moduleDeclaring(MODULE_NAME, [entry], answering),
+      supersedes: index.liveModuleRecords(MODULE_NAME),
+    };
+    await writeFixtureRecords(repo, [{ kind: "module", value: repinned }]);
 
     await index.fold(store, undefined, loaded(index, blobs));
 

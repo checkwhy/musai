@@ -7,7 +7,7 @@ declare const exactIntegerBrand: unique symbol;
 export type ExactInteger = string & { readonly [exactIntegerBrand]: true };
 
 declare const timestampBrand: unique symbol;
-/** An instant, carried as an RFC 3339 string rather than epoch milliseconds. */
+/** An instant in UTC to the millisecond, `toISOString`'s one form, so byte order is clock order. */
 export type Timestamp = string & { readonly [timestampBrand]: true };
 
 /** The one source of instants an operation stamps; a pinned clock pins them all. */
@@ -19,7 +19,8 @@ export type VersionString = string & { readonly [versionStringBrand]: true };
 
 const EXACT_DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/;
 const EXACT_INTEGER_PATTERN = /^-?\d+$/;
-const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const RFC_3339_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const VERSION_STRING_PATTERN = /^\S+$/;
 
 export function exactDecimal(value: string): ExactDecimal {
@@ -65,19 +66,27 @@ export function compareExactDecimal(a: ExactDecimal, b: ExactDecimal): number {
   return leftValue < rightValue ? -1 : 1;
 }
 
+/** What a record's timestamps are written as, for a refusal to say. */
+export const TIMESTAMP_FORM = "a UTC instant to the millisecond, as 2026-01-01T00:00:00.000Z";
+
 export function timestamp(value: string): Timestamp {
-  if (!TIMESTAMP_PATTERN.test(value)) {
+  if (!isTimestamp(value)) {
     throw new RangeError(`not a timestamp: ${value}`);
   }
-  return value as Timestamp;
+  return value;
 }
 
 export function isTimestamp(value: unknown): value is Timestamp {
-  return typeof value === "string" && TIMESTAMP_PATTERN.test(value);
+  return typeof value === "string" && TIMESTAMP_PATTERN.test(value) && new Date(value).toISOString() === value;
 }
 
-/** The instant a timestamp names. Strings with different offsets do not sort in clock order, so
- * every comparison across timestamps compares this. */
+/** Any RFC 3339 instant a person or a tool hands in, in the one form a record carries; `null`
+ * where it names none. */
+export function timestampFrom(value: string): Timestamp | null {
+  const instant = RFC_3339_PATTERN.test(value) ? new Date(value) : null;
+  return instant === null || Number.isNaN(instant.getTime()) ? null : (instant.toISOString() as Timestamp);
+}
+
 export function instantOf(value: Timestamp): number {
   return new Date(value).getTime();
 }

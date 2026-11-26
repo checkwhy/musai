@@ -1,4 +1,16 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +42,9 @@ import {
   hygienicEnvironment,
   onHost,
   RunRefusedError,
+  scratchOwner,
+  scratchPrefix,
+  sweepStaleScratch,
   UndeclaredBinaryError,
   withScratch,
 } from "../src/hygiene.js";
@@ -307,6 +322,22 @@ describe("performRecipe: a run ends with every process it started", () => {
     expect(await processRunning(await pidIn(file))).toBe(false);
   });
 
+  test("a daemon a run leaves holding its output is ended, and the run answers by its own exit", async () => {
+    const file = await pidFile();
+    const leaving = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(LINGERING)}, ${JSON.stringify(file)}], { stdio: "inherit", detached: true }).unref(); process.stdout.write("answered")`;
+    const started = Date.now();
+    const { timedOut, observation } = await performRecipe(recipe({ command: ["node", "-e", leaving] }), {
+      requirementRegistry: registryDeclaring("node"),
+      timeoutMs: 60_000,
+    });
+
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(timedOut).toBe(false);
+    expect(observation.exitCode).toBe(0);
+    expect(observation.output).toBe("answered");
+    expect(await processEndedWithin(await pidIn(file), 1000)).toBe(true);
+  }, 30_000);
+
   test("a grandchild ignoring SIGTERM is killed once the deadline's grace has passed", async () => {
     const file = await pidFile();
     const { timedOut } = await performRecipe(recipe({ command: startingGrandchild(IGNORING_SIGTERM, file) }), {
@@ -353,7 +384,7 @@ describe("performRecipe: a run ends with every process it started", () => {
   });
 
   /** A caller performing `command` in a process of its own, which the test interrupts. */
-  function callerPerforming(command: readonly string[]) {
+  function callerPerforming(command: readonly string[], env: Record<string, string> = {}) {
     return execa(
       process.execPath,
       [
@@ -361,9 +392,74 @@ describe("performRecipe: a run ends with every process it started", () => {
         "-e",
         `import { performRecipe } from ${JSON.stringify(RUN_DIST)}; await performRecipe({ command: ${JSON.stringify(command)}, workingDirectory: "/", environment: {}, declared: [], substrates: [], isolation: "hygiene" });`,
       ],
-      { reject: false },
+      { reject: false, env },
     );
   }
+
+  test.each(["SIGINT", "SIGTERM"] as const)(
+    "a caller ended by %s mid-run leaves no run scratch behind",
+    async (signal) => {
+      const file = await pidFile();
+      const temp = dirname(file);
+      const caller = callerPerforming(startingGrandchild(LINGERING, file), { TMPDIR: temp });
+      await pidIn(file);
+      expect((await readdir(temp)).filter((name) => name.startsWith("musai-run-"))).toHaveLength(1);
+      caller.kill(signal);
+
+      expect((await caller).signal).toBe(signal);
+      expect((await readdir(temp)).filter((name) => name.startsWith("musai-run-"))).toEqual([]);
+    },
+  );
+
+  test("the next run sweeps the scratch a killed process of this host left, and no live one's", async () => {
+    const temp = dirname(await pidFile());
+    const dead = execa(process.execPath, ["-e", ""]);
+    const deadPid = dead.pid!;
+    await dead;
+    const here = scratchOwner();
+    const left = join(temp, `${scratchPrefix({ ...here, pid: deadPid })}AbC123`);
+    const live = join(temp, `${scratchPrefix({ ...here, pid: process.ppid })}XyZ789`);
+    const elsewhere = join(temp, `${scratchPrefix({ ...here, host: "another-host", pid: deadPid })}QwE456`);
+    const sibling = join(temp, `${scratchPrefix({ ...here, space: `${here.space}9`, pid: deadPid })}RtY012`);
+    const kept = [elsewhere, live, sibling];
+    await Promise.all([left, ...kept].map((dir) => mkdir(join(dir, "reads"), { recursive: true })));
+
+    expect(await sweepStaleScratch(temp)).toEqual([basename(left)]);
+    expect((await readdir(temp)).sort()).toEqual(kept.map((dir) => basename(dir)).sort());
+  });
+
+  test.skipIf(process.getuid?.() !== 0)("the sweep leaves a dead process's scratch another user owns", async () => {
+    const NOBODY = 65534;
+    const temp = dirname(await pidFile());
+    const dead = execa(process.execPath, ["-e", ""]);
+    const deadPid = dead.pid!;
+    await dead;
+    const theirs = join(temp, `${scratchPrefix({ ...scratchOwner(), pid: deadPid })}UiO345`);
+    await mkdir(theirs);
+    await chown(theirs, NOBODY, NOBODY);
+
+    expect(await sweepStaleScratch(temp)).toEqual([]);
+    expect(await readdir(temp)).toContain(basename(theirs));
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "the sweep passes over a scratch it cannot remove, and the run goes on",
+    async () => {
+      const temp = dirname(await pidFile());
+      const dead = execa(process.execPath, ["-e", ""]);
+      const deadPid = dead.pid!;
+      await dead;
+      const stuck = join(temp, `${scratchPrefix({ ...scratchOwner(), pid: deadPid })}PaS678`);
+      await mkdir(join(stuck, "locked", "inner"), { recursive: true });
+      await chmod(join(stuck, "locked"), 0o500);
+      try {
+        expect(await sweepStaleScratch(temp)).toEqual([]);
+        expect(await readdir(temp)).toContain(basename(stuck));
+      } finally {
+        await chmod(join(stuck, "locked"), 0o700);
+      }
+    },
+  );
 
   test("a caller interrupted mid-run ends the grandchildren of its run", async () => {
     const file = await pidFile();
@@ -661,7 +757,7 @@ describe("performRecipe: a relative working directory needs a root to resolve ag
         }),
         { requirementRegistry: registryDeclaring("node"), workingRoot: root },
       );
-      expect(textOf(observation.output, "the probe's own cwd")).toBe(root);
+      expect(textOf(observation.output, "the probe's own cwd")).toBe("[path:run]");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -741,10 +837,10 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
     const checkout = await makeCheckout("committed");
     try {
       await withLocalDir(async (localDir) => {
-        await bindCheckouts(localDir, { tree: checkout.dir });
         const run = () =>
           performRecipe(recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }), {
             localDir,
+            treeRoot: checkout.dir,
             requirementRegistry: registryDeclaring("node"),
           });
 
@@ -755,9 +851,12 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
         expect(clean.observation.resolved).toEqual([
           { name: "tree", digest: { gitTree: await headTree(checkout.dir) } },
         ]);
-        expect(textOf(clean.observation.output, "the child's cwd")).toBe(await realpath(checkout.dir));
+        expect(textOf(clean.observation.output, "the child's cwd")).toBe("[path:run]");
+        expect(clean.observation.scrubbed).toEqual([{ name: "path:run", count: 1 }]);
+        expect(clean.observation.checkout).toEqual({ commit: await headCommit(checkout.dir), clean: true });
         expect(edited.observation.resolved[0]!.digest!.gitTree).toMatch(/^[0-9a-f]{40}$/);
         expect(edited.observation.resolved[0]!.digest!.gitTree).not.toBe(await headTree(checkout.dir));
+        expect(edited.observation.checkout).toEqual({ commit: await headCommit(checkout.dir), clean: false });
       });
     } finally {
       await checkout.cleanup();
@@ -772,11 +871,10 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
       await writeFile(join(checkout.dir, ".musai", "HEAD"), "ref: refs/heads/main\n");
       await mkdir(join(checkout.dir, ".musai", "blobs", "ab"), { recursive: true });
       await writeFile(join(checkout.dir, ".musai", "blobs", "ab", "a-module-bundle"), "bundle bytes");
-      await bindCheckouts(localDir, { tree: checkout.dir });
 
       const { observation } = await performRecipe(
         recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }),
-        { localDir, requirementRegistry: registryDeclaring("node") },
+        { localDir, treeRoot: checkout.dir, requirementRegistry: registryDeclaring("node") },
       );
 
       expect(observation.resolved[0]!.digest).toEqual({ gitTree: await headTree(checkout.dir) });
@@ -793,11 +891,10 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
       await writeFile(join(checkout.dir, ".musai", "HEAD"), "ref: refs/heads/main\n");
       await mkdir(join(checkout.dir, "blobs"), { recursive: true });
       await writeFile(join(checkout.dir, "blobs", "fixture.bin"), "the project's own bytes");
-      await bindCheckouts(localDir, { tree: checkout.dir });
 
       const { observation } = await performRecipe(
         recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }),
-        { localDir, requirementRegistry: registryDeclaring("node") },
+        { localDir, treeRoot: checkout.dir, requirementRegistry: registryDeclaring("node") },
       );
 
       expect(observation.resolved[0]!.digest!.gitTree).not.toBe(await headTree(checkout.dir));
@@ -817,11 +914,10 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
       await symlink(checkout.dir, link);
       const localDir = join(link, ".musai", "local");
       await mkdir(localDir, { recursive: true });
-      await bindCheckouts(localDir, { tree: checkout.dir });
 
       const { observation } = await performRecipe(
         recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }),
-        { localDir, requirementRegistry: registryDeclaring("node") },
+        { localDir, treeRoot: checkout.dir, requirementRegistry: registryDeclaring("node") },
       );
 
       expect(observation.resolved[0]!.digest).toEqual({ gitTree: await headTree(checkout.dir) });
@@ -835,10 +931,10 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
     const checkout = await makeCheckout();
     try {
       await withLocalDir(async (localDir) => {
-        await bindCheckouts(localDir, { tree: checkout.dir });
         for (const workingDirectory of ["..", "/", "nested/../.."]) {
           const error = await performRecipe(recipe({ command: printCwd, workingDirectory, substrates: [TREE] }), {
             localDir,
+            treeRoot: checkout.dir,
             requirementRegistry: registryDeclaring("node"),
           }).catch((caught: unknown) => caught);
           expect(error, workingDirectory).toBeInstanceOf(RunRefusedError);
@@ -850,19 +946,19 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
     }
   });
 
-  test("a tree the workspace binds nowhere stands in the repository the workspace sits in", async () => {
+  test("a tree bound nowhere with no root named is refused, though the workspace sits in a repository", async () => {
     const checkout = await makeCheckout("committed");
     try {
       const localDir = join(checkout.dir, ".musai", "local");
       await mkdir(localDir, { recursive: true });
 
-      const { observation } = await performRecipe(
-        recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }),
-        { localDir, requirementRegistry: registryDeclaring("node") },
-      );
+      const running = performRecipe(recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }), {
+        localDir,
+        requirementRegistry: registryDeclaring("node"),
+      });
 
-      expect(textOf(observation.output, "the child's cwd")).toBe(await realpath(checkout.dir));
-      expect(observation.resolved).toEqual([{ name: "tree", digest: { gitTree: await headTree(checkout.dir) } }]);
+      await expect(running).rejects.toThrow(RunRefusedError);
+      await expect(running).rejects.toThrow(/stands in no folder/);
     } finally {
       await checkout.cleanup();
     }
@@ -876,20 +972,21 @@ describe("performRecipe: a recipe naming a working tree runs in it, measured as 
         { workingRoot: checkout.dir, requirementRegistry: registryDeclaring("node") },
       );
 
-      expect(textOf(observation.output, "the child's cwd")).toBe(await realpath(checkout.dir));
+      expect(textOf(observation.output, "the child's cwd")).toBe("[path:run]");
+      expect(observation.scrubbed).toEqual([{ name: "path:run", count: 1 }]);
     } finally {
       await checkout.cleanup();
     }
   });
 
-  test("a tree bound nowhere, with the workspace in no repository, is refused naming checkouts.json", async () => {
+  test("a tree with the caller and the workspace both in no repository is refused, saying to run inside one", async () => {
     await withLocalDir(async (localDir) => {
       const error = await performRecipe(recipe({ command: printCwd, workingDirectory: ".", substrates: [TREE] }), {
         localDir,
         requirementRegistry: registryDeclaring("node"),
       }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(RunRefusedError);
-      expect((error as Error).message).toContain("checkouts.json");
+      expect((error as Error).message).toContain("stands in no folder");
     });
   });
 });
@@ -1253,7 +1350,7 @@ describe("performRecipe: a plain binding's recorded value names no path of this 
         },
       );
 
-      expect(textOf(observation.output, "the probe's output")).toBe(value);
+      expect(textOf(observation.output, "the probe's output")).toBe("[path:run]/sub/file.js");
       expect(observation.bindings[0]!.value).toBe("./sub/file.js");
     });
   });

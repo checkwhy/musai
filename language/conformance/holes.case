@@ -1,0 +1,178 @@
+=== case an-unfilled-hole-is-open-and-names-what-may-fill-it
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box) ; by ruling ann, draw from candidates ; candidates [red, green, blue]
+--- expect
+colour(box) = red is open because hole
+
+=== case a-seeded-draw-picks-the-same-candidate-on-every-implementation
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box) ; by ruling ann, draw from candidates ; candidates [red, green, blue]
+  fill colour(box) ; by draw seed 7
+--- expect
+# sha256 of {"hole":{"arguments":["box"],"conditions":{},"context":"workspace(w)",
+# "predicate":"t.colour"},"seed":"7"} begins 5a9e634b63bcefc2; mod 3 is 2; [blue, green, red]
+colour(box) = red is holds
+--- after edit
+- a.stave:4
++ a.stave:4 "  fill colour(box) ; by draw seed 8"
+--- expect
+colour(box) = blue is holds
+
+=== case a-draw-naming-another-value-than-it-draws-is-refused
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box) ; by draw from candidates ; candidates [red, green, blue]
+  fill colour(box) = green ; by draw seed 7
+--- expect
+finding type/draw-mismatch at a.stave:4
+colour(box) = red is open because hole
+
+=== case a-models-proposal-lands-in-a-proposal-and-never-in-the-context
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(cup) ; by ruling ann, proposal crew writer
+  fill colour(cup) = green ; by proposal crew writer
+  hole colour(mug) ; by ruling ann
+  fill colour(mug) = red ; by ruling ann
+--- expect
+colour(cup) = green is open because hole
+in proposal(workspace(w), writer): colour(cup) = green is holds
+colour(mug) = red is holds
+
+=== case a-filler-the-hole-does-not-list-is-refused
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box) ; by ruling ann
+  fill colour(box) = red ; by ruling bob
+--- expect
+finding type/undeclared-filler at a.stave:4
+colour(box) = red is open because hole
+
+=== case a-draw-over-a-query-reads-stale-when-the-query-moves
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate paint(c: text) ; many
+query paints() -> (c: text)
+  where paint(c)
+--- document a.stave
+uses t@1
+in workspace(w)
+  paint(red)
+  paint(green)
+  paint(blue)
+  hole colour(box) ; by draw from candidates ; candidates paints()
+  fill colour(box) ; by draw seed 7
+--- expect
+colour(box) = red is holds
+--- after edit
++ a.stave:6 "  paint(white)"
+--- expect
+colour(box) = red is stale
+no finding type/draw-mismatch
+
+=== case a-hole-with-no-filler-stays-open-and-takes-no-fill
+--- document reed.canon
+world reed uses musai.world@1
+predicate real fixed
+moment dawn
+@dawn
+  cass.real = ?
+--- expect
+cass.real = yes at story-time: dawn is open because hole
+solver consistent budget 1 is holds
+--- after edit
++ reed.canon:6 "  fill cass.real = yes ; by ruling author"
+--- expect
+finding type/undeclared-filler at reed.canon:6
+cass.real = yes at story-time: dawn is open because hole
+
+=== case a-thing-only-a-hole-names-is-among-the-things-of-its-kind
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box)
+--- expect
+some x in item: x = box is holds
+(for every x in item: false) is fails
+
+=== case a-plain-statement-into-a-holes-own-slot-is-refused-and-the-hole-stays-open
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in workspace(w)
+  hole colour(box) ; by ruling ann
+  colour(box) = red
+--- expect
+finding type/undeclared-filler at a.stave:4
+colour(box) = red is open
+
+=== case a-hole-at-a-later-moment-ends-the-value-persisting-into-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade moves
+moment dawn
+moment dusk after dawn
+moment night after dusk
+@dawn
+  cass.trade = smuggler
+@dusk
+  cass.trade = ? ; by solver consistent ; candidates smuggler, weaver
+@night
+  cass.trade = weaver
+--- expect
+cass.trade = smuggler at story-time: dawn is holds
+cass.trade = smuggler at story-time: dusk is open because hole
+cass.trade = weaver at story-time: dusk is open because hole
+cass.trade = weaver at story-time: night is holds
+solver forced budget 10 is holds
+  free trade(cass): smuggler, weaver

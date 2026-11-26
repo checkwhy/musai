@@ -1,0 +1,11 @@
+law flights: travel in
+  Tokyo -- San Francisco 9h30min
+  San Francisco -- Oakland 40min
+
+moment departs   on 2026-03-01T10:00
+moment lands     on 2026-03-01T08:00   after departs
+moment meeting   on 2026-03-01T09:30   after lands
+
+@departs  rin.in = Tokyo
+@lands    rin.in = San Francisco
+@meeting  rin.in = Oakland

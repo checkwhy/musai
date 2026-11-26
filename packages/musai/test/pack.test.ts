@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeCheckout } from "@musai/test-support";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { CLEAN_MODULE_SOURCE, makeCheckout, operatorEnvironment } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 
@@ -59,11 +60,9 @@ describe("one npm package, packed and installed where no workspace package is", 
         "dist/bin/mcp.js",
         "dist/artefacts/bundle.js",
         "dist/artefacts/manifest.json",
-        "dist/module/host-child.js",
         "dist/rule/sandbox-worker.js",
       ]),
     );
-    expect(files.some((file) => file.startsWith("dist/templates/default/"))).toBe(true);
     expect(
       files.filter(
         (file) =>
@@ -105,25 +104,54 @@ describe("one npm package, packed and installed where no workspace package is", 
 
   test("installed alone, init and a check that holds exit 0 under Node 24", async () => {
     const checkout = await makeCheckout("hello");
+    const home = await mkdtemp(join(tmpdir(), "musai-pack-home-"));
     onTestFinished(() => checkout.cleanup());
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
+    const operator = { cwd: checkout.dir, env: operatorEnvironment(home), extendEnv: false };
 
-    await execa(bin, ["init"], { cwd: checkout.dir });
-    const checked = await execa(bin, ["check", "true holds", "--", "true"], { cwd: checkout.dir, reject: false });
+    await execa(bin, ["init"], operator);
+    const checked = await execa(bin, ["check", "true holds", "--", "true"], { ...operator, reject: false });
 
     expect(checked.stderr).toBe("");
     expect(checked.exitCode).toBe(0);
     expect(checked.stdout).toMatch(/holds/);
   }, 300_000);
 
-  test("installed alone, a module verb loads the devkit when it runs and scaffolds the module's source", async () => {
+  test("installed alone, a module verb loads the devkit when it runs and builds the module's source", async () => {
     const checkout = await makeCheckout("hello");
+    const home = await mkdtemp(join(tmpdir(), "musai-pack-home-"));
     onTestFinished(() => checkout.cleanup());
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
+    const operator = { cwd: checkout.dir, env: operatorEnvironment(home), extendEnv: false };
+    await cp(CLEAN_MODULE_SOURCE, join(checkout.dir, "demo-module"), { recursive: true });
 
-    await execa(bin, ["init"], { cwd: checkout.dir });
-    const scaffolded = await execa(bin, ["lab", "module", "new", "demo-module"], { cwd: checkout.dir, reject: false });
+    await execa(bin, ["init"], operator);
+    const built = await execa(bin, ["lab", "module", "build", "demo-module", "--json"], { ...operator, reject: false });
 
-    expect(scaffolded.stderr).not.toMatch(/Cannot find module/);
-    expect(existsSync(join(checkout.dir, "demo-module", "package.json"))).toBe(true);
+    expect(built.stderr).not.toMatch(/Cannot find module/);
+    expect(built.exitCode).toBe(0);
+  }, 300_000);
+
+  test("installed alone, `musai mcp` serves the tools over stdio and --help says how to register it", async () => {
+    const checkout = await makeCheckout("hello");
+    const home = await mkdtemp(join(tmpdir(), "musai-pack-home-"));
+    onTestFinished(() => checkout.cleanup());
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
+    const operator = { cwd: checkout.dir, env: operatorEnvironment(home), extendEnv: false };
+    const client = new Client({ name: "pack-client", version: "1.0.0" });
+    onTestFinished(() => client.close());
+
+    await client.connect(
+      new StdioClientTransport({
+        command: bin,
+        args: ["mcp"],
+        cwd: operator.cwd,
+        env: operator.env as Record<string, string>,
+      }),
+    );
+
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("check_run");
+    expect((await execa(bin, ["--help"], operator)).stdout).toMatch(/claude mcp add musai -- musai mcp\s*$/);
   }, 300_000);
 
   test.skipIf(OLD_NODE === undefined)(

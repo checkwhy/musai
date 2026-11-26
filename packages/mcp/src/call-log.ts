@@ -28,14 +28,6 @@ export function noWorkspaceAt(workspaceDir: string): Promise<boolean> {
   return workspaceAbsent(join(workspaceDir, MUSAI_DIR));
 }
 
-/** Names only, so no credential helper runs for the sake of a check. */
-export async function secretBindingNames(workspaceDir: string): Promise<readonly string[]> {
-  const bindings = await readBindings(workspaceLocalDir(workspaceDir));
-  return Object.entries(bindings)
-    .filter(([, source]) => source.secret)
-    .map(([name]) => name);
-}
-
 /** A file one session alone appends to; two sessions never share one. */
 export interface CallLog {
   readonly path: string;

@@ -1,19 +1,12 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-  ageLimitMsFromSlot,
-  dispatchEvent,
-  type FloorRuling,
-  floorFrom,
-  type NeedOutcome,
-  RESOLUTION_AGE_SLOT_ID,
-} from "@musai/evaluate";
-import type { Admission, FoldContributions, FoldRefusal } from "@musai/fold";
-import { IndexDb, type IndexedContribution, type IndexedRefusal } from "@musai/fold";
+import type { FoldContributions, FoldRefusal } from "@musai/fold";
+import { IndexDb, type IndexedContribution, type IndexedRefusal, type IndexRebuilt } from "@musai/fold";
 import {
   type EventPayload,
   foldExtensionsFrom,
-  HOSTS,
+  type HostFactory,
+  inProcessHost,
   needId,
   type RuleOutput,
   readClaimTypeDeclarations,
@@ -23,60 +16,46 @@ import {
   readRequirementDeclarations,
   readSlotDeclarations,
 } from "@musai/modules";
-import type { Audience, Clock, DimensionRegistry, MusaiRecord, RecordId } from "@musai/records";
-import {
-  type ClaimTypes,
-  claimTypesFrom,
-  hexOfRecordId,
-  isPlainObject,
-  KernelError,
-  parseAudience,
-  RecordRefusedError,
-  rawId,
-  TRIPLE_DECLARATION,
-} from "@musai/records";
+import type { Clock, CoreDeclaration, DimensionRegistry, MusaiRecord, RecordId } from "@musai/records";
+import { type ClaimTypes, claimTypesFrom, isPlainObject, KernelError, RecordRefusedError } from "@musai/records";
 import {
   type FetchStore,
   type LayerDeclaration,
   layerDeclarationsFromConfig,
   type RequirementRegistry,
-  type Station,
-  stationImageFromConfig,
   workspaceToolsFromConfig,
 } from "@musai/run";
-import type { CasRetryHooks, GitContext, PutItem } from "@musai/store";
+import type { CasRetryHooks, PutItem, StoreBackend, WorkspaceStore } from "@musai/store";
 import {
   adoptWorkspace,
-  assertScopeFree,
-  createScope,
-  GitBlobStore,
-  LOCAL_DIR,
-  MUSAI_DIR,
+  GIT_STORE,
+  type GitBlobStore,
+  keyWriter,
+  machineId,
   projectLayerSlots,
   RecordNotFoundError,
-  readTrustBranch,
-  readTrustTip,
-  Store,
-  scopeClearedIndexPath,
+  type Store,
   scopeIndexPath,
   scopeRefName,
-  scopeVerificationCachePath,
   type TrustBranch,
-  writeWhole,
+  unkeyedWriter,
 } from "@musai/store";
 import {
   type AllowedSigner,
-  AttestationVerificationCache,
-  type Audiences,
-  parseAllowedSigners,
-  parseAudiences,
-  parseRoles,
+  keyPrincipalAt,
+  POLICY_FILE,
+  type Policy,
+  parsePolicy,
   type RoleMatrix,
-  roleMatrix,
-  type SigningLevel,
-  signingLevelOf,
+  readSignerConfig,
 } from "@musai/trust";
+import { ageLimitMsFromSlot, dispatchEvent, type NeedOutcome } from "./claims/restart.js";
+import { type FloorRuling, floorFrom } from "./claims/rulings.js";
 import type { SubscriptionTrace } from "./context.js";
+import { moduleAdmission } from "./module-admission.js";
+import { type CheckoutRepository, repositoryHolding } from "./repository.js";
+import { traceFromConfig } from "./trace.js";
+import { TrustHistory } from "./trust-history.js";
 
 /** The error answers and refused needs a dispatch of one event left, one trace each. */
 function refusalTraces(
@@ -111,23 +90,23 @@ async function makeDirectory(dir: string): Promise<void> {
 }
 
 /** Declarations are read from the fold they extend, so each fold builds the tables it declares. */
-function foldContributionsOver(index: IndexDb, blobs: GitBlobStore): FoldContributions {
+function foldContributionsOver(index: IndexDb, blobs: GitBlobStore, moduleHost: HostFactory): FoldContributions {
   return {
     declarations: () => readFoldDeclarations(index, index.engine()).tables,
-    extensions: (tables) => foldExtensionsFrom(tables, index, blobs, HOSTS),
+    extensions: (tables) => foldExtensionsFrom(tables, index, blobs, moduleHost),
   };
 }
 
 /** What a workspace reads from its fold as it opens: its refusals and every declaration. */
-function declaredBy(index: IndexDb) {
+function declaredBy(index: IndexDb, core: CoreDeclaration | undefined) {
   const declaredTypes = readClaimTypeDeclarations(index);
   const declaredDimensions = readDimensionDeclarations(index);
   // Read after the fold, which is where a row function's refusal takes a table down.
   const declaredTables = readFoldDeclarations(index, index.engine());
   return {
     refusals: index.refusals(),
-    // The base type leads, so `claimTypesFrom` refuses any declaration shadowing it.
-    claimTypes: claimTypesFrom([TRIPLE_DECLARATION, ...declaredTypes.declarations]),
+    // The core's types lead, so `claimTypesFrom` refuses any declaration shadowing one.
+    claimTypes: claimTypesFrom([...(core?.claimTypes ?? []), ...declaredTypes.declarations]),
     dimensions: declaredDimensions.dimensions,
     foldRefusals: [
       ...declaredTables.refused,
@@ -139,72 +118,47 @@ function declaredBy(index: IndexDb) {
   };
 }
 
-/** Whether a workspace may be cleared to `clearance`: `public`, or an audience the file names. */
-export function declaresClearance(audiences: Audiences, clearance: string): boolean {
-  const declared = [...audiences.names.values()];
-  return (
-    parseAudience(clearance).form === "public" ||
-    audiences.names.has(clearance) ||
-    declared.some((audience) => audience.members.has(clearance))
-  );
+/** This machine's writer: its signing key where its signer names one, with its machine id, so
+ * two machines writing one scope never write one ref. */
+export async function writerFor(localDir: string): Promise<string> {
+  const machine = await machineId(localDir);
+  const { keyPath } = await readSignerConfig(localDir);
+  const principal = keyPath === undefined ? null : await keyPrincipalAt(keyPath);
+  return principal === null ? unkeyedWriter(machine) : keyWriter(principal, machine);
 }
 
-/** A clearance nothing declares would open a station no seal hides anything from. */
-function refuseUndeclared(audiences: Audiences, clearance: string): void {
-  try {
-    parseAudience(clearance);
-  } catch (error) {
-    throw new KernelError({ reason: "invalid-input", about: [clearance], detail: (error as Error).message });
-  }
-  if (declaresClearance(audiences, clearance)) {
-    return;
-  }
-  throw new KernelError({
-    reason: "invalid-input",
-    about: [clearance],
-    detail: `the audiences file declares no ${clearance} to clear a workspace to: declare it there, or name one it declares`,
-  });
+/** The backend a caller names, git where it names none. */
+export function initStoreOf(context: { readonly store?: StoreBackend }): StoreBackend {
+  return context.store ?? GIT_STORE;
 }
 
-/** Named by its bytes and written whole, so a verifier reads neither another trust commit's
- * signers nor a file half written. */
-async function materialisedSigners(localDir: string, bytes: Uint8Array, digest: RecordId): Promise<string> {
-  const path = join(localDir, `allowed-signers-${hexOfRecordId(digest)}`);
-  await writeWhole(path, bytes);
-  return path;
+/** `policy.json`'s text at `commit`, `null` where the trust branch holds none. */
+export async function policyTextAt(storage: WorkspaceStore, commit: string): Promise<string | null> {
+  const bytes = await storage.findAt(commit, POLICY_FILE);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
+}
+
+/** The policy at `commit`; an absent file is the default policy. */
+async function policyAt(storage: WorkspaceStore, commit: string): Promise<Policy> {
+  return parsePolicy(await policyTextAt(storage, commit), commit);
 }
 
 /** Every field a workspace reads from the trust branch, as it stands at `trust.commit`. */
-async function trustedAt(
-  ctx: GitContext,
-  scope: string,
-  now: Clock,
-  claimTypes: ClaimTypes,
-  blobs: GitBlobStore,
-  trust: TrustBranch,
-) {
-  const allowedSigners = parseAllowedSigners(trust.allowedSigners);
-  const localDir = join(ctx.gitDir, LOCAL_DIR);
-  const allowedSignersBytes = new TextEncoder().encode(trust.allowedSigners);
-  const allowedSignersDigest = rawId(allowedSignersBytes);
+async function trustedAt(storage: WorkspaceStore, scope: string, blobs: GitBlobStore, trust: TrustBranch) {
+  const history = await TrustHistory.open(storage, scope, trust);
   return {
-    store: new Store({ ctx, scope, now, claimTypes, config: trust.config }),
     fetchStore: { blobs, config: trust.config.values },
-    matrix: roleMatrix(allowedSigners, parseRoles(trust.roles), trust.commit),
-    audiences: parseAudiences(trust.audiences),
+    history,
+    matrix: history.tip.matrix,
     floor: floorFrom(trust.config),
-    signingLevel: signingLevelOf(trust.config),
+    policy: await policyAt(storage, trust.commit),
     projectSlots: projectLayerSlots(trust.config),
     layerDeclarations: layerDeclarationsFromConfig(trust.config),
     tools: workspaceToolsFromConfig(trust.config),
-    localDir,
-    allowedSigners,
-    allowedSignersPath: await materialisedSigners(localDir, allowedSignersBytes, allowedSignersDigest),
-    attestationVerification: await AttestationVerificationCache.open(
-      scopeVerificationCachePath(ctx.gitDir, scope, allowedSignersDigest),
-      allowedSignersBytes,
-      writeWhole,
-    ),
+    trace: traceFromConfig(trust.config),
+    localDir: storage.localDir,
+    allowedSigners: history.tip.allowedSigners,
+    allowedSignersPath: history.tip.allowedSignersPath,
   };
 }
 
@@ -230,16 +184,16 @@ async function adoptOrRefuse(dir: string, gitDir: string): Promise<void> {
   });
 }
 
-/** The audience a workspace reads as, and how what it admits is judged against the author's. */
-export interface WorkspaceClearance {
-  readonly audience: Audience;
-  readonly admission: (author: Workspace) => Promise<Admission>;
-}
-
 export interface WorkspaceOptions {
   readonly dir: string;
+  /** The directory the caller stands in; absent, `dir`. */
+  readonly checkout?: string;
   readonly scope: string;
+  /** The distribution's store; absent, git's. */
+  readonly store?: StoreBackend;
   readonly onRefusal?: (refusal: IndexedRefusal) => void | Promise<void>;
+  /** Told when the scope's fold was refolded from nothing because the history left it. */
+  readonly onRebuilt?: (rebuilt: IndexRebuilt) => void | Promise<void>;
   readonly now: Clock;
   readonly onSubscriptionTrace?: (trace: SubscriptionTrace) => Promise<void>;
   readonly subscriptionInvoker?: (
@@ -247,34 +201,32 @@ export interface WorkspaceOptions {
     subscription: IndexedContribution,
     event: EventPayload,
   ) => Promise<RuleOutput>;
-  /** Supplied by the opener, since judging a seal verifies its signature. */
-  readonly clearance?: WorkspaceClearance;
-}
-
-/** The author's workspace a cleared one folds after a write and judges what it admits against. */
-interface Author {
-  readonly workspace: Workspace;
-  readonly clearance: WorkspaceClearance;
+  /** The distribution's core, naming the slots and the declarative rule the kernel reads. */
+  readonly core?: CoreDeclaration;
+  /** Absent, every host, the first this machine offers taken. */
+  readonly moduleHost?: HostFactory;
+  /** The harness session the caller acts for, as `<harness>:<id>`, named on every write. */
+  readonly session?: string;
 }
 
 type WorkspaceFields = Pick<
   Workspace,
-  | "ctx"
+  | "storage"
   | "store"
   | "blobs"
   | "fetchStore"
   | "index"
   | "matrix"
-  | "audiences"
   | "floor"
-  | "signingLevel"
+  | "policy"
   | "projectSlots"
   | "layerDeclarations"
   | "tools"
+  | "trace"
   | "allowedSignersPath"
   | "localDir"
   | "allowedSigners"
-  | "attestationVerification"
+  | "history"
   | "refusals"
   | "foldRefusals"
   | "claimTypes"
@@ -283,34 +235,40 @@ type WorkspaceFields = Pick<
   | "foldContributions"
   | "subscriptionInvoker"
   | "onSubscriptionTrace"
-  | "clearance"
-  | "station"
+  | "core"
+  | "moduleHost"
+  | "checkout"
+  | "repository"
+  | "session"
 >;
 
 /** An opened workspace, assembled once so no reader derives a path or reads a branch twice. */
 export class Workspace {
-  readonly ctx: GitContext;
+  /** The records, trust branch, blobs and views, as the distribution's backend holds them. */
+  readonly storage: WorkspaceStore;
   readonly store: Store;
   readonly blobs: GitBlobStore;
   /** Where a fetched body over the workspace's blob threshold is held. */
   readonly fetchStore: FetchStore;
   readonly index: IndexDb;
   readonly matrix: RoleMatrix;
-  /** Read at the same pin as the matrix, so coverage and authority agree on one trust branch. */
-  readonly audiences: Audiences;
   readonly floor: FloorRuling | null;
-  readonly signingLevel: SigningLevel;
+  /** Read at the matrix's pin, and from the trust branch alone, so no prompt widens it. */
+  readonly policy: Policy;
   readonly projectSlots: Readonly<Record<string, unknown>>;
   /** Held here so a runner raising a name's secrecy never re-reads the trust branch itself. */
   readonly layerDeclarations: ReadonlyMap<string, LayerDeclaration>;
   /** Programs the trust branch admits for runs here beside the modules' requirements. */
   readonly tools: readonly string[];
+  /** Set on the trust branch: attestations a call lands name its session and model. */
+  readonly trace: boolean;
   /** The allowed-signers file materialised at the pinned commit, for `ssh-keygen` to read. */
   readonly allowedSignersPath: string;
   /** Holds what never leaves the machine: bindings and keys. */
   readonly localDir: string;
   readonly allowedSigners: readonly AllowedSigner[];
-  readonly attestationVerification: AttestationVerificationCache;
+  /** The trust branch's tip and the commits below it, where an attestation's authority is read. */
+  readonly history: TrustHistory;
   readonly refusals: readonly IndexedRefusal[];
   /** Each contributed declaration this workspace lacks and why, including a declared table simply
    * absent from the fold. It never costs the open. */
@@ -329,34 +287,36 @@ export class Workspace {
   ) => Promise<RuleOutput>;
   /** Where a subscription's error answer or refused need is left; without one it is dropped. */
   readonly onSubscriptionTrace?: (trace: SubscriptionTrace) => Promise<void>;
-  /** Set where `index` is the fold this audience reads, and every read by id answers from it. */
-  readonly clearance?: Audience;
-  /** Set with `clearance`: what every run performed here is held to. */
-  readonly station?: Station;
-  readonly #author: Author | undefined;
-  /** Set where this workspace is another's at a later trust tip, reading that one's fold. */
-  readonly #adopter: Workspace | undefined;
-  /** Held while the trust tip it was adopted at stands, and closed when the tip moves. */
-  #adopted: Workspace | undefined;
+  /** Absent, no slot or rule of a core is read, and a read that needs one refuses. */
+  readonly core?: CoreDeclaration;
+  /** Every contribution runs through the first of these available here. */
+  readonly moduleHost: HostFactory;
+  /** The directory the caller stands in. */
+  readonly checkout: string;
+  /** Where every working tree a run here names stands, unless `checkouts.json` binds it: the
+   * repository or folder holding `checkout`; resolved once per open. */
+  readonly repository: () => Promise<CheckoutRepository | null>;
+  /** The harness session the caller acts for, as `<harness>:<id>`; absent, none is known. */
+  readonly session: string | undefined;
   #closed = false;
 
-  private constructor(fields: WorkspaceFields, author?: Author, adopter?: Workspace) {
-    this.ctx = fields.ctx;
+  private constructor(fields: WorkspaceFields) {
+    this.storage = fields.storage;
     this.store = fields.store;
     this.blobs = fields.blobs;
     this.fetchStore = fields.fetchStore;
     this.index = fields.index;
     this.matrix = fields.matrix;
-    this.audiences = fields.audiences;
     this.floor = fields.floor;
-    this.signingLevel = fields.signingLevel;
+    this.policy = fields.policy;
     this.projectSlots = fields.projectSlots;
     this.layerDeclarations = fields.layerDeclarations;
     this.tools = fields.tools;
+    this.trace = fields.trace;
     this.allowedSignersPath = fields.allowedSignersPath;
     this.localDir = fields.localDir;
     this.allowedSigners = fields.allowedSigners;
-    this.attestationVerification = fields.attestationVerification;
+    this.history = fields.history;
     this.refusals = fields.refusals;
     this.foldRefusals = fields.foldRefusals;
     this.claimTypes = fields.claimTypes;
@@ -365,10 +325,11 @@ export class Workspace {
     this.foldContributions = fields.foldContributions;
     this.subscriptionInvoker = fields.subscriptionInvoker;
     this.onSubscriptionTrace = fields.onSubscriptionTrace;
-    this.clearance = fields.clearance;
-    this.station = fields.station;
-    this.#author = author;
-    this.#adopter = adopter;
+    this.core = fields.core;
+    this.moduleHost = fields.moduleHost;
+    this.checkout = fields.checkout;
+    this.session = fields.session;
+    this.repository = fields.repository;
   }
 
   /** Answers from the fold as it stands, never refolding on a miss, so a read spawns no process. */
@@ -388,34 +349,22 @@ export class Workspace {
    * cannot be invoked, or a trace sink that throws, refuses the call after the batch has landed. */
   async put(items: readonly PutItem[], hooks?: CasRetryHooks): Promise<RecordId[]> {
     const before = this.index.watermark();
-    const ids = await this.store.putMany(items, hooks);
-    await this.refold();
+    const ids = await this.index.exclusively(async () => {
+      const landed = await this.store.putMany(items, hooks);
+      await this.refold();
+      return landed;
+    });
     await this.dispatchWritten(before, ids);
     return ids;
   }
 
-  /** A cleared fold is judged afresh after the author's lands, since a write can carry a seal. */
   private async refold(): Promise<void> {
-    const author = this.#author;
-    if (author === undefined) {
-      await this.index.fold(this.store, undefined, this.foldContributions);
-      return;
-    }
-    await author.workspace.refold();
-    const admission = await author.clearance.admission(await author.workspace.atTrustTip(author.clearance.audience));
-    await this.index.fold(author.workspace.store, undefined, this.foldContributions, admission);
+    await this.index.fold(this.store, undefined, this.foldContributions);
   }
 
   /** A new scope at the commit this scope's fold holds, with a copy of that fold, so a fork costs
    * a file copy, never a cold fold; with `write` false it only answers the tip it would take. */
   async fork(scope: string, write = true): Promise<string> {
-    if (this.clearance !== undefined) {
-      throw new KernelError({
-        reason: "invalid-input",
-        about: [this.clearance],
-        detail: `refusing to fork under the clearance ${this.clearance}: a fork is the author's scope, at the author's tip`,
-      });
-    }
     // The name becomes a path segment, so it is refused before any path is built from it.
     scopeRefName(scope);
     const at = this.index.watermark();
@@ -427,16 +376,16 @@ export class Workspace {
       });
     }
     if (!write) {
-      await assertScopeFree(this.ctx, scope);
+      await this.storage.assertScopeFree(scope);
       return at;
     }
-    const indexPath = scopeIndexPath(this.ctx.gitDir, scope);
+    const indexPath = scopeIndexPath(this.storage.location, scope);
     // A scope name never begins with a dot, so this file collides with no scope's directory.
     const forking = join(dirname(dirname(indexPath)), `.${scope}.forking.sqlite`);
     await rm(forking, { force: true });
     const tip = this.index.snapshotTo(forking)!;
     try {
-      await createScope(this.ctx, scope, tip);
+      await this.storage.createScope(scope, tip);
     } catch (error) {
       await rm(forking, { force: true });
       throw error;
@@ -448,46 +397,12 @@ export class Workspace {
     return tip;
   }
 
-  /** This workspace as the trust branch now stands, rewound or rewritten too, since a fold holds
-   * no judgement short of that tip; a trust that no longer declares `clearance` is refused. */
-  async atTrustTip(clearance: Audience): Promise<Workspace> {
-    if (this.#adopter !== undefined) {
-      return this.#adopter.atTrustTip(clearance);
-    }
-    const tip = await readTrustTip(this.ctx);
-    if (tip === this.matrix.commit) {
-      this.#adopt(undefined);
-      return this;
-    }
-    let adopted = this.#adopted;
-    if (adopted?.matrix.commit !== tip) {
-      const trust = await readTrustBranch(this.ctx);
-      const trusted = await trustedAt(this.ctx, this.store.scope, this.now, this.claimTypes, this.blobs, trust);
-      adopted = new Workspace({ ...this, ...trusted }, undefined, this);
-      this.#adopt(adopted);
-    }
-    refuseUndeclared(adopted.audiences, clearance);
-    return adopted;
-  }
-
-  #adopt(adopted: Workspace | undefined): void {
-    this.#adopted?.close();
-    this.#adopted = adopted;
-  }
-
-  /** Closes every fold this workspace holds open, the author's where it reads a cleared one, and
-   * the workspace it adopted at the trust tip. */
   close(): void {
     if (this.#closed) {
       return;
     }
     this.#closed = true;
-    this.#adopted?.close();
-    // An adopted workspace reads its adopter's fold, which only the adopter closes.
-    if (this.#adopter === undefined) {
-      this.index.close();
-    }
-    this.#author?.workspace.close();
+    this.index.close();
   }
 
   [Symbol.dispose](): void {
@@ -499,9 +414,10 @@ export class Workspace {
     return readRequirementDeclarations(this.index, []);
   }
 
-  /** What a check's run may spawn: the modules' declarations and the workspace's tools. */
-  checkRequirements(): RequirementRegistry {
-    return readRequirementDeclarations(this.index, this.tools);
+  /** What a check's run may spawn: the modules' declarations, the workspace's tools and the
+   * programs its own recipe declares. */
+  checkRequirements(declared: readonly string[]): RequirementRegistry {
+    return readRequirementDeclarations(this.index, [...this.tools, ...declared]);
   }
 
   private async dispatchWritten(before: string | null, written: readonly RecordId[]): Promise<void> {
@@ -514,7 +430,6 @@ export class Workspace {
       return;
     }
     const own = new Set(written);
-    // A write sealing all the watermark's commit held takes that commit out of a cleared fold.
     const rows = this.index.eventsAfter(before === null ? undefined : { commit: before }) ?? this.index.eventsAfter()!;
     const dispatches = rows
       .filter((row) => own.has(row.recordId))
@@ -527,9 +442,12 @@ export class Workspace {
       return;
     }
     const requirementRegistry = this.requirements();
-    // A subscription belongs to no case, so no preset, booking or project layer applies.
-    const slotRegistry = readSlotDeclarations(this.index);
-    const ageLimitMs = slotRegistry.has(RESOLUTION_AGE_SLOT_ID) ? ageLimitMsFromSlot(slotRegistry, {}) : undefined;
+    const slotRegistry = readSlotDeclarations(this.index, this.core);
+    const ageSlot = this.core?.slots.resolutionAge;
+    const ageLimitMs =
+      ageSlot !== undefined && slotRegistry.has(ageSlot)
+        ? ageLimitMsFromSlot(slotRegistry, { project: this.projectSlots })
+        : undefined;
     const evaluationOutcomes = new Map<string, NeedOutcome>();
     const traces: SubscriptionTrace[] = [];
     for (const { row, subscribed } of dispatches) {
@@ -545,11 +463,11 @@ export class Workspace {
         evaluationOutcomes,
         ageLimitMs,
         localDir: this.localDir,
+        treeRoot: (await this.repository())?.top,
         layerDeclarations: this.layerDeclarations,
         requirementRegistry,
         fetchStore: this.fetchStore,
         now: this.now,
-        station: this.station,
       });
       traces.push(...refusalTraces(subscribed, event, outputs, outcomes));
     }
@@ -572,16 +490,15 @@ export class Workspace {
   /** Claim types and dimensions are read once at open, so a process that installs a module
    * re-opens to see it. A malformed trust configuration refuses the open. */
   static async open(options: WorkspaceOptions): Promise<Workspace> {
-    const gitDir = join(options.dir, MUSAI_DIR);
-    const ctx: GitContext = { gitDir };
+    const storage = initStoreOf(options).open(options.dir);
+    const gitDir = storage.location;
     // A scope name becomes a path segment, so it is refused before it can steer where a file lands.
     scopeRefName(options.scope);
-    // The fold is where declarations are read from, so its store knows the base triple alone.
-    const bootstrap = new Store({
-      ctx,
+    // The fold is where declarations are read from, so its store knows the core's types alone.
+    const bootstrap = storage.scope({
       scope: options.scope,
       now: options.now,
-      claimTypes: claimTypesFrom([TRIPLE_DECLARATION]),
+      claimTypes: claimTypesFrom(options.core?.claimTypes ?? []),
     });
     const indexPath = scopeIndexPath(gitDir, options.scope);
     // A clone arrives without `local/`; only that miss asks the store what `.musai` is.
@@ -598,96 +515,59 @@ export class Workspace {
       await makeDirectory(scopesDir);
     }
     await makeDirectory(scopeDir);
-    const index = new IndexDb(indexPath);
-    let author: Workspace | undefined;
+    const index = new IndexDb(indexPath, options.now, options.onRebuilt ?? (() => undefined));
     try {
-      const blobs = new GitBlobStore({ ctx, now: options.now });
-      const foldContributions = foldContributionsOver(index, blobs);
+      const blobs = storage.blobs(options.now);
+      const moduleHost = options.moduleHost ?? inProcessHost;
+      const foldContributions = foldContributionsOver(index, blobs, moduleHost);
+      const trust = await storage.trust();
+      // Authority before order: no module runs in the fold or answers before its install is judged.
+      await index.fold(bootstrap);
+      const trusted = await trustedAt(storage, options.scope, blobs, trust);
+      index.admitModules(
+        await moduleAdmission(index, { ...trusted, store: bootstrap }, (await options.core?.shipped?.()) ?? []),
+      );
       await index.fold(bootstrap, undefined, foldContributions);
-      const declared = declaredBy(index);
-      if (options.onRefusal !== undefined && options.clearance === undefined) {
+      const declared = declaredBy(index, options.core);
+      if (options.onRefusal !== undefined) {
         for (const refusal of declared.refusals) {
           await options.onRefusal(refusal);
         }
       }
-      const trust = await readTrustBranch(ctx);
-      author = new Workspace({
-        ctx,
+      const checkout = options.checkout ?? options.dir;
+      let standing: Promise<CheckoutRepository | null> | undefined;
+      return new Workspace({
+        storage,
         blobs,
         index,
-        ...(await trustedAt(ctx, options.scope, options.now, declared.claimTypes, blobs, trust)),
+        ...trusted,
+        store: storage.scope({
+          scope: options.scope,
+          now: options.now,
+          claimTypes: declared.claimTypes,
+          config: trust.config,
+          writer: () => writerFor(storage.localDir),
+          ...(options.session === undefined ? {} : { session: options.session }),
+        }),
         ...declared,
         now: options.now,
         foldContributions,
         subscriptionInvoker: options.subscriptionInvoker,
         onSubscriptionTrace: options.onSubscriptionTrace,
+        core: options.core,
+        moduleHost,
+        checkout,
+        session: options.session,
+        repository: () => {
+          standing ??= repositoryHolding(checkout, { localDir: storage.localDir, now: options.now });
+          return standing;
+        },
       });
-      return options.clearance === undefined
-        ? author
-        : await author.cleared(options.clearance, options.onRefusal, stationImageFromConfig(trust.config));
-    } catch (error) {
-      (author ?? index).close();
-      throw error;
-    }
-  }
-
-  /** The same workspace read as `clearance` reads it: every field a fold answers comes from its
-   * cleared fold, and the store answers a read by an id that fold does not hold as absent. */
-  private async cleared(
-    clearance: WorkspaceClearance,
-    onRefusal: ((refusal: IndexedRefusal) => void | Promise<void>) | undefined,
-    stationImage: Station["image"],
-  ): Promise<Workspace> {
-    refuseUndeclared(this.audiences, clearance.audience);
-    const index = await clearedFold(this, clearance.audience, await clearance.admission(this));
-    let declared: ReturnType<typeof declaredBy>;
-    try {
-      declared = declaredBy(index);
-      if (onRefusal !== undefined) {
-        for (const refusal of declared.refusals) {
-          await onRefusal(refusal);
-        }
-      }
     } catch (error) {
       index.close();
       throw error;
     }
-    const store = new Store({
-      ctx: this.ctx,
-      scope: this.store.scope,
-      now: this.now,
-      claimTypes: declared.claimTypes,
-      holds: (id) => index.holds(id),
-      clearance: clearance.audience,
-    });
-    return new Workspace(
-      {
-        ...this,
-        store,
-        index,
-        ...declared,
-        foldContributions: foldContributionsOver(index, this.blobs),
-        clearance: clearance.audience,
-        station: { clearance: clearance.audience, image: stationImage, musaiDir: this.ctx.gitDir },
-      },
-      { workspace: this, clearance },
-    );
   }
-}
-
-/** The scope's fold as `audience` is cleared to read it, kept beside the scope's own: folded
- * under `admission` up to the commit it was judged at, and from nothing when its digest moves. */
-export async function clearedFold(workspace: Workspace, audience: Audience, admission: Admission): Promise<IndexDb> {
-  const path = scopeClearedIndexPath(workspace.ctx.gitDir, workspace.store.scope, audience);
-  await makeDirectory(dirname(path));
-  const cleared = new IndexDb(path);
-  try {
-    await cleared.fold(workspace.store, undefined, foldContributionsOver(cleared, workspace.blobs), admission);
-  } catch (error) {
-    cleared.close();
-    throw error;
-  }
-  return cleared;
 }
 
 function eventNamedBy(inputSchema: unknown): string | undefined {

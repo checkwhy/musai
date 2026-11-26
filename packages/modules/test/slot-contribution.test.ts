@@ -2,21 +2,25 @@ import { IndexDb } from "@musai/fold";
 import type { ContributionEntry, ModuleManifest, ModuleRecord } from "@musai/records";
 import {
   CURRENT_SCHEMA_VERSIONS,
-  PACK_IRREVERSIBLE_SLOT_ID,
-  PROJECT_ONLY_SLOTS,
   recordId,
-  SIGNING_LEVEL_SLOT_ID,
   type SlotDeclaration,
   SlotRefusedError,
+  type SlotRegistry,
   validateSlotValue,
   versionString,
 } from "@musai/records";
 import { Store } from "@musai/store";
-import { blobStoreOf, type FixtureRepo, makeFixtureRepo, manifestWithContributions } from "@musai/test-support";
+import {
+  blobStoreOf,
+  FIXTURE_CORE,
+  type FixtureRepo,
+  makeFixtureRepo,
+  manifestWithContributions,
+} from "@musai/test-support";
 import { afterEach, describe, expect, it } from "vitest";
 import { installModule } from "../src/module/install.js";
 import { readSlotDeclarations } from "../src/module/slot-registry.js";
-import { INVOCATION_LIMITS_SLOT_ID, invocationLimitsFromSlots } from "../src/rule/host.js";
+import { invocationLimitsFromSlots } from "../src/rule/host.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -94,10 +98,10 @@ async function writeModule(repo: FixtureRepo, name: string, contributions: reado
   await new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }).put("module", record);
 }
 
-async function foldedRegistry(repo: FixtureRepo): Promise<Map<string, SlotDeclaration>> {
+async function foldedRegistry(repo: FixtureRepo): Promise<SlotRegistry> {
   using index = new IndexDb(":memory:");
   await index.fold(new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }));
-  return new Map(readSlotDeclarations(index));
+  return readSlotDeclarations(index, FIXTURE_CORE);
 }
 
 describe("a slot declared by an installed module", () => {
@@ -124,8 +128,8 @@ describe("a slot declared by an installed module", () => {
     await writeModule(repo, moduleName, [malformedSlot(moduleName)]);
     using index = new IndexDb(":memory:");
     await index.fold(new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }));
-    expect(() => readSlotDeclarations(index)).toThrow(SlotRefusedError);
-    expect(() => readSlotDeclarations(index)).toThrow(/malformed\.module\/broken/);
+    expect(() => readSlotDeclarations(index, FIXTURE_CORE)).toThrow(SlotRefusedError);
+    expect(() => readSlotDeclarations(index, FIXTURE_CORE)).toThrow(/malformed\.module\/broken/);
   });
 });
 
@@ -137,8 +141,18 @@ describe("a slot no installed module declares", () => {
       expect.objectContaining({
         reason: "workspace-incomplete",
         code: "workspace",
-        about: [INVOCATION_LIMITS_SLOT_ID],
+        about: [FIXTURE_CORE.slots.invocationLimits],
       }),
+    );
+  });
+
+  it("a registry read under no core refuses the invocation-limits slot, workspace-incomplete, naming the slot it lacks", async () => {
+    const repo = await trackedRepo();
+    using index = new IndexDb(":memory:");
+    await index.fold(new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }));
+
+    expect(() => invocationLimitsFromSlots(readSlotDeclarations(index, undefined))).toThrow(
+      expect.objectContaining({ reason: "workspace-incomplete", code: "workspace", about: ["invocationLimits"] }),
     );
   });
 });
@@ -151,7 +165,7 @@ describe("one slot id declared twice", () => {
     using index = new IndexDb(":memory:");
     await index.fold(new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }));
 
-    expect(() => readSlotDeclarations(index)).toThrow(
+    expect(() => readSlotDeclarations(index, FIXTURE_CORE)).toThrow(
       "refusing to register twice.module/limit: it is declared more than once, by twice.module",
     );
   });
@@ -232,32 +246,6 @@ describe("two slot ids differing by one character", () => {
   });
 });
 
-describe("a project-only slot", () => {
-  it("names the signing level and whether a pack's operation may be irreversible, and nothing else", () => {
-    expect([...PROJECT_ONLY_SLOTS].sort()).toEqual([PACK_IRREVERSIBLE_SLOT_ID, SIGNING_LEVEL_SLOT_ID].sort());
-  });
-
-  it.each([...PROJECT_ONLY_SLOTS])(
-    "%s is refused at install, and on every read of a record arriving through git, when its declared layers reach past the project layer",
-    async (projectOnlyId) => {
-      const repo = await trackedRepo();
-      const [moduleName, name] = projectOnlyId.split("/") as [string, string];
-      const reaching = slotEntry(moduleName, name, { type: "string" }, ["project", "preset"], true, "off");
-      const naming = new RegExp(projectOnlyId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-
-      const installing = install(repo, moduleName, manifestWithContributions([reaching]));
-      await expect(installing).rejects.toBeInstanceOf(SlotRefusedError);
-      await expect(installing).rejects.toThrow(naming);
-
-      await writeModule(repo, moduleName, [reaching]);
-      using index = new IndexDb(":memory:");
-      await index.fold(new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }));
-      expect(() => readSlotDeclarations(index)).toThrow(SlotRefusedError);
-      expect(() => readSlotDeclarations(index)).toThrow(naming);
-    },
-  );
-});
-
 describe("a module installed twice under one name", () => {
   it("lists each contribution once, from the record its name resolves to, and registers each slot once", async () => {
     const repo = await trackedRepo();
@@ -289,7 +277,7 @@ describe("a module installed twice under one name", () => {
     ]);
     expect(listed.every((contribution) => contribution.moduleRecord === second.moduleRecordId)).toBe(true);
 
-    const registry = new Map(readSlotDeclarations(index));
+    const registry = new Map(readSlotDeclarations(index, FIXTURE_CORE));
     expect(registry.size).toBe(2);
     expect(registry.get(`${moduleName}/greeting`)?.default).toBe("hi");
   });

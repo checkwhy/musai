@@ -1,0 +1,73 @@
+{
+  "steps": [
+    {
+      "id": "canon",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/canon",
+        "message": "a market day"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "declared",
+      "args": ["musai.world", "declare", "--world", "mill", "--sources", "mill.canon"]
+    },
+    {
+      "id": "settled",
+      "args": ["musai.world", "build", "--world", "mill", "--sources", "mill.canon"]
+    },
+    {
+      "id": "knows",
+      "args": ["musai.world", "knows", "--world", "mill", "--knower", "nell", "--at", "night"]
+    },
+    {
+      "id": "more",
+      "copy": {
+        "from": "$SCENARIO/more/canon",
+        "to": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "declared-more",
+      "args": ["musai.world", "declare", "--world", "mill", "--sources", "mill.canon"]
+    },
+    {
+      "id": "knows-more",
+      "args": ["musai.world", "knows", "--world", "mill", "--knower", "nell", "--at", "night"]
+    },
+    {
+      "id": "edited",
+      "copy": {
+        "from": "$SCENARIO/edited/canon",
+        "to": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "recompiled",
+      "args": ["musai.world", "build", "--world", "mill", "--sources", "mill.canon"]
+    },
+    {
+      "id": "redeclared",
+      "args": ["musai.world", "declare", "--world", "mill", "--sources", "mill.canon"]
+    },
+    {
+      "id": "knows-after",
+      "args": ["musai.world", "knows", "--world", "mill", "--knower", "nell", "--at", "night"]
+    },
+    {
+      "id": "resettled",
+      "args": ["musai.world", "build", "--world", "mill", "--sources", "mill.canon"]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

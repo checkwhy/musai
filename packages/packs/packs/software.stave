@@ -1,0 +1,76 @@
+vocabulary musai.software@1
+uses musai.kernel@1
+
+# The shared model the software packs build on: what runs where, against which tree, on which
+# version and platform. Bugs, tickets and CI are packs over it, as the story pack is over the world.
+
+# ---------------------------------------------------------------------------------------------
+# Dimensions
+
+dimension version: dag of version-name ; order semver ; persistence pointwise
+dimension platform: hierarchical ; persistence pointwise
+dimension tree: identity ; persistence pointwise
+dimension image: identity ; persistence pointwise
+
+# ---------------------------------------------------------------------------------------------
+# Kinds
+
+kind repository
+  part remote: one text
+  part default-branch: one text
+kind target
+  part package: one text                 # a package URL, as pkg:maven/org.postgresql/postgresql
+  part repository-of: one repository
+  part supported: many version-name
+  part issues: many issue
+kind version-name ; open                  # a coordinate of `version`, as a thing to range over
+kind commit ; open
+  part repository-of: one repository
+  part parent: many commit
+  part author-identity: one text
+  part message: one text
+kind test ; open
+  part path: one text
+  part name: one text
+  part recipe-of: one recipe
+kind recipe ; open
+  part command: one text
+  part working-directory: one text
+  part environment: many text
+kind issue ; open
+  part number: one text
+  part title: one text
+  part state: one text ; candidates ["open", "closed"]
+kind draft is excerpt                    # its body is the text a filing carries
+  part cites: many statement
+
+# ---------------------------------------------------------------------------------------------
+# Checks: statements settled by a run of a recipe, on a tree, an image and a platform
+
+predicate passes(r: recipe) -> bool ; one ; over tree, image, platform ; settled by run r
+predicate fails-with(r: recipe) -> text ; one ; over tree, image, platform ; settled by run r
+
+# What a recipe's run read of the repository, by path, from the receipt the kernel minted.
+predicate changed-paths(a: commit, b: commit) -> text ; many ; settled by run diff(a, b)
+function diff(a: commit, b: commit) -> recipe ; by musai.software/git-diff-recipe ; steps 10
+
+# Text checks: every sentence of a draft that states a number or a result names a claim.
+function unbound-sentences(d: draft) -> many text ; by musai.software/unbound-sentences
+  ; steps 100000
+
+finding unbound-sentence(d: draft) -> (sentence: text)
+  where unbound-sentences(d) has sentence
+  says "a sentence in {d} states what no claim backs: {sentence}"
+  severity error
+
+# Anything that stopped being true is found before it is filed.
+finding stale-citation(d: draft) -> (s: statement)
+  where cites(d) has s and status(s) is stale
+  says "{d} cites {s}, which no longer holds as it did when cited"
+  severity error
+
+# A test is named for the invariant it pins, never for an issue.
+finding test-named-for-issue(t: test) -> (i: issue)
+  where i is issue and contains(name(t), number(i))
+  says "{t} is named for {i}; name it for the invariant it pins"
+  severity lint

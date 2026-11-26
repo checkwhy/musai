@@ -1,4 +1,4 @@
-export const ACTIONS = ["rule", "set-aside", "publish", "override-person", "configure-floor"] as const;
+export const ACTIONS = ["rule", "set-aside", "override-person", "configure-floor", "install"] as const;
 
 export type Action = (typeof ACTIONS)[number];
 

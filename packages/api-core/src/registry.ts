@@ -1,12 +1,15 @@
 import {
   type Action,
+  type ContributionEntry,
   type EffectClass,
+  isOperationContribution,
   isReason,
   type Reason,
   SchemaCompiler,
   type VersionString,
 } from "@musai/records";
 import type { OperationContext } from "./context.js";
+import type { NamedManifest } from "./contribution.js";
 
 export type { Mode, OperationContext, WorkspaceRefusal } from "./context.js";
 
@@ -45,11 +48,13 @@ export interface OperationDescriptor<TInput = unknown, TOutput = unknown> {
   readonly paths?: readonly string[];
   /** Its top-level input fields a person types as text a record states, composed to NFC first. */
   readonly statements?: readonly string[];
-  /** It works in what this machine keeps for its author, so no surface launched with a clearance
-   * offers it. */
-  readonly authorOnly?: boolean;
   /** It makes the workspace it runs in, so a surface started where none stands offers it alone. */
   readonly makesWorkspace?: boolean;
+  /** It reads no workspace of its caller's, so a surface where none stands yet serves it as is. */
+  readonly needsNoWorkspace?: boolean;
+  /** It reads claims, so where no workspace stands yet it answers that there are none, writing
+   * nothing, rather than refusing. */
+  readonly readsClaims?: boolean;
   readonly cli: CliProjection;
   renderText(output: TOutput): string;
   /** A failing report says so through its output, so an exit code stays a rendering concern. */
@@ -65,6 +70,7 @@ export const KERNEL_LEVEL_REASONS: ReadonlySet<Reason> = new Set<Reason>([
   "undeclared-binary",
   "record-corrupted",
   "declaration-conflict",
+  "unsupported-format",
 ]);
 
 export class DuplicateOperationError extends Error {
@@ -112,6 +118,92 @@ export function buildRegistry(
     registry.set(key, descriptor);
   }
   return registry;
+}
+
+/** The command every operation outside a distribution's public set hangs under. */
+export const LAB_COMMAND = "lab";
+
+/** Every command a surface spells first, so a module named for one would shadow a kernel verb. A
+ * command line parser answers `help` at every level. */
+export function kernelCommandNames(
+  registry: ReadonlyMap<string, OperationDescriptor>,
+  publicOperations: ReadonlySet<string> | undefined,
+): ReadonlySet<string> {
+  const names = new Set(["help"]);
+  for (const [key, descriptor] of registry) {
+    if (publicOperations !== undefined && !publicOperations.has(key)) {
+      names.add(LAB_COMMAND);
+    } else {
+      names.add(descriptor.cli.group ?? descriptor.cli.verb);
+    }
+  }
+  return names;
+}
+
+/** A module's operation or reader as a verb under the module's own name. */
+export interface InstalledOperation {
+  readonly moduleName: string;
+  readonly verb: string;
+  readonly entry: ContributionEntry;
+}
+
+/** A command two or more claim, with every claimant, since preferring one would hide the
+ * collision from the others. */
+export interface CommandCollision {
+  readonly command: string;
+  readonly claimants: readonly string[];
+}
+
+export interface InstalledOperations {
+  readonly projected: readonly InstalledOperation[];
+  readonly collisions: readonly CommandCollision[];
+}
+
+/** By module name, then verb, so two reads at one head list alike. A module named for a kernel
+ * command projects no verb, and a verb two of its versions claim projects neither. */
+export function installedOperations(
+  manifests: readonly NamedManifest[],
+  kernelNames: ReadonlySet<string>,
+): InstalledOperations {
+  const projected: InstalledOperation[] = [];
+  const collisions: CommandCollision[] = [];
+  for (const { moduleName, manifest } of [...manifests].sort((a, b) => (a.moduleName < b.moduleName ? -1 : 1))) {
+    const operations = manifest.contributions.filter(
+      (entry) => isOperationContribution(entry) || entry.kind === "reader",
+    );
+    if (operations.length === 0) {
+      continue;
+    }
+    if (kernelNames.has(moduleName)) {
+      collisions.push({
+        command: moduleName,
+        claimants: [
+          `the kernel's own command ${moduleName}`,
+          ...operations.map((entry) => `module ${moduleName}'s ${entry.id}@${entry.version}`),
+        ],
+      });
+      continue;
+    }
+    const byVerb = new Map<string, ContributionEntry[]>();
+    for (const entry of operations) {
+      const verb = entry.id.slice(moduleName.length + 1);
+      byVerb.set(verb, [...(byVerb.get(verb) ?? []), entry]);
+    }
+    for (const [verb, entries] of [...byVerb].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (entries.length === 1 && verb !== "help") {
+        projected.push({ moduleName, verb, entry: entries[0]! });
+        continue;
+      }
+      collisions.push({
+        command: `${moduleName} ${verb}`,
+        claimants: [
+          ...(verb === "help" ? [`the help every command answers`] : []),
+          ...entries.map((entry) => `module ${moduleName}'s ${entry.id}@${entry.version}`),
+        ],
+      });
+    }
+  }
+  return { projected, collisions };
 }
 
 export function lookupOperation(

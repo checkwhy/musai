@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir, userInfo } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
   applyEdit,
@@ -12,9 +13,11 @@ import {
   runScenarioInto,
   SCENARIO_INSTANT,
   scenarioPath,
-  stepEnvironment,
+  stagedBy,
+  stagingPrefix,
   stepInstant,
   withPlaceholderIds,
+  writeRecording,
 } from "@musai/test-support";
 import { describe, expect, test, vi } from "vitest";
 
@@ -130,6 +133,84 @@ describe("comparing a scenario's outputs with its recording", () => {
     expect(firstDifference(actual, recorded)).toBeUndefined();
   });
 
+  test("a list in id order holds against one recording whichever order this machine's ids give it", () => {
+    const outputs = (x: string, y: string) => {
+      const claims = [
+        { claim: `sha256:${x}`, n: 1 },
+        { claim: `sha256:${y}`, n: 2 },
+      ].sort((a, b) => (a.claim < b.claim ? -1 : 1));
+      return steps([
+        ["mint", `{"minted":["sha256:${x}","sha256:${y}"]}`],
+        ["adopt", JSON.stringify({ claims })],
+      ]);
+    };
+    const recorded = steps([
+      ["mint", '{"minted":["sha256:<id-1>","sha256:<id-2>"]}'],
+      ["adopt", '{"claims":[{"claim":"sha256:<id-1>","n":1},{"claim":"sha256:<id-2>","n":2}]}'],
+    ]);
+    const ordered = new Map([["adopt", ["$.claims[*].claim"]]]);
+
+    expect(firstDifference(outputs(thisMachinesIds.first, thisMachinesIds.second), recorded, ordered)).toBeUndefined();
+    expect(firstDifference(outputs(thisMachinesIds.second, thisMachinesIds.first), recorded, ordered)).toBeUndefined();
+    expect(firstDifference(outputs(thisMachinesIds.second, thisMachinesIds.first), recorded)?.id).toBe("adopt");
+  });
+
+  test("a run of ids printed in id order holds against one recording whichever order this machine's ids give it", () => {
+    const outputs = (x: string, y: string) => {
+      const [low, high] = [x, y].sort();
+      return steps([
+        ["mint", `{"minted":["sha256:${x}","sha256:${y}"]}`],
+        [
+          "fork",
+          `{"about":["slug","sha256:${low}","sha256:${high}"],"detail":"forked: sha256:${low}, sha256:${high}"}`,
+        ],
+      ]);
+    };
+    const recorded = steps([
+      ["mint", '{"minted":["sha256:<id-1>","sha256:<id-2>"]}'],
+      ["fork", '{"about":["slug","sha256:<id-1>","sha256:<id-2>"],"detail":"forked: sha256:<id-1>, sha256:<id-2>"}'],
+    ]);
+
+    expect(firstDifference(outputs(thisMachinesIds.first, thisMachinesIds.second), recorded)).toBeUndefined();
+    expect(firstDifference(outputs(thisMachinesIds.second, thisMachinesIds.first), recorded)).toBeUndefined();
+  });
+
+  test("a run of ids printed out of id order keeps its order, so a meaningful list is not sorted", () => {
+    const outputs = (first: string, second: string) =>
+      steps([
+        ["mint", `{"minted":["sha256:${thisMachinesIds.first}","sha256:${thisMachinesIds.second}"]}`],
+        ["chain", `{"chain":["sha256:${first}","sha256:${second}"]}`],
+      ]);
+    const recorded = steps([
+      ["mint", '{"minted":["sha256:<id-1>","sha256:<id-2>"]}'],
+      ["chain", '{"chain":["sha256:<id-2>","sha256:<id-1>"]}'],
+    ]);
+
+    expect(firstDifference(outputs(thisMachinesIds.second, thisMachinesIds.first), recorded)).toBeUndefined();
+    expect(firstDifference(outputs(thisMachinesIds.first, thisMachinesIds.second), recorded)?.id).toBe("chain");
+  });
+
+  test("a list declared in id order and printed out of it is refused", () => {
+    const actual = steps([
+      ["mint", `sha256:${thisMachinesIds.second} sha256:${thisMachinesIds.first}`],
+      ["list", `{"supersedes":["sha256:${thisMachinesIds.second}","sha256:${thisMachinesIds.first}"]}`],
+    ]);
+
+    expect(() => withPlaceholderIds(actual, new Map([["list", ["$.supersedes[*]"]]]))).toThrow(/out of the ids' order/);
+  });
+
+  test("a list in id order naming an id no earlier step printed is refused, since its place would follow the id", () => {
+    const actual = steps([["list", `{"supersedes":["sha256:${thisMachinesIds.first}"]}`]]);
+
+    expect(() => withPlaceholderIds(actual, new Map([["list", ["$.supersedes[*]"]]]))).toThrow(/no earlier step/);
+  });
+
+  test("a path in id order that names no list in the output is refused", () => {
+    const actual = steps([["list", '{"supersedes":[]}']]);
+
+    expect(() => withPlaceholderIds(actual, new Map([["list", ["$.superseded[*]"]]]))).toThrow(/names no list/);
+  });
+
   test("one id is one placeholder in every step of a scenario, and two ids are two", () => {
     const placeheld = withPlaceholderIds(
       new Map([
@@ -172,20 +253,6 @@ describe("the environment the binary runs under", () => {
       ]);
     },
   );
-
-  test("a step's clearance reaches it as MUSAI_CLEARANCE, and a clearance the shell holds reaches no step", () => {
-    vi.stubEnv("MUSAI_CLEARANCE", "the-shells-own");
-    try {
-      expect(stepEnvironment({ id: "author" }, "/r")).not.toHaveProperty("MUSAI_CLEARANCE");
-      expect(stepEnvironment({ id: "station", clearance: "public" }, "/r")).toMatchObject({
-        MUSAI_CLEARANCE: "public",
-        MUSAI_NOW: SCENARIO_INSTANT,
-        PATH: scenarioPath("/r"),
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
 });
 
 describe("the steps that prepare what the binary reads", () => {
@@ -233,17 +300,16 @@ describe("the steps that prepare what the binary reads", () => {
 });
 
 describe("the replay's fold deletion", () => {
-  test("removes each scope's fold and every cleared fold beside it, and nothing else", async () => {
+  test("removes each scope's fold, and nothing else", async () => {
     const root = await mkdtemp(join(tmpdir(), "scenario-folds-"));
     try {
       const scope = join(root, "scopes", "default");
-      await mkdir(join(scope, "cleared"), { recursive: true });
-      for (const file of ["index.sqlite", "cleared/0a1b.sqlite", "verification.sqlite"]) {
+      await mkdir(scope, { recursive: true });
+      for (const file of ["index.sqlite", "verification.sqlite"]) {
         await writeFile(join(scope, file), "");
       }
       await deleteFolds(root);
-      expect((await readdir(scope)).sort()).toEqual(["cleared", "verification.sqlite"]);
-      expect(await readdir(join(scope, "cleared"))).toEqual([]);
+      expect(await readdir(scope)).toEqual(["verification.sqlite"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -290,11 +356,45 @@ describe("where a scenario runs", () => {
   });
 });
 
+describe("recording a scenario", () => {
+  test("a staging name gives back the host and pid that staged it, whatever characters the host holds", () => {
+    for (const host of ["plain", "under_scored", "dotted.host_name", "ünïcode"]) {
+      expect(stagedBy(`${stagingPrefix(host, 4242)}AbC123`)).toEqual({ host, pid: 4242 });
+    }
+    expect(stagedBy(".recording-under_scored_4242_AbC123")).toBeNull();
+    expect(stagedBy(".recording-no-pid-here")).toBeNull();
+  });
+
+  test("recordings of one scenario at once all land, removing a stale output and a killed recording's staging on this host, and keeping another host's", async () => {
+    const dir = join(await mkdtemp(join(tmpdir(), "scenario-recording-")), "expected");
+    try {
+      await mkdir(dir);
+      await writeFile(join(dir, "gone.stdout"), "a step no longer in the scenario");
+      const killed = spawnSync(process.execPath, ["-e", ""]).pid!;
+      const left = `${stagingPrefix(hostname(), killed)}left`;
+      await mkdir(join(dir, left));
+      await writeFile(join(dir, left, "step-0.stdout"), "half written");
+      const kept = [`${stagingPrefix("another_host.example", killed)}writing`, ".recording-named-by-nothing-it-reads"];
+      for (const elsewhere of kept) {
+        await mkdir(join(dir, elsewhere));
+      }
+      const outputs = new Map(Array.from({ length: 50 }, (_, at) => [`step-${at}`, `output ${at}\n`]));
+      for (let round = 0; round < 10; round++) {
+        await Promise.all(Array.from({ length: 4 }, () => writeRecording(dir, outputs)));
+      }
+
+      expect((await readdir(dir)).sort()).toEqual([...[...outputs.keys()].map((id) => `${id}.stdout`), ...kept].sort());
+      expect(await readFile(join(dir, "step-7.stdout"), "utf8")).toBe("output 7\n");
+    } finally {
+      await rm(dirname(dir), { recursive: true, force: true });
+    }
+  });
+});
+
 describe("what the binary printed", () => {
-  test("both streams of every CLI step reach the run, and only a step's own clearance reaches the binary", async () => {
+  test("both streams of every CLI step reach the run", async () => {
     const root = await mkdtemp(join(tmpdir(), "scenario-streams-"));
     vi.stubEnv("MUSAI_SCENARIO_RECORD", "1");
-    vi.stubEnv("MUSAI_CLEARANCE", "an-undeclared-audience");
     try {
       await writeFile(
         join(root, "scenario.json"),
@@ -302,7 +402,6 @@ describe("what the binary printed", () => {
           steps: [
             { id: "init", args: ["init", "$WORKSPACE"] },
             { id: "author", args: ["status", "no-such-claim"], exit: 2 },
-            { id: "station", args: ["status", "no-such-claim"], exit: 2, clearance: "an-undeclared-audience" },
           ],
           replay: [],
           holds: [],
@@ -314,7 +413,6 @@ describe("what the binary printed", () => {
       expect(run.printed.get("init")).toEqual({ stdout: run.raw.get("init"), stderr: "" });
       expect(run.printed.get("author")).toEqual({ stdout: "", stderr: run.raw.get("author") });
       expect(refusal("author").reason).toBe("no-such-record");
-      expect(refusal("station")).toMatchObject({ reason: "invalid-input", about: ["an-undeclared-audience"] });
     } finally {
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
@@ -344,4 +442,40 @@ describe("running a scenario into a directory the caller owns", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe("a step acts only inside the run's own directory", () => {
+  const outsideSteps: Readonly<Record<string, (outside: string) => object>> = {
+    "an edit removing a file": (outside) => ({ id: "s", edit: { path: join(outside, "kept.txt"), remove: true } }),
+    "an edit writing a file": (outside) => ({ id: "s", edit: { path: join(outside, "kept.txt"), append: "x" } }),
+    "a copy over a directory": (outside) => ({ id: "s", copy: { from: "$SCENARIO", to: outside } }),
+    "a commit emptying a repository": (outside) => ({ id: "s", commit: { repo: outside, from: "$SCENARIO" } }),
+    "a CLI step making its directory": (outside) => ({ id: "s", args: ["doctor"], in: join(outside, "made") }),
+  };
+
+  for (const [kind, step] of Object.entries(outsideSteps)) {
+    test(`refuses ${kind} outside it before acting`, async () => {
+      const root = await mkdtemp(join(tmpdir(), "scenario-guard-"));
+      const outside = await mkdtemp(join(tmpdir(), "scenario-outside-"));
+      try {
+        const scenarioDir = join(root, "scenario");
+        await mkdir(scenarioDir);
+        await writeFile(join(outside, "kept.txt"), "kept");
+        await writeFile(
+          join(scenarioDir, "scenario.json"),
+          JSON.stringify({ steps: [step(outside)], replay: [], holds: [] }),
+        );
+
+        await expect(runScenarioInto(scenarioDir, join(root, "workspace"))).rejects.toThrow(
+          "outside the run's own directory",
+        );
+
+        expect(await readdir(outside)).toEqual(["kept.txt"]);
+        expect(await readFile(join(outside, "kept.txt"), "utf8")).toBe("kept");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  }
 });

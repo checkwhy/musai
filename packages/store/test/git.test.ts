@@ -1,15 +1,14 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timestamp } from "@musai/records";
-import { makeFixtureRepo, ownGit, ownRefFormat } from "@musai/test-support";
+import { makeFixtureRepo, ownGit } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   gitCatFileBatch,
   gitCheckIgnored,
   gitHashObjectBatch,
-  gitInitWorkTree,
   gitIsAncestor,
   gitMkTree,
   gitRevParse,
@@ -81,31 +80,6 @@ describe("what the store's git makes and answers, whatever the shell exports", (
     },
   );
 
-  test("a repository made with a work tree is sha1, keeps its references in files and takes no template, whatever the global configuration and the shell name", async () => {
-    const root = await temporaryDirectory();
-    const template = join(root, "template");
-    await mkdir(template);
-    await writeFile(join(template, "template-marker"), "copied from the global configuration's template\n");
-    const global = join(root, "global-config");
-    await writeFile(
-      global,
-      `[init]\n\ttemplateDir = ${template}\n\tdefaultRefFormat = reftable\n\tdefaultObjectFormat = sha256\n\tdefaultBranch = trunk\n`,
-    );
-    vi.stubEnv("GIT_CONFIG_GLOBAL", global);
-    vi.stubEnv("GIT_DEFAULT_HASH", "sha256");
-    const checkout = join(root, "checkout");
-
-    await gitInitWorkTree(checkout);
-    vi.unstubAllEnvs();
-
-    const gitDir = join(checkout, ".git");
-    expect(await readdir(gitDir)).not.toContain("template-marker");
-    expect(await ownGit(gitDir, ["rev-parse", "--show-object-format"])).toBe("sha1");
-    expect(await ownRefFormat(gitDir)).toBe("files");
-    expect(await ownGit(gitDir, ["rev-parse", "--is-bare-repository"])).toBe("false");
-    expect(await ownGit(gitDir, ["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
-  });
-
   test("the tree a work tree folds to takes no attributes from a source the shell names", async () => {
     const repo = await makeFixtureRepo();
     cleanups.push(repo.cleanup);
@@ -172,6 +146,22 @@ describe("what the store's git makes and answers, whatever the shell exports", (
         names: "personal.txt",
       });
     }
+  });
+
+  test("the tree a work tree folds to leaves out an excluded path the repository already ignores", async () => {
+    const repo = await makeFixtureRepo();
+    cleanups.push(repo.cleanup);
+    const scratch = await temporaryDirectory();
+    const workTree = join(scratch, "work-tree");
+    await mkdir(join(workTree, ".musai"), { recursive: true });
+    await writeFile(join(workTree, "kept.txt"), "kept\n");
+    await writeFile(join(workTree, ".musai", "record"), "a workspace record\n");
+    await mkdir(join(repo.ctx.gitDir, "info"), { recursive: true });
+    await writeFile(join(repo.ctx.gitDir, "info", "exclude"), ".musai/\n");
+
+    const tree = await gitWorkingTreeTree(repo.ctx, workTree, join(scratch, "index"), undefined, [".musai"]);
+
+    expect(await ownGit(repo.ctx.gitDir, ["ls-tree", "--name-only", tree])).toBe("kept.txt");
   });
 
   test("the blob a file is written as takes no attributes from the operator's own attributes file", async () => {

@@ -1,0 +1,177 @@
+=== case rules-from-a-pack-the-prose-pack-never-saw-are-checked-unchanged
+--- vocabulary house.stave
+vocabulary house@1
+uses musai.kernel@1, musai.prose@1
+text note
+ban hedge: note: /(?i)\b(perhaps|maybe)\b/ except /^>/ -- say it or cut it ; severity warning
+limit short-sentences: note: at most 6 words per sentence -- one breath a sentence
+require dated: note: /^\d{4}-\d{2}-\d{2}$/ -- a note opens with its date
+--- document notes.stave
+uses house@1
+in workspace(w)
+  n1 is passage
+  kind-of(n1) = note
+  body(n1) = "2026-11-24\n\nMaybe the lease leaks.\n\n> perhaps, said the log\n\nThe pool drops a lease on every reconnect it makes."
+  n2 is passage
+  kind-of(n2) = note
+  body(n2) = "The lease holds."
+--- expect
+finding banned(n1, hedge, n1:3:1-6)
+no finding banned(n1, hedge, n1:5:3-10)
+finding over-limit(n1, short-sentences, 10, n1:7:1-52)
+no finding missing-part(n1)
+finding missing-part(n2, dated)
+
+=== case a-person-brings-rules-that-a-guarded-repository-partly-unsays
+--- document me.stave
+uses musai.prose@1
+in personal(ann)
+  text note
+  ban hedge: note: /(?i)\bmaybe\b/ -- say it or cut it
+  ban no-we: note: /\bwe\b/ -- write in the project's voice
+--- document repo.stave
+uses musai.prose@1
+in workspace(repo)
+  bases(workspace(repo)) = personal(ann)
+  unsay no-we
+  n1 is passage
+  kind-of(n1) = note
+  body(n1) = "Maybe we keep the lease."
+--- expect
+finding banned(n1, hedge, n1:1:1-6)
+no finding banned(n1, no-we)
+
+=== case a-finding-in-a-masked-comment-is-placed-at-its-file-columns
+--- document lint.stave
+uses musai.prose@1
+in workspace(w)
+  text comment: comments marked "//" in "src/**/*.ts"
+  ban history: comment: /\b(now|previously)\b/ -- say what the code is
+  ban spelled: comment: /\bteh\b/ => "the"
+  c1 is passage
+  kind-of(c1) = comment
+  file-of(c1) = "src/pool.ts"
+  first-line(c1) = 40
+  body(c1) = "       The lease is now kept by teh pool."
+--- expect
+finding banned(c1, history, src/pool.ts:40:21-24) at src/pool.ts:40
+finding banned(c1, spelled, src/pool.ts:40:33-36) at src/pool.ts:40
+  edit src/pool.ts:40:33-36 "the"
+
+=== case an-accepted-finding-stays-accepted-when-the-lines-above-it-move
+--- document a.stave
+uses musai.prose@1
+in workspace(w)
+  text docs
+  ban plain-words: docs: /\butilize\b/ => "use"
+  accept plain-words in "docs/a.md": "utilize"
+  p1 is passage
+  kind-of(p1) = docs
+  file-of(p1) = "docs/a.md"
+  first-line(p1) = 1
+  body(p1) = "We utilize it."
+--- expect
+no finding banned(p1, plain-words)
+--- after edit
+- a.stave:9
++ a.stave:9 "  first-line(p1) = 12"
+--- expect
+no finding banned(p1, plain-words)
+--- after edit
+- a.stave:10
++ a.stave:10 "  body(p1) = \"We utilise it.\""
+- a.stave:4
++ a.stave:4 "  ban plain-words: docs: /\\butili[sz]e\\b/ => \"use\""
+--- expect
+finding banned(p1, plain-words, docs/a.md:12:4-11)
+  edit docs/a.md:12:4-11 "use"
+
+=== case an-exception-takes-a-line-out-of-a-limit
+--- document a.stave
+uses musai.prose@1
+in workspace(w)
+  text docs
+  limit narrow: docs: at most 20 width per line except /https?:\/\// -- keep lines short
+  p1 is passage
+  kind-of(p1) = docs
+  body(p1) = "Short line.\nSee https://example.org/a/very/long/path here.\nThis line is longer than twenty."
+--- expect
+finding over-limit(p1, narrow, 32, p1:3:1-33)
+no finding over-limit(p1, narrow, 46)
+
+=== case sentences-end-at-no-stated-abbreviation-numeral-heading-or-table-row
+--- document a.stave
+uses musai.prose@1
+in workspace(w)
+  text note
+  abbreviations note: "nr."
+  limit few: note: at most 1 sentences per passage
+  limit one-thought: note: at most 1 sentences per paragraph
+  n1 is passage
+  kind-of(n1) = note
+  body(n1) = "# Notes\nSee section 5.1. for Nr. 4 of the list.\n| a | b |\nIt holds."
+--- expect
+finding over-limit(n1, few, 2, n1:1:1-4:10)
+no finding over-limit(n1, one-thought)
+
+=== case a-judgment-is-asked-once-per-text-and-again-when-the-text-changes
+--- document a.stave
+uses musai.prose@1
+in workspace(w)
+  text pr-body
+  judge answer-first: pr-body: "Does it open with what the change does?"
+  p1 is passage
+  kind-of(p1) = pr-body
+  body(p1) = "This took a while. It keeps the lease."
+  p2 is passage
+  kind-of(p2) = pr-body
+  body(p2) = "This took a while. It keeps the lease."
+  p3 is passage
+  kind-of(p3) = pr-body
+  body(p3) = "It keeps the lease."
+  answer answer-first on p1: fails "This took a while." ; by ruling author
+--- expect
+finding judged(p1, answer-first)
+finding judged(p2, answer-first)
+possible finding judged(p3, answer-first)
+--- after edit
+- a.stave:7
++ a.stave:7 "  body(p1) = \"It took a while. It keeps the lease.\""
+--- expect
+possible finding judged(p1, answer-first)
+finding judged(p2, answer-first)
+
+=== case a-pattern-that-does-not-parse-is-a-type-finding
+--- document bad.stave
+uses musai.prose@1
+in workspace(w)
+  text note
+  ban unclosed: note: /(maybe/
+--- expect
+finding type/bad-pattern at bad.stave:4
+
+=== case word-boundaries-and-case-folding-read-unicode
+--- document de.stave
+uses musai.prose@1
+in workspace(w)
+  text note
+  ban anger: note: /(?i)\bärger\b/
+  n1 is passage
+  kind-of(n1) = note
+  body(n1) = "Kein ÄRGER, nur Ärgernis."
+--- expect
+finding banned(n1, anger, n1:1:6-11)
+no finding banned(n1, anger, n1:1:18-23)
+
+=== case a-rule-on-a-kind-holds-on-the-kinds-within-it
+--- document k.stave
+uses musai.prose@1
+in workspace(w)
+  text comment
+  text doc-comment within comment
+  ban todo: comment: /\bTODO\b/
+  d1 is passage
+  kind-of(d1) = doc-comment
+  body(d1) = "TODO: say what it holds."
+--- expect
+finding banned(d1, todo, d1:1:1-5)

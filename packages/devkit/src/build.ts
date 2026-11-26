@@ -15,9 +15,9 @@ import {
   type VersionString,
   versionString,
 } from "@musai/records";
-import { performRecipe, RUNNER_PERFORMER, treeSubstrate } from "@musai/run";
+import { performRecipe, RUNNER_PERFORMER, scratchObjects, treeSubstrate } from "@musai/run";
 import type { BlobStore, Store } from "@musai/store";
-import { type GitContext, resolveGitDir } from "@musai/store";
+import { objectsOutside, resolveGitDir } from "@musai/store";
 import { deriveManifest, MODULE_BUNDLE_GLOBAL } from "./manifest.js";
 import type { EsbuildMetafile } from "./metafile.js";
 import { bundleProvenance } from "./purl.js";
@@ -161,8 +161,7 @@ export async function buildModuleArtefacts(
         : `refusing to build ${moduleName}: ${options.sourceGitDir} is not a git directory, so there is no tree to capture as the build's substrate`,
     );
   }
-  const ctx: GitContext = { gitDir: sourceGitDir };
-  const sourceTree = await treeSubstrate(ctx, sourceDir);
+  const sourceTree = await treeSubstrate(await objectsOutside({ gitDir: sourceGitDir }, scratchObjects()), sourceDir);
 
   const recipe: RunRecipe = {
     command: ["node", "-e", buildScriptSource(ENTRY_FILE_NAME, MODULE_BUNDLE_GLOBAL)],
@@ -179,6 +178,7 @@ export async function buildModuleArtefacts(
     workingRoot: sourceDir,
     bindingRoots: { [`esbuild@${esbuild.version}`]: esbuild.packageDir },
     bindings: { [BUNDLER_MAIN_NAME]: { secret: false, value: fileURLToPath(import.meta.resolve("esbuild")) } },
+    keepHostPaths: true,
   });
   if (spawnResult.observation.exitCode !== 0) {
     throw new BuildRefusedError(

@@ -1,0 +1,207 @@
+=== case consistent-answers-with-the-first-assignment-that-clears-every-error
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+predicate colour(x: item) -> text
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where next(a, b) and colour(a) = colour(b)
+  says "{a} and {b} are next to each other and both {colour(a)}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  next(p, q)
+  hole colour(p) ; by solver consistent ; candidates [red, green]
+  hole colour(q) ; by solver consistent ; candidates [red, green]
+--- expect
+solver consistent budget 1 is open
+solver consistent budget 2 is holds
+  witness colour(p) = green, colour(q) = red
+
+=== case consistent-fails-once-every-assignment-is-tried
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where next(a, b) and colour(a) = colour(b)
+  says "{a} and {b} clash"
+--- document a.stave
+uses t@1
+in workspace(w)
+  next(p, q)
+  next(q, r)
+  next(p, r)
+  hole colour(p) ; by solver consistent ; candidates [red, green]
+  hole colour(q) ; by solver consistent ; candidates [red, green]
+  hole colour(r) ; by solver consistent ; candidates [red, green]
+--- expect
+solver consistent budget 7 is open
+solver consistent budget 8 is fails
+
+=== case a-conflict-is-subset-minimal-and-minimum-when-the-budget-proves-it
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate up(x: item)
+finding trio() -> ()
+  where up(a) and up(b)
+  says "a and b are both up"
+--- document a.stave
+uses t@1
+in workspace(w)
+  up(a)
+  up(b)
+  up(c)
+--- expect
+finding trio()
+solver conflict for trio budget 2 is open
+solver conflict for trio budget 3 is holds
+  lines a.stave:3, a.stave:4 minimal
+solver conflict for trio budget 6 is holds
+  lines a.stave:3, a.stave:4 minimal
+solver conflict for trio budget 7 is holds
+  lines a.stave:3, a.stave:4 minimum
+
+=== case can-learn-follows-the-channels-a-vocabulary-declares
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+predicate trade moves
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.trade = smuggler
+  nell learns cass.trade
+  nell.in = Mill
+  bram.in = Mill
+  ivo.in = Quay
+@dusk
+  ivo.in = Quay
+--- expect
+solver can-learn bram ref(cass, trade) budget 100 is holds
+  nell knows it at dawn
+  bram from nell by together at dawn
+solver can-learn ivo ref(cass, trade) budget 100 is fails
+
+=== case when-lists-the-coordinates-where-an-expression-holds
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+moment noon after dawn
+moment dusk after noon
+@dawn
+  cass.in = Mill
+  bram.in = Quay
+@noon
+  bram.in = Mill
+@dusk
+  cass.in = Quay
+--- expect
+solver when cass with bram in story-time budget 100 is holds
+  at noon
+
+=== case a-menu-gives-each-candidate-with-the-findings-it-would-cause
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where next(a, b) and colour(a) = colour(b)
+  says "{a} and {b} are next to each other and both {colour(a)}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  next(p, q)
+  colour(p) = red
+  hole colour(q) ; by ruling ann ; candidates [red, green]
+--- expect
+solver menu colour(q) budget 2 is holds
+  candidate green
+  candidate red adds clash(p, q)
+solver menu colour(q) budget 1 is open
+  candidate green
+  candidate red open
+
+=== case an-outside-witness-is-checked-and-never-answers-fails
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where next(a, b) and colour(a) = colour(b)
+  says "{a} and {b} are next to each other and both {colour(a)}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  next(p, q)
+  colour(p) = red
+  hole colour(q) ; by solver consistent ; candidates [red, green]
+--- expect
+solver consistent budget 0 witness colour(q) = red is open
+solver consistent budget 0 witness colour(q) = green is holds
+  witness colour(q) = green
+
+=== case forced-names-the-one-value-every-clean-assignment-gives-a-hole
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where next(a, b) and colour(a) = colour(b)
+  says "{a} and {b} are next to each other and both {colour(a)}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  next(p, q)
+  colour(p) = red
+  hole colour(q) ; by solver consistent ; candidates [red, green]
+  hole colour(r) ; by solver consistent ; candidates [red, green]
+--- expect
+solver forced budget 4 is holds
+  fill colour(q) = green ; by solver consistent
+  free colour(r): green, red
+solver forced budget 3 is open
+
+=== case forced-reads-a-hole-that-ends-a-persisting-value
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+predicate colour(x: item) -> text ; one ; over step
+predicate next(a: item, b: item) ; many
+finding clash() -> (a: item, b: item)
+  where (next(a, b) and colour(a) = colour(b)) at step: p2
+  says "{a} and {b} clash at p2"
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  after(p2) = p1
+  next(p, q)
+  colour(q) = red
+  at step: p1
+    colour(p) = red
+  at step: p2
+    hole colour(p) ; by solver consistent ; candidates [red, green]
+--- expect
+colour(p) = red at step: p1 is holds
+colour(p) = red at step: p2 is open because hole
+solver forced budget 4 is holds
+  fill colour(p) = green ; by solver consistent

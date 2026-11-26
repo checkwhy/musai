@@ -1,0 +1,38 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a project with one check"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/scenario-test-key"]
+    },
+    {
+      "id": "check",
+      "args": ["check", "the greeting says hello", "node", "check.js"]
+    },
+    {
+      "id": "floor",
+      "trust": {
+        "file": "policy.json",
+        "from": "$SCENARIO/policies/floor.json"
+      }
+    },
+    {
+      "id": "floor-shown",
+      "args": ["lab", "config", "get", "policy.floor.requires"]
+    },
+    {
+      "id": "why",
+      "args": ["why", "${check.short}"]
+    }
+  ],
+  "replay": ["why"],
+  "holds": [],
+  "unrecorded": []
+}

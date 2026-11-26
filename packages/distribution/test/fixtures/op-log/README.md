@@ -26,8 +26,8 @@ the same canonicalisation both sides went through — the golden path
 applied here to the operation registry instead. A mismatch names the
 operation and the bytes that differ, never a silent pass.
 
-This directory's own fixture — one run, one claim citing it, one case citing
-the claim, and `case.soundcheck@1`'s recorded call over them — is replayed by
+This directory's own fixture — one run, one claim citing it, and
+`claim.status@4`'s recorded call over them — is replayed by
 `packages/distribution/test/plan-mode.test.ts`.
 
 ## Regenerating
@@ -35,6 +35,6 @@ the claim, and `case.soundcheck@1`'s recorded call over them — is replayed by
 Nothing here moves when a kind's version moves: a record placed by its bytes
 is read through the kind's normaliser, as any older record is. A record shape
 the normalisers no longer read is the one change that needs a re-mint, in the
-order nothing points at yet — the `run`, then the `claim` rewired to it, then
-the `case` rewired to the claim — each written back as its own canonical bytes
+order nothing points at yet — the `run`, then the `claim` rewired to it — each
+written back as its own canonical bytes
 plus the trailing newline under the id they digest to.

@@ -1,0 +1,239 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "import",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "manor",
+        "--moments",
+        "{\"name\": \"dawn\"}",
+        "--moments",
+        "{\"name\": \"noon\", \"after\": [\"dawn\"]}",
+        "--moments",
+        "{\"name\": \"dusk\", \"after\": [\"noon\"]}",
+        "--moments",
+        "{\"name\": \"night\", \"after\": [\"dusk\"]}",
+        "--facts",
+        "{\"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the vault\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the river\", \"at\": \"dusk\"}",
+        "--facts",
+        "{\"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"the duke\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"seal\", \"predicate\": \"forged\", \"value\": \"yes\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"maid\", \"predicate\": \"post\", \"value\": \"chambermaid\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"vault\", \"predicate\": \"door\", \"value\": \"oak\", \"at\": \"dawn\"}",
+        "--learns",
+        "{\"knower\": \"maid\", \"subject\": \"ring\", \"predicate\": \"location\", \"at\": \"dawn\"}",
+        "--learns",
+        "{\"knower\": \"maid\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"a pedlar\", \"at\": \"noon\"}",
+        "--learns",
+        "{\"knower\": \"steward\", \"subject\": \"ring\", \"predicate\": \"location\", \"from\": \"maid\", \"at\": \"noon\"}",
+        "--learns",
+        "{\"knower\": \"steward\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"at\": \"night\"}",
+        "--learns",
+        "{\"knower\": \"steward\", \"subject\": \"seal\", \"predicate\": \"forged\", \"at\": \"night\"}",
+        "--learns",
+        "{\"knower\": \"thief\", \"subject\": \"ring\", \"predicate\": \"location\", \"at\": \"dusk\"}",
+        "--learns",
+        "{\"knower\": \"steward\", \"subject\": \"maid\", \"predicate\": \"post\", \"at\": \"night\"}",
+        "--learns",
+        "{\"knower\": \"steward\", \"subject\": \"ring\", \"predicate\": \"location\", \"at\": \"night\"}",
+        "--scenes",
+        "{\"name\": \"the-vault\", \"at\": \"dawn\", \"order\": \"1\"}",
+        "--scenes",
+        "{\"name\": \"the-gate\", \"at\": \"noon\", \"order\": \"2\"}"
+      ]
+    },
+    {
+      "id": "viewpoint-maid",
+      "args": ["musai.world", "viewpoint", "--world", "manor", "--knower", "maid"]
+    },
+    {
+      "id": "viewpoint-steward",
+      "args": ["musai.world", "viewpoint", "--world", "manor", "--knower", "steward"]
+    },
+    {
+      "id": "viewpoint-mcp",
+      "mcp": {
+        "tool": "musai_world_viewpoint",
+        "arguments": {
+          "world": "manor",
+          "knower": "thief"
+        }
+      }
+    },
+    {
+      "id": "check-maid",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "dusk",
+        "--knower",
+        "maid",
+        "--text",
+        "The ring lay in the vault. The stranger was a pedlar. The stranger was the duke. The ring was in the river. The seal was forged. She was the chambermaid. The steward swore the ring was in the river.",
+        "--states",
+        "{\"sentence\": \"The ring lay in the vault.\", \"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the vault\"}",
+        "--states",
+        "{\"sentence\": \"The stranger was a pedlar.\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"a pedlar\"}",
+        "--states",
+        "{\"sentence\": \"The stranger was the duke.\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"the duke\"}",
+        "--states",
+        "{\"sentence\": \"The ring was in the river.\", \"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the river\"}",
+        "--states",
+        "{\"sentence\": \"The seal was forged.\", \"subject\": \"seal\", \"predicate\": \"forged\", \"value\": \"yes\"}",
+        "--states",
+        "{\"sentence\": \"She was the chambermaid.\", \"subject\": \"maid\", \"predicate\": \"post\", \"value\": \"chambermaid\"}",
+        "--states",
+        "{\"sentence\": \"The steward swore the ring was in the river.\", \"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the river\", \"voice\": \"steward\"}"
+      ]
+    },
+    {
+      "id": "check-steward-hindsight",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "noon",
+        "--knower",
+        "steward",
+        "--hindsight",
+        "night",
+        "--states",
+        "{\"sentence\": \"The stranger was the duke.\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"the duke\"}",
+        "--states",
+        "{\"sentence\": \"The seal was forged.\", \"subject\": \"seal\", \"predicate\": \"forged\", \"value\": \"yes\"}"
+      ]
+    },
+    {
+      "id": "check-steward-then",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "noon",
+        "--knower",
+        "steward",
+        "--states",
+        "{\"sentence\": \"The stranger was the duke.\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"the duke\"}",
+        "--states",
+        "{\"sentence\": \"The seal was forged.\", \"subject\": \"seal\", \"predicate\": \"forged\", \"value\": \"yes\"}"
+      ]
+    },
+    {
+      "id": "check-steward-looking-back",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "dusk",
+        "--knower",
+        "steward",
+        "--hindsight",
+        "night",
+        "--states",
+        "{\"sentence\": \"The ring was in the river by then.\", \"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the river\"}",
+        "--states",
+        "{\"sentence\": \"He thought it still in the vault.\", \"subject\": \"ring\", \"predicate\": \"location\", \"value\": \"the vault\"}"
+      ]
+    },
+    {
+      "id": "check-maid-loose",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "dusk",
+        "--knower",
+        "maid",
+        "--states",
+        "{\"sentence\": \"The vault door was oak.\", \"subject\": \"vault\", \"predicate\": \"door\", \"value\": \"oak\"}",
+        "--states",
+        "{\"sentence\": \"She was the chambermaid.\", \"subject\": \"maid\", \"predicate\": \"post\", \"value\": \"chambermaid\"}"
+      ]
+    },
+    {
+      "id": "check-maid-strict",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "dusk",
+        "--knower",
+        "maid",
+        "--strict",
+        "--states",
+        "{\"sentence\": \"The vault door was oak.\", \"subject\": \"vault\", \"predicate\": \"door\", \"value\": \"oak\"}",
+        "--states",
+        "{\"sentence\": \"She was the chambermaid.\", \"subject\": \"maid\", \"predicate\": \"post\", \"value\": \"chambermaid\"}"
+      ]
+    },
+    {
+      "id": "check-hindsight-alone",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "manor",
+        "--at",
+        "noon",
+        "--hindsight",
+        "night",
+        "--states",
+        "{\"sentence\": \"The stranger was the duke.\", \"subject\": \"stranger\", \"predicate\": \"identity\", \"value\": \"the duke\"}"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "viewpoint-reader",
+      "args": ["musai.world", "viewpoint", "--world", "manor", "--knower", "reader"],
+      "exit": 2
+    },
+    {
+      "id": "viewpoint-stranger",
+      "args": ["musai.world", "viewpoint", "--world", "manor", "--knower", "the-cook"],
+      "exit": 2
+    },
+    {
+      "id": "import-self-taught",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "manor",
+        "--learns",
+        "{\"knower\": \"maid\", \"subject\": \"ring\", \"predicate\": \"location\", \"from\": \"maid\", \"at\": \"dawn\"}"
+      ],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

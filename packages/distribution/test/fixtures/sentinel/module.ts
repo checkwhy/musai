@@ -13,31 +13,23 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "sentinel";
 
-const KIND_ID = MODULE_NAME + "/watch";
 const CLAIM_TYPE = MODULE_NAME + "/watched@1";
 const RULE_ID = MODULE_NAME + "/runs-cleanly";
 const SUBSCRIPTION_ID = MODULE_NAME + "/on-claim-put";
 
 const CONTRIBUTIONS: readonly ContributionEntry[] = [
   {
-    kind: "kind",
-    id: KIND_ID,
-    version: "1",
-    input: true,
-    output: true,
-    documentation: "a watch's own setlist: one claim, settled by this module's own rule",
-  },
-  {
     kind: "claim-type",
     id: CLAIM_TYPE,
     version: "1",
-    input: { identityDimensions: ["case"] },
+    input: { identityDimensions: ["watch"] },
     output: true,
-    documentation: "that a watch's sentinel run exits cleanly, identified by the booking it belongs to",
+    documentation: "that a watch's sentinel run exits cleanly, identified by the watch",
   },
   {
     kind: "rule",
@@ -46,6 +38,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     input: true,
     output: true,
     documentation: "asks for the sentinel run and holds when it exited cleanly",
+    runsOnTree: "never",
   },
   {
     kind: "subscription",
@@ -66,28 +59,6 @@ const SENTINEL_RUN = {
   substrates: [],
   isolation: "hygiene",
 };
-
-interface KindInput {
-  readonly slug: string;
-  readonly about: readonly string[];
-  readonly overrides: Readonly<Record<string, unknown>>;
-}
-
-/** One claim per booking, identified by its slug and naming the rule that settles it. */
-function openSetlist(input: KindInput): unknown {
-  return {
-    claims: [
-      {
-        type: CLAIM_TYPE,
-        conditions: { case: input.slug, [RULE_ID]: "{}" },
-        canonical: { case: input.slug },
-        rendering: "the sentinel run for " + input.slug + " exits cleanly",
-        about: [...input.about],
-        exclusiveGroup: null,
-      },
-    ],
-  };
-}
 
 interface RuleInput {
   readonly claimId: string;
@@ -132,9 +103,6 @@ export function invoke(requestBytes: Uint8Array): Uint8Array {
 
   if (request.contribution === "describe") {
     return respond(CONTRIBUTIONS);
-  }
-  if (request.contribution === "kind" && request.id === KIND_ID) {
-    return respond(openSetlist(request.input as KindInput));
   }
   if (request.contribution === "rule" && request.id === RULE_ID) {
     return respond(evaluateRunsCleanly(request.input as RuleInput));

@@ -1,7 +1,7 @@
 {
   "name": "checkwhy",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "Apache-2.0",
   "description": "A claim that knows when it stops holding: check a sentence with a command, watch it go stale, walk why to the receipt.",
   "repository": {
@@ -34,6 +34,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@musai/devkit": "workspace:*",
     "@musai/distribution": "workspace:*",
     "@musai/modules": "workspace:*",

@@ -1,13 +1,14 @@
-import type { EnvelopeError, EventPayload } from "@musai/modules";
+import type { EnvelopeError, EventPayload, HostFactory } from "@musai/modules";
 import {
-  type Audience,
+  type AttestingSession,
   type Clock,
-  isAudience,
-  isTimestamp,
+  type CoreDeclaration,
   type Timestamp,
   timestamp,
+  timestampFrom,
   type ViaChannel,
 } from "@musai/records";
+import type { StoreBackend } from "@musai/store";
 import { OperationError } from "./errors.js";
 
 /** A file a fold found under `records/` and left out of the index. */
@@ -34,7 +35,14 @@ export type Mode = (typeof MODES)[number];
 
 export interface OperationContext {
   readonly workspace: string;
+  /** Set by the surface where `--workspace` or `MUSAI_WORKSPACE` named the workspace. */
+  readonly workspaceNamedBy?: "--workspace" | "MUSAI_WORKSPACE";
+  /** The directory the caller stands in, set by the surface, whose repository is the working tree
+   * a run stands on; absent, the workspace's. */
+  readonly checkout?: string;
   readonly scope: string;
+  /** The distribution's store, set by the surface; absent, git's. */
+  readonly store?: StoreBackend;
   readonly expectHead?: string;
   readonly mode?: Mode;
   /** Handed identically to a plan and the perform that follows it, so both mint the same id. */
@@ -44,11 +52,24 @@ export interface OperationContext {
   /** The name the surface was launched under; a key the call signs with outranks it, and a record
    * carries it only as a pseudonym. */
   readonly principalName?: string;
-  /** Fixed where the surface is launched, never by a call; absent, every record is read. */
-  readonly clearance?: Audience;
+  /** Set by the surface from what its harness says of itself; an attestation names it, deciding
+   * nothing. */
+  readonly session?: AttestingSession;
+  /** Set by a call that asks for it, outranking the workspace's `trace`: a plan's made and
+   * asserted attestations name the session only where one of the two is on. */
+  readonly trace?: boolean;
   /** How long each run `check` performs may take; one outliving it ends the call, unreceipted. */
   readonly runTimeoutMs?: number;
+  /** Set by the surface from its distribution, so the workspace reads that distribution's core. */
+  readonly core?: CoreDeclaration;
+  /** Fixed where the surface is launched; absent, every host, the first one available taken. */
+  readonly moduleHost?: HostFactory;
   reportRefusal?(refusal: WorkspaceRefusal): void | Promise<void>;
+  /** Told what a call did that its caller did not ask for: an index it rebuilt, or, once as the
+   * call ends, how many attestations its readers passed over, and why. */
+  reportNotice?(notice: string): void | Promise<void>;
+  /** Told a line as each unit of a long call settles, so a watcher tells progress from a hang. */
+  reportProgress?(line: string): void | Promise<void>;
   /** Where a subscription's refused answer is left, since a write that landed cannot carry it. */
   reportSubscription?(trace: SubscriptionTrace): Promise<void>;
 }
@@ -59,14 +80,48 @@ export function clockFromEnvironment(): Clock {
   if (pinned === undefined) {
     return (): Timestamp => timestamp(new Date().toISOString());
   }
-  if (!isTimestamp(pinned)) {
+  const instant = timestampFrom(pinned);
+  if (instant === null) {
     throw new OperationError({
       reason: "invalid-input",
       about: ["MUSAI_NOW"],
       detail: `MUSAI_NOW is ${pinned}, which is not an RFC 3339 instant with an explicit offset or Z: set it to one, or unset it to read the machine's clock`,
     });
   }
-  return (): Timestamp => pinned;
+  return (): Timestamp => instant;
+}
+
+/** The harness session the surface acts for: `MUSAI_SESSION` as `<harness>:<id>` where set, else
+ * Claude Code's own session id, else none. */
+export function sessionFromEnvironment(): AttestingSession | undefined {
+  const named = process.env["MUSAI_SESSION"];
+  if (named !== undefined) {
+    const split = named.indexOf(":");
+    if (split <= 0 || split === named.length - 1) {
+      throw new OperationError({
+        reason: "invalid-input",
+        about: ["MUSAI_SESSION"],
+        detail: `MUSAI_SESSION is ${JSON.stringify(named)}, which is not <harness>:<id>: set it to one, or unset it`,
+      });
+    }
+    return { harness: named.slice(0, split), id: named.slice(split + 1) };
+  }
+  const claudeCode = process.env["CLAUDE_CODE_SESSION_ID"];
+  return claudeCode === undefined || claudeCode === "" ? undefined : { harness: "claude-code", id: claudeCode };
+}
+
+/** `MUSAI_OBSERVE=off` says no run is watched here, as where nothing can watch one; any other
+ * value is refused. */
+export function observationOffFromEnvironment(): boolean {
+  const named = process.env["MUSAI_OBSERVE"];
+  if (named === undefined || named === "off") {
+    return named === "off";
+  }
+  throw new OperationError({
+    reason: "invalid-input",
+    about: ["MUSAI_OBSERVE"],
+    detail: `MUSAI_OBSERVE is ${JSON.stringify(named)}: set it to off to run every check unwatched, or unset it`,
+  });
 }
 
 /** `MUSAI_PRINCIPAL` as a context names it, when set; it grants no authority, which the role matrix
@@ -74,22 +129,4 @@ export function clockFromEnvironment(): Clock {
 export function principalNameFromEnvironment(): Pick<OperationContext, "principalName"> {
   const principalName = process.env["MUSAI_PRINCIPAL"];
   return principalName === undefined ? {} : { principalName };
-}
-
-/** The audience a surface is launched under, read from the flag or variable `source`; whether the
- * workspace declares it is judged as the workspace opens. */
-export function clearanceNamedBy(source: string, named: string | undefined): Audience | undefined {
-  if (named === undefined || isAudience(named)) {
-    return named;
-  }
-  throw new OperationError({
-    reason: "invalid-input",
-    about: [source],
-    detail: `${source} is ${JSON.stringify(named)}, which is no audience: name public, key:SHA256:<fingerprint>, identity:<https issuer>#<subject> or a name the audiences file declares`,
-  });
-}
-
-/** `MUSAI_CLEARANCE` when set; unset, the surface reads every record. */
-export function clearanceFromEnvironment(): Audience | undefined {
-  return clearanceNamedBy("MUSAI_CLEARANCE", process.env["MUSAI_CLEARANCE"]);
 }

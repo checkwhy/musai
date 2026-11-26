@@ -1,0 +1,47 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a project whose tests pass"
+      }
+    },
+    {
+      "id": "check",
+      "mcp": {
+        "tool": "check_run",
+        "arguments": {
+          "statement": "tests pass",
+          "command": ["node", "check.js"]
+        },
+        "unnamed": true
+      }
+    },
+    {
+      "id": "pack",
+      "mcp": {
+        "tool": "module_build",
+        "arguments": {
+          "dir": "$SCENARIO/modules/fixture-tidy"
+        },
+        "unnamed": true
+      }
+    },
+    {
+      "id": "judged",
+      "mcp": {
+        "tool": "check_run",
+        "arguments": {
+          "statement": "the tidy check passes",
+          "rule": "fixture-tidy/check-passes"
+        },
+        "unnamed": true
+      }
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

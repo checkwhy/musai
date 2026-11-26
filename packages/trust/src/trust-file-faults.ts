@@ -1,10 +1,10 @@
 import { isKernelError, type KernelError, TrustFileError } from "@musai/records";
 import type { TrustBranch } from "@musai/store";
 import { parseAllowedSigners } from "./allowed-signers.js";
-import { parseAudiences, setAsideAudiencesLine } from "./audiences.js";
+import { parseRevokedKeys } from "./revoked-keys.js";
 import { parseRoles } from "./roles.js";
 
-type LineFiles = Pick<TrustBranch, "allowedSigners" | "roles" | "audiences">;
+type LineFiles = Pick<TrustBranch, "allowedSigners" | "roles" | "revokedKeys">;
 
 interface LineReader {
   readonly parse: (content: string) => unknown;
@@ -17,7 +17,7 @@ const DROPPED = (): string => "";
 const READERS: readonly (readonly [keyof LineFiles, LineReader])[] = [
   ["allowedSigners", { parse: parseAllowedSigners, setAside: DROPPED }],
   ["roles", { parse: parseRoles, setAside: DROPPED }],
-  ["audiences", { parse: parseAudiences, setAside: setAsideAudiencesLine }],
+  ["revokedKeys", { parse: parseRevokedKeys, setAside: DROPPED }],
 ];
 
 /** Read again with each refused line set aside, so a file's every bad line is named at once; a

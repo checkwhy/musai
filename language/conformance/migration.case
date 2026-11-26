@@ -1,0 +1,20 @@
+=== case a-document-written-against-an-older-vocabulary-reads-through-its-migration
+--- vocabulary t1.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate hue(x: item) -> text
+--- vocabulary t2.stave
+vocabulary t@2
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+migration t@1 -> t@2
+  rename predicate hue -> colour
+--- document a.stave
+uses t@1
+in workspace(w)
+  hue(box) = red
+--- expect
+colour(box) = red is holds
+finding type/migrated at a.stave:1 edit a.stave:1:8-9 "2" edit a.stave:3:3-6 "colour"

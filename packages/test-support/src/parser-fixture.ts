@@ -10,7 +10,7 @@ import {
 } from "@musai/records";
 import { GitBlobStore, MUSAI_DIR, Store } from "@musai/store";
 import { gatewaySource } from "./gateway-source.js";
-import { foldedIndex, manifestWithContributions } from "./module-fixtures.js";
+import { foldedIndex, manifestWithContributions, vouchInstall } from "./module-fixtures.js";
 
 /** No pack ships a module of this name. */
 export const PARSER_FIXTURE_MODULE = "fixture-parsers";
@@ -44,12 +44,13 @@ export function parserFixtureManifest(): ModuleManifest {
   return manifestWithContributions([EXIT_CODE_PARSER]);
 }
 
-/** Its build receipt is an id no record carries, since nothing an admission reads follows it. */
+/** Its build receipt is an id no record carries, since nothing an admission reads follows it; the
+ * install is vouched for by the workspace's own key, as `module build` vouches for one. */
 export async function installParserFixture(workspace: string, scope: string, now: Clock): Promise<void> {
   const ctx = { gitDir: join(workspace, MUSAI_DIR) };
   const store = new Store({ ctx, scope, now });
   using index = await foldedIndex(store);
-  await installModule(
+  const { moduleRecordId } = await installModule(
     PARSER_FIXTURE_MODULE,
     versionString("1.0.0"),
     parserFixtureManifest(),
@@ -59,4 +60,5 @@ export async function installParserFixture(workspace: string, scope: string, now
     new GitBlobStore({ ctx, now }),
     index,
   );
+  await vouchInstall(store, moduleRecordId);
 }

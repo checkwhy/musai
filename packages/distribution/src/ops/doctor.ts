@@ -1,10 +1,13 @@
 import { join } from "node:path";
 import type { OperationDescriptor, Workspace } from "@musai/api-core";
-import { openWorkspace } from "@musai/api-core";
+import { openWorkspace, otherBuilds } from "@musai/api-core";
 import { CODE_CLASSES, type CodeClass, exitCodeForClass, TrustFileError, versionString } from "@musai/records";
 import { MUSAI_DIR } from "@musai/store";
+import { POLICY_KEYS, type Policy } from "@musai/trust";
+import { claudeCodeHere, claudeHooksCheck } from "../claude-hooks.js";
 import { type LocalCheck, localChecks, machineChecks, trustFileChecks } from "../doctor/local-checks.js";
 import { enumerateRequirements, type RequirementReport } from "../doctor/requirements.js";
+import { trustSummary } from "../doctor/trust-summary.js";
 
 export type DoctorRunInput = Record<string, never>;
 
@@ -17,6 +20,10 @@ export interface ExitCodeRow {
 export interface DoctorRunOutput {
   readonly requirements: readonly RequirementReport[];
   readonly local: readonly LocalCheck[];
+  /** `null` where the trust branch could not be read, so no policy is known to be in force. */
+  readonly policy: Policy | null;
+  /** What the workspace's trust amounts to, in a few sentences; `null` where it is unread. */
+  readonly trust: string | null;
   readonly exitCodes: readonly ExitCodeRow[];
 }
 
@@ -45,8 +52,6 @@ const WORKSPACE_ROWS: ReadonlySet<string> = new Set([
   "published-key",
   "trust-files",
   "forked-slots",
-  "unverified-seals",
-  "unverified-revocations",
 ]);
 
 function exitCodeTable(): readonly ExitCodeRow[] {
@@ -79,6 +84,13 @@ function renderLocalLine(check: LocalCheck): string {
   return `${check.ok ? "ok" : "!!"}      ${check.name}: ${check.detail}`;
 }
 
+function renderPolicyLines(policy: Policy | null): string[] {
+  if (policy === null) {
+    return ["(unread: the trust branch does not parse)"];
+  }
+  return POLICY_KEYS.map((key) => `${key}  ${JSON.stringify(policy[key])}`);
+}
+
 function renderDoctorText(output: DoctorRunOutput): string {
   const requirementLines = output.requirements.map(renderRequirementLine);
   const localLines = output.local.map(renderLocalLine);
@@ -90,13 +102,19 @@ function renderDoctorText(output: DoctorRunOutput): string {
     "## Local checks",
     ...localLines,
     "",
+    "## Trust",
+    output.trust ?? "(unread: the trust branch does not parse)",
+    "",
+    "## Policy",
+    ...renderPolicyLines(output.policy),
+    "",
     "## Exit codes",
     ...exitLines,
   ].join("\n");
 }
 
-/** `doctor.run@2`: local tooling, local checks and the exit-code table. It reads the requirements a
- * bundle carries, so it is never a second inventory, and it is safe to paste into an issue. */
+/** `doctor.run@2`: local tooling, local checks, the policy in force and the exit codes. It reads
+ * a bundle's requirements, so it is never a second inventory, and is safe to paste in an issue. */
 export const doctorRun: OperationDescriptor<DoctorRunInput, DoctorRunOutput> = {
   id: "doctor.run",
   version: versionString("2"),
@@ -108,7 +126,7 @@ export const doctorRun: OperationDescriptor<DoctorRunInput, DoctorRunOutput> = {
   output: {
     type: "object",
     additionalProperties: false,
-    required: ["requirements", "local", "exitCodes"],
+    required: ["requirements", "local", "policy", "trust", "exitCodes"],
     properties: {
       requirements: {
         type: "array",
@@ -154,6 +172,8 @@ export const doctorRun: OperationDescriptor<DoctorRunInput, DoctorRunOutput> = {
           },
         },
       },
+      policy: { type: ["object", "null"] },
+      trust: { type: ["string", "null"] },
       exitCodes: {
         type: "array",
         items: {
@@ -174,7 +194,7 @@ export const doctorRun: OperationDescriptor<DoctorRunInput, DoctorRunOutput> = {
   plans: true,
   reasons: [],
   documentation:
-    "What this machine has for the distribution's own tooling, the kernel's local checks, and the exit-code table.",
+    "Reports whether this machine has what musai needs (git, ssh-keygen and the rest), whether the workspace is sound, what its trust amounts to (who is listed with which roles, and who can reach the keys that sign), and the exit codes musai uses; it needs no repository, since a plain folder works as well as one. Reach for it when a call is refused for a missing tool or a broken workspace. Returns one row per check, each saying what to do where it fails.",
   cli: {
     verb: "doctor",
     positional: [],
@@ -193,9 +213,36 @@ export const doctorRun: OperationDescriptor<DoctorRunInput, DoctorRunOutput> = {
         throw error;
       }
       const trust = await trustFileChecks(join(context.workspace, MUSAI_DIR), error);
-      return { requirements: [], local: [...trust, ...(await machineChecks())], exitCodes: exitCodeTable() };
+      return {
+        requirements: [],
+        local: [...trust, ...(await machineChecks())],
+        policy: null,
+        trust: null,
+        exitCodes: exitCodeTable(),
+      };
     }
-    const [requirements, local] = await Promise.all([enumerateRequirements(opened), localChecks(opened)]);
-    return { requirements, local, exitCodes: exitCodeTable() };
+    const folder = context.checkout ?? context.workspace;
+    const [requirements, local, trust, hooks] = await Promise.all([
+      enumerateRequirements(opened),
+      localChecks(opened),
+      trustSummary(opened),
+      claudeCodeHere(folder).then((here) => (here ? [claudeHooksCheck(folder)] : [])),
+    ]);
+    const stale = otherBuilds(opened.index, (id) => opened.read(id), (await context.core?.shipped?.()) ?? []);
+    const builds: LocalCheck = {
+      name: "shipped modules",
+      ok: stale.length === 0,
+      detail:
+        stale.length === 0
+          ? "every module this musai ships is held here as its build, or not held"
+          : `${stale.join(", ")} here ${stale.length === 1 ? "is" : "are"} another build than this musai ships, run as that build or not at all: musai init installs this build's`,
+    };
+    return {
+      requirements,
+      local: [...local, builds, ...(await Promise.all(hooks))],
+      policy: opened.policy,
+      trust,
+      exitCodes: exitCodeTable(),
+    };
   },
 };

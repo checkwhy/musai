@@ -1,0 +1,455 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "depart",
+      "args": ["musai.world", "moment", "--name", "depart", "--on", "1650-03-01", "--world", "road"]
+    },
+    {
+      "id": "ford",
+      "args": ["musai.world", "moment", "--name", "ford", "--after", "depart", "--gap", "1d", "--world", "road"]
+    },
+    {
+      "id": "vell",
+      "args": ["musai.world", "moment", "--name", "vell", "--after", "ford", "--gap", "1d", "--world", "road"]
+    },
+    {
+      "id": "council",
+      "args": ["musai.world", "moment", "--name", "council", "--after", "vell", "--on", "1650-03-03", "--world", "road"]
+    },
+    {
+      "id": "fair",
+      "args": ["musai.world", "moment", "--name", "fair", "--after", "depart", "--on", "1650-03-03", "--world", "road"]
+    },
+    {
+      "id": "ilsa-harrow",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "in",
+        "--value",
+        "Harrow",
+        "--at",
+        "depart",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-vell",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "in",
+        "--value",
+        "Vell",
+        "--at",
+        "vell",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-born",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "born",
+        "--value",
+        "1630-05-01",
+        "--at",
+        "depart",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-age",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "age",
+        "--value",
+        "19",
+        "--at",
+        "council",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-oil",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "oil",
+        "--add",
+        "3",
+        "--at",
+        "depart",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-lens",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "holds",
+        "--value",
+        "lens",
+        "--at",
+        "depart",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-casts",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "casts",
+        "--value",
+        "lantern",
+        "--at",
+        "council",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-burns",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "oil",
+        "--add",
+        "-2",
+        "--at",
+        "council",
+        "--note",
+        "lantern",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "law-roads",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "roads",
+        "--form",
+        "travel",
+        "--predicate",
+        "in",
+        "--routes",
+        "{\"from\": \"Harrow\", \"to\": \"Corrin\", \"takes\": \"1d\"}",
+        "--routes",
+        "{\"from\": \"Corrin\", \"to\": \"Vell\", \"takes\": \"1d\"}",
+        "--means",
+        "the post road, ridden hard",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "law-age",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "age",
+        "--form",
+        "elapsed",
+        "--predicate",
+        "age",
+        "--since",
+        "born",
+        "--unit",
+        "y",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "law-oil",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "oil-floor",
+        "--form",
+        "bound",
+        "--predicate",
+        "oil",
+        "--least",
+        "0",
+        "--means",
+        "no lantern burns oil it has not got",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "law-lens",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "lens",
+        "--form",
+        "requires",
+        "--predicate",
+        "casts",
+        "--value",
+        "lantern",
+        "--needs",
+        "holds=lens",
+        "--means",
+        "the lantern spell is cast through a lens",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "laws-kept",
+      "args": ["musai.world", "laws", "--world", "road"]
+    },
+    {
+      "id": "prose-harrow",
+      "args": [
+        "musai.world",
+        "laws",
+        "--at",
+        "council",
+        "--states",
+        "{\"sentence\": \"By evening Ilsa was back in Harrow.\", \"subject\": \"ilsa\", \"predicate\": \"in\", \"value\": \"Harrow\"}",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "prose-corrin",
+      "args": [
+        "musai.world",
+        "laws",
+        "--at",
+        "council",
+        "--states",
+        "{\"sentence\": \"She rode on to Corrin.\", \"subject\": \"ilsa\", \"predicate\": \"in\", \"value\": \"Corrin\"}",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ford-sooner",
+      "args": ["musai.world", "moment", "--name", "ford", "--after", "depart", "--gap", "12h", "--world", "road"]
+    },
+    {
+      "id": "ilsa-older",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "age",
+        "--value",
+        "21",
+        "--at",
+        "council",
+        "--correct",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "ilsa-spends",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ilsa",
+        "--predicate",
+        "oil",
+        "--add",
+        "-4",
+        "--at",
+        "vell",
+        "--note",
+        "signal",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "bren-casts",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bren",
+        "--predicate",
+        "casts",
+        "--value",
+        "lantern",
+        "--at",
+        "council",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "bren-vell",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bren",
+        "--predicate",
+        "in",
+        "--value",
+        "Vell",
+        "--at",
+        "council",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "bren-harrow",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bren",
+        "--predicate",
+        "in",
+        "--value",
+        "Harrow",
+        "--at",
+        "fair",
+        "--world",
+        "road"
+      ]
+    },
+    {
+      "id": "laws-broken",
+      "args": ["musai.world", "laws", "--world", "road"]
+    },
+    {
+      "id": "laws-mcp",
+      "mcp": {
+        "tool": "musai_world_laws",
+        "arguments": {
+          "world": "road",
+          "law": "roads"
+        }
+      }
+    },
+    {
+      "id": "check-harrow",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "road",
+        "--at",
+        "council",
+        "--text",
+        "By evening Ilsa was back in Harrow. The lamps were lit.",
+        "--states",
+        "{\"sentence\": \"By evening Ilsa was back in Harrow.\", \"subject\": \"ilsa\", \"predicate\": \"in\", \"value\": \"Harrow\"}"
+      ]
+    },
+    {
+      "id": "route-unread",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "ferry",
+        "--form",
+        "travel",
+        "--predicate",
+        "in",
+        "--routes",
+        "{\"from\": \"Vell\", \"to\": \"Isle\", \"takes\": \"soon\"}",
+        "--world",
+        "road"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "gap-unanchored",
+      "args": ["musai.world", "moment", "--name", "drift", "--gap", "2d", "--world", "road"],
+      "exit": 2
+    },
+    {
+      "id": "date-unread",
+      "args": ["musai.world", "moment", "--name", "drift", "--on", "the third of March", "--world", "road"],
+      "exit": 2
+    },
+    {
+      "id": "law-respelt",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "oil-cap",
+        "--form",
+        "bound",
+        "--predicate",
+        "Oil",
+        "--most",
+        "10",
+        "--world",
+        "road"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "no-such-law",
+      "args": ["musai.world", "laws", "--law", "tides", "--world", "road"],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

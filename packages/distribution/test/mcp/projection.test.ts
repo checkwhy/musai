@@ -2,23 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import {
-  GetPromptRequestSchema,
-  type GetPromptResult,
-  ListPromptsRequestSchema,
-  type ListPromptsResult,
-  ListPromptsResultSchema,
-  ListToolsResultSchema,
-  ReadResourceRequestSchema,
-  type ReadResourceResult,
-  type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+import { ListToolsResultSchema, ReadResourceRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   installedManifests,
-  isOperationError,
   type NamedManifest,
   type OperationContext,
+  OperationError,
   openWorkspace,
   Workspace,
 } from "@musai/api-core";
@@ -26,21 +18,22 @@ import { buildModule } from "@musai/devkit";
 import {
   callTool,
   contributionProjections,
+  createMcpServer,
   manifestContributionProjections,
   type ReadGuard,
-  registerPromptHandlers,
   registerResourceHandlers,
 } from "@musai/mcp";
 import { ENVELOPE_PROTOCOL } from "@musai/modules";
 import { type ContributionEntry, type ModuleManifest, versionString } from "@musai/records";
 import { initWorkspace } from "@musai/store";
-import { blobStoreOf, fixedClock } from "@musai/test-support";
+import { blobStoreOf, fixedClock, placeWorkspaceKey } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { REGISTRY } from "../../src/index.js";
 import { MUSAI_MCP } from "../../src/mcp/extension.js";
 import { MUSAI_RESOURCES } from "../../src/mcp/resources.js";
 import { MUSAI } from "../../src/musai.js";
 import { repoGitDir } from "../repo-git-dir.js";
+import { vouchForModules } from "../vouch.js";
 
 const GREETER_FIXTURE_DIR = fileURLToPath(new URL("./fixtures/greeter", import.meta.url));
 const now = fixedClock("2026-08-31T00:00:00.000Z");
@@ -215,7 +208,7 @@ describe("the mechanical projection, over hand-built fixture manifests", () => {
     expect(tools.map((tool) => tool.name)).toEqual([]);
   });
 
-  test("an operation contribution projects as a tool from its own input schema, advertising no output schema since it answers with the applied plan", () => {
+  test("an operation contribution projects as a tool from its own input schema and the surface's readFrom, advertising no output schema since it answers with the applied plan", () => {
     const manifests = [
       fixtureManifest("pack", [
         {
@@ -235,7 +228,10 @@ describe("the mechanical projection, over hand-built fixture manifests", () => {
       {
         name: "pack_an-operation",
         description: "an operation contribution, whose plan the kernel checks and applies",
-        inputSchema: { type: "object", properties: { subject: { type: "string" } } },
+        inputSchema: {
+          type: "object",
+          properties: { subject: { type: "string" }, readFrom: expect.objectContaining({ type: "array" }) },
+        },
       },
     ]);
     expect(manifestContributionProjections(manifests).projected.map((projected) => projected.entry.id)).toEqual([
@@ -275,7 +271,7 @@ describe("the mechanical projection, over hand-built fixture manifests", () => {
 
   test("a contribution whose own name would shadow one of the distribution's own operations is not projected, and the collision names both", () => {
     // A contribution `claim/status` folds through the same transform to `claim_status`.
-    const shadowedKey = "claim.status@3";
+    const shadowedKey = "claim.status@4";
     const [moduleName, localId] = shadowedKey.replace(/@\d+$/, "").split(".") as [string, string];
     const shadowedName = `${moduleName}_${localId}`;
     expect([...REGISTRY.keys()]).toContain(shadowedKey);
@@ -390,17 +386,13 @@ describe("with no modules installed", () => {
     await rm(workspace, { recursive: true, force: true });
   });
 
-  test("the tool list is exactly the distribution's own operations and nothing else, and no prompt or manifest tool appears", async () => {
+  test("the tool list is exactly the distribution's own operations and nothing else, and no manifest tool appears", async () => {
     using opened = await openWorkspace({ workspace, scope, now });
     const manifests = await installedManifests(opened);
     expect(manifests).toEqual([]);
 
     const tools = projectedTools(manifests);
     expect(tools).toEqual([]);
-
-    const { server, call } = handlerRecorder();
-    registerPromptHandlers(server, { workspace, scope, now }, standing);
-    expect(await call<ListPromptsResult>(ListPromptsRequestSchema, {})).toEqual({ prompts: [] });
   });
 });
 
@@ -411,7 +403,7 @@ describe("a module installed mid-session, genuinely esbuild-bundled through a re
 
   beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-mcp-projection-real-"));
-    await initWorkspace(workspace, { now });
+    const key = await placeWorkspaceKey((await initWorkspace(workspace, { now })).gitDir, now);
     context = { workspace, scope, now };
     const sourceGitDir = await repoGitDir();
     using opened = await openWorkspace({ workspace, scope, now });
@@ -421,6 +413,7 @@ describe("a module installed mid-session, genuinely esbuild-bundled through a re
       sourceGitDir,
       now,
     });
+    await vouchForModules(opened.store, key, now());
   }, 30_000);
 
   afterEach(async () => {
@@ -440,51 +433,37 @@ describe("a module installed mid-session, genuinely esbuild-bundled through a re
     expect(result.structuredContent).toEqual({ greeting: "hello, world" });
   }, 15_000);
 
+  test("a server started without lab lists only the contributions their module marks public", async () => {
+    const server = createMcpServer(MUSAI_MCP, context, { lab: false });
+    const client = new Client({ name: "a model's client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      expect(names).toContain("greeter_waves");
+      expect(names).not.toContain("greeter_greets");
+      const unlisted = await client.callTool({
+        name: "greeter_greets",
+        arguments: { name: "x", directory: workspace },
+      });
+      expect(unlisted.isError).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }, 15_000);
+
   test("a call whose arguments fail the contribution's own schema is refused before the bundle is ever invoked", async () => {
     const error = await callTool(MUSAI, context, "greeter_greets", {}).catch((caught: unknown) => caught);
-    expect(isOperationError(error)).toBe(true);
+    expect(error instanceof OperationError).toBe(true);
     expect((error as { reason: string }).reason).toBe("invalid-input");
   }, 15_000);
 
   test("a tool name naming neither an operation nor an installed contribution refuses as unknown-operation", async () => {
     const error = await callTool(MUSAI, context, "no_such_tool", {}).catch((caught: unknown) => caught);
-    expect(isOperationError(error)).toBe(true);
+    expect(error instanceof OperationError).toBe(true);
     expect((error as { reason: string }).reason).toBe("unknown-operation");
-  }, 15_000);
-
-  test("its template contribution appears as a prompt, and getting it with real arguments really invokes the bundle", async () => {
-    const { server, call } = handlerRecorder();
-    registerPromptHandlers(server, context, standing);
-
-    const listed = await call<ListPromptsResult>(ListPromptsRequestSchema, {});
-    const parsed = ListPromptsResultSchema.safeParse(listed);
-    expect(parsed.success ? null : parsed.error.issues).toBe(null);
-
-    const note = listed.prompts.find((prompt) => prompt.name === "greeter_note");
-    expect(note).toBeDefined();
-    expect(note!.arguments).toEqual([{ name: "who", required: true }]);
-
-    const result = await call<GetPromptResult>(GetPromptRequestSchema, {
-      name: "greeter_note",
-      arguments: { who: "Ada" },
-    });
-    expect(result.messages).toEqual([{ role: "user", content: { type: "text", text: "a note for Ada" } }]);
-  }, 15_000);
-
-  test("a prompt read opens its workspace once and closes it", async () => {
-    const { server, call } = handlerRecorder();
-    registerPromptHandlers(server, context, standing);
-
-    const reads = [
-      () => call(ListPromptsRequestSchema, {}),
-      () => call(GetPromptRequestSchema, { name: "greeter_note", arguments: { who: "Ada" } }),
-      () => call(GetPromptRequestSchema, { name: "no_such_prompt", arguments: {} }),
-    ];
-    for (const read of reads) {
-      const { opened, closed } = await workspacesOpenedBy(read);
-      expect(opened).toHaveLength(1);
-      expect(closed).toContain(opened[0]);
-    }
   }, 15_000);
 }, 30_000);
 
@@ -500,8 +479,9 @@ describe("resources, addressed by URI", () => {
     registerResourceHandlers(
       server,
       MUSAI_RESOURCES,
-      { distribution: MUSAI_MCP, context: { workspace, scope, now } },
+      async () => ({ distribution: MUSAI_MCP, context: { workspace, scope, now } }),
       standing,
+      true,
     );
     read = <T>(uri: string) => call<T>(ReadResourceRequestSchema, { uri });
   });
@@ -510,26 +490,14 @@ describe("resources, addressed by URI", () => {
     await rm(workspace, { recursive: true, force: true });
   });
 
-  test("a case URI naming nothing real refuses with a closed reason rather than an empty document", async () => {
-    const error = await read("case://no-such-case").catch((caught: unknown) => caught);
-    expect((error as { data: { reason: string } }).data.reason).toBe("no-such-record");
-  });
-
   test("a claim URI naming nothing real refuses with a closed reason", async () => {
     const error = await read("claim://no-such-slot").catch((caught: unknown) => caught);
     expect((error as { data: { reason: string } }).data.reason).toBe("no-such-record");
   });
 
-  test("the pending-gates URI resolves to an empty gate list in a workspace with no case at all", async () => {
-    const result = await read<ReadResourceResult>("gates://pending");
-    const content = result.contents[0]!;
-    const text = "text" in content ? content.text : "";
-    expect(JSON.parse(text)).toEqual({ gates: [] });
-  });
-
   test("a resource read closes every workspace it opens, answered or refused", async () => {
     const session = { distribution: MUSAI_MCP, context: { workspace, scope, now } };
-    for (const uri of ["gates://pending", "case://no-such-case", "claim://no-such-slot"]) {
+    for (const uri of ["claim://no-such-slot"]) {
       const { opened, closed } = await workspacesOpenedBy(() => MUSAI_RESOURCES.read(session, uri));
       expect([uri, opened.length > 0]).toEqual([uri, true]);
       for (const held of opened) {

@@ -1,4 +1,3 @@
-import { type AdmissionWorkspace, admitEvidenceEdge, evidenceKindOf, SelectorRefusedError } from "@musai/evaluate";
 import {
   type EvidenceEdge,
   isKernelError,
@@ -7,6 +6,8 @@ import {
   renderSelector,
   type Selector,
 } from "@musai/records";
+import { type AdmissionWorkspace, admitEvidenceEdge, SelectorRefusedError } from "./claims/admission.js";
+import { evidenceKindOf } from "./claims/evidence.js";
 import { OperationError } from "./errors.js";
 import { verifiedAttestationFor } from "./open-workspace.js";
 import type { Workspace } from "./workspace.js";

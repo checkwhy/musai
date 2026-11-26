@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ALLOWED_SIGNERS_FILE,
-  AUDIENCES_FILE,
   type Clock,
   CONFIG_FILE,
   isPlainObject,
   KernelError,
+  REVOKED_KEYS_FILE,
   ROLES_FILE,
   TrustFileError,
 } from "@musai/records";
@@ -32,17 +32,17 @@ export interface WorkspaceConfig {
   readonly values: Record<string, unknown>;
 }
 
-/** The trust branch at one commit, its signers, roles and audiences left as text for their
+/** The trust branch at one commit, its signers and roles left as text for their
  * parsers. */
 export interface TrustBranch {
   readonly commit: string;
   readonly config: WorkspaceConfig;
   readonly allowedSigners: string;
   readonly roles: string;
-  readonly audiences: string;
+  readonly revokedKeys: string;
 }
 
-const TRUST_FILES = [CONFIG_FILE, ALLOWED_SIGNERS_FILE, ROLES_FILE, AUDIENCES_FILE];
+const TRUST_FILES = [CONFIG_FILE, ALLOWED_SIGNERS_FILE, ROLES_FILE, REVOKED_KEYS_FILE];
 
 /** Each trust file's text at `commit` from one subprocess, `null` where the batch found none. */
 async function batchedTrustFilesAt(ctx: GitContext, commit: string): Promise<Map<string, string | null>> {
@@ -89,8 +89,8 @@ async function readConfigAt(ctx: GitContext, commit: string, batched: string | n
   return { commit, values: parsed };
 }
 
-/** An absent file reads as empty. Any other failure is refused, since empty files grant every
- * action to every principal; a file the batch found none at is read alone to tell the two apart. */
+/** An absent file reads as empty. Any other failure is refused, since an empty file changes who
+ * may act; a file the batch found none at is read alone to tell the two apart. */
 async function readOptionalTrustFileAt(
   ctx: GitContext,
   commit: string,
@@ -129,7 +129,11 @@ export async function readTrustTip(ctx: GitContext): Promise<string> {
 
 /** Reads every trust-branch file at one commit, so a concurrent write cannot land between them. */
 export async function readTrustBranch(ctx: GitContext): Promise<TrustBranch> {
-  const commit = await readTrustTip(ctx);
+  return readTrustBranchAt(ctx, await readTrustTip(ctx));
+}
+
+/** Every trust-branch file as it stood at `commit`. */
+export async function readTrustBranchAt(ctx: GitContext, commit: string): Promise<TrustBranch> {
   const batched = await batchedTrustFilesAt(ctx, commit);
   const config = await readConfigAt(ctx, commit, batched.get(CONFIG_FILE)!);
   const allowedSigners = await readOptionalTrustFileAt(
@@ -139,8 +143,8 @@ export async function readTrustBranch(ctx: GitContext): Promise<TrustBranch> {
     batched.get(ALLOWED_SIGNERS_FILE)!,
   );
   const roles = await readOptionalTrustFileAt(ctx, commit, ROLES_FILE, batched.get(ROLES_FILE)!);
-  const audiences = await readOptionalTrustFileAt(ctx, commit, AUDIENCES_FILE, batched.get(AUDIENCES_FILE)!);
-  return { commit, config, allowedSigners, roles, audiences };
+  const revokedKeys = await readOptionalTrustFileAt(ctx, commit, REVOKED_KEYS_FILE, batched.get(REVOKED_KEYS_FILE)!);
+  return { commit, config, allowedSigners, roles, revokedKeys };
 }
 
 /** A trust file's new text, `null` to remove it, or a function of its text at the tip. */

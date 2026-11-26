@@ -1,0 +1,222 @@
+=== case a-misspelt-predicate-is-found-with-the-declared-name-as-its-edit
+--- document reed.canon
+world reed uses musai.world@1
+predicate look moves
+moment dawn
+@dawn
+  cass.looks = tall
+--- expect
+finding type/undeclared-predicate at reed.canon:5 edit reed.canon:5:8-13 "look"
+cass.look at story-time: dawn is fails
+
+=== case an-undeclared-predicate-with-no-near-name-gets-a-declaration-inserted
+--- document reed.canon
+world reed uses musai.world@1
+predicate look moves
+moment dawn
+@dawn
+  cass.rank = mate
+--- expect
+finding type/undeclared-predicate at reed.canon:5 edit reed.canon:3:1-1 "predicate rank changes\n"
+
+=== case a-value-of-the-wrong-kind-is-found-at-its-line
+--- document reed.canon
+world reed uses musai.world@1
+predicate purse amount
+moment dawn
+@dawn
+  cass.purse = forty
+  cass.purse + 40
+--- expect
+finding type/wrong-kind at reed.canon:5
+cass.purse = 40 at story-time: dawn is holds
+
+=== case an-attribute-no-declaration-allows-is-found
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@dawn
+  cass.in = Mill ; colour red
+--- expect
+finding type/undeclared-attribute at reed.canon:5
+
+=== case a-moment-no-line-declares-is-found
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@noon
+  cass.in = Mill
+--- expect
+finding type/undeclared-coordinate at reed.canon:4
+
+=== case a-document-naming-no-version-gets-the-uses-it-was-read-against
+--- document reed.canon
+world reed
+predicate in moves
+moment dawn
+@dawn
+  cass.in = Mill
+--- expect
+finding type/unversioned at reed.canon:1 edit reed.canon:1:11-11 " uses musai.world@1"
+cass.in = Mill at story-time: dawn is holds
+
+=== case a-result-variable-only-a-negation-binds-is-unsafe
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate label(x: item) -> text
+query unlabelled() -> (x: item)
+  where not label(x) = red
+--- document a.stave
+uses t@1
+in workspace(w)
+  label(a) = blue
+--- expect
+finding type/unsafe at t.stave:5
+
+
+=== case an-untyped-derive-parameter-needs-a-positive-test-and-a-typed-one-ranges-over-its-kind
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate label(x: item) -> text
+derive loose(x) when true
+derive near(x) when some y: label(y) = x
+derive any(x: item) when true
+--- document a.stave
+uses t@1
+in workspace(w)
+  label(a) = blue
+--- expect
+finding type/unsafe at t.stave:5
+no finding type/unsafe at t.stave:6
+no finding type/unsafe at t.stave:7
+any(a) is holds
+
+=== case a-context-derive-whose-head-names-what-its-body-never-binds-is-unsafe
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+context lens(c: context) over c
+  derive says(this, ?s, colour, ?v) when colour(?s) = red
+  derive says(this, ?s, colour, ?v) when in c: colour(?s) = ?v
+--- document a.stave
+uses t@1
+in workspace(w)
+  colour(box) = red
+--- expect
+finding type/unsafe at t.stave:6
+no finding type/unsafe at t.stave:7
+
+=== case a-result-equated-to-an-aggregate-over-its-own-binder-is-safe
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind group
+predicate in(x: item) -> group
+query sizes() -> (g: group, n: number)
+  where g is group and n = count { x for x: item where in(x) = g }
+--- document a.stave
+uses t@1
+in workspace(w)
+  red is group
+  in(a) = red
+  in(b) = red
+--- expect
+no finding type/unsafe at t.stave:6
+=== case recursion-through-a-function-that-returns-new-values-is-refused
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate seed(x: item) -> text
+function succ(v: text) -> text ; by t/succ ; steps 1
+derive chain(x: item, v: text) when seed(x) = v
+derive chain(x: item, v: text) when chain(x, ?u) and v = succ(?u)
+--- document a.stave
+uses t@1
+in workspace(w)
+  seed(a) = one
+--- expect
+finding type/unbounded-recursion at t.stave:7
+
+=== case an-aggregate-over-its-own-result-is-refused
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate up(x: item)
+derive crowded(x: item) when up(x) and count { y for y: item where crowded(y) } > 2
+--- document a.stave
+uses t@1
+in workspace(w)
+  up(a)
+--- expect
+finding type/unstratified-aggregate at t.stave:5
+
+=== case a-predicate-named-like-a-derive-of-another-arity-is-a-clash
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate accepted(x: item, by: text) ; many
+--- document a.stave
+uses t@1
+in workspace(w)
+  a is item
+  accepted(a, "ann")
+--- expect
+finding type/redeclared at t.stave:4
+
+=== case a-restated-predicate-must-keep-its-properties
+--- document reed.canon
+world reed uses musai.world@1
+predicate in fixed
+moment dawn
+@dawn
+  cass.in = Mill
+--- expect
+finding type/redeclared at reed.canon:2
+
+=== case a-name-a-closed-kind-does-not-declare-is-found-with-its-near-name
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind colour
+predicate colour-of(x: item) -> colour
+--- document a.stave
+uses t@1
+in workspace(w)
+  red is colour
+  colour-of(box) = rde
+--- expect
+finding type/undeclared-thing at a.stave:4 edit a.stave:4:20-23 "red"
+
+=== case sibling-kinds-share-a-part-name-only-when-the-part-agrees partial
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind square ; open
+  part colour: one text
+kind circle ; open
+  part colour: one text
+kind star ; open
+  part colour: many text
+--- document a.stave
+uses t@1
+in workspace(w)
+  sq1 is square
+  c1 is circle
+  colour(sq1) = red
+  colour(c1) = blue
+--- expect
+finding type/redeclared at t.stave:8
+colour(c1) = blue is holds

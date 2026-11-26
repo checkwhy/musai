@@ -9,13 +9,12 @@ import {
   type SealedValue,
   SealedValueError,
   slotFor,
-  TRIPLE_CLAIM_TYPE,
-  TRIPLE_DECLARATION,
   textOf,
   timestamp,
   validateRecord,
   versionString,
 } from "@musai/records";
+import { TRIPLE_CLAIM_TYPE, TRIPLE_DECLARATION } from "@musai/test-support";
 import { describe, expect, test } from "vitest";
 import { RUNNER_PERFORMER } from "../src/performer.js";
 
@@ -85,18 +84,6 @@ function runWith(output: unknown): Record<string, unknown> {
 const AT_EACH_POSITION: ReadonlyArray<{ where: string; record: (value: unknown) => Record<string, unknown> }> = [
   { where: "a claim's rendering", record: claimWith },
   {
-    where: "an argument's reason",
-    record: (reason) => ({
-      kind: "argument",
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.argument,
-      target: SUBJECT,
-      reason,
-      evidence: [],
-      premises: [],
-      supersedes: [],
-    }),
-  },
-  {
     where: "a ruling's reason",
     record: (reason) => ({
       kind: "ruling",
@@ -104,23 +91,11 @@ const AT_EACH_POSITION: ReadonlyArray<{ where: string; record: (value: unknown) 
       over: { claim: SUBJECT },
       verdict: "holds",
       reason,
-      brief: recordId({ example: "a brief" }),
+      reads: [SUBJECT],
       supersedes: [],
     }),
   },
   { where: "a run's output", record: runWith },
-  {
-    where: "an artifact's content",
-    record: (content) => ({
-      kind: "artifact",
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-      case: SUBJECT,
-      lifecycle: "drafted",
-      content,
-      format: "text/markdown",
-      supersedes: [],
-    }),
-  },
 ];
 
 describe("the one key the canonical form reserves", () => {

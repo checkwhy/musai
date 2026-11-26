@@ -1,0 +1,804 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "dusk",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "dusk"]
+    },
+    {
+      "id": "night",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "night", "--after", "dusk"]
+    },
+    {
+      "id": "dawn",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "dawn", "--after", "night"]
+    },
+    {
+      "id": "noon",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "noon", "--after", "dawn"]
+    },
+    {
+      "id": "evening",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "evening", "--after", "noon"]
+    },
+    {
+      "id": "money-boxed",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "money",
+        "--value",
+        "in the strongbox",
+        "--at",
+        "dusk",
+        "--source",
+        "1/1"
+      ]
+    },
+    {
+      "id": "key-belt",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "strongbox",
+        "--predicate",
+        "key",
+        "--value",
+        "on the miller's belt",
+        "--at",
+        "dusk",
+        "--source",
+        "1/2"
+      ]
+    },
+    {
+      "id": "dog-chained",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--value",
+        "chained in the yard",
+        "--at",
+        "dusk",
+        "--source",
+        "1/3"
+      ]
+    },
+    {
+      "id": "apprentice-mill",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--value",
+        "the mill",
+        "--at",
+        "dusk",
+        "--source",
+        "1/4"
+      ]
+    },
+    {
+      "id": "bridge-standing",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "bridge",
+        "--predicate",
+        "state",
+        "--value",
+        "standing",
+        "--at",
+        "dusk",
+        "--source",
+        "1/5"
+      ]
+    },
+    {
+      "id": "sister-city",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--value",
+        "the city",
+        "--at",
+        "dusk",
+        "--source",
+        "1/6"
+      ]
+    },
+    {
+      "id": "money-gone",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "money",
+        "--value",
+        "gone",
+        "--at",
+        "night",
+        "--source",
+        "1/8"
+      ]
+    },
+    {
+      "id": "apprentice-south",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--value",
+        "the road south",
+        "--at",
+        "dawn",
+        "--source",
+        "1/10"
+      ]
+    },
+    {
+      "id": "bridge-out",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "bridge",
+        "--predicate",
+        "state",
+        "--value",
+        "washed out",
+        "--at",
+        "noon",
+        "--source",
+        "1/12"
+      ]
+    },
+    {
+      "id": "constable-suspects",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "constable",
+        "--predicate",
+        "suspects",
+        "--value",
+        "the apprentice",
+        "--at",
+        "noon",
+        "--source",
+        "1/13"
+      ]
+    },
+    {
+      "id": "sister-home",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--value",
+        "the village",
+        "--at",
+        "evening",
+        "--source",
+        "1/15"
+      ]
+    },
+    {
+      "id": "apprentice-sees-key",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "apprentice",
+        "--subject",
+        "strongbox",
+        "--predicate",
+        "key",
+        "--at",
+        "dusk"
+      ]
+    },
+    {
+      "id": "miller-sees-road",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "miller",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--at",
+        "dawn"
+      ]
+    },
+    {
+      "id": "constable-told",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "constable",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--at",
+        "noon",
+        "--from",
+        "miller"
+      ]
+    },
+    {
+      "id": "rumour",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "constable",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--value",
+        "asleep",
+        "--at",
+        "noon",
+        "--from",
+        "apprentice"
+      ]
+    },
+    {
+      "id": "own-dog",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "constable",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--value",
+        "loose and barking",
+        "--at",
+        "evening",
+        "--from",
+        "miller"
+      ]
+    },
+    {
+      "id": "theft",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "money",
+        "--at",
+        "night",
+        "--because",
+        "apprentice:strongbox/key=on the miller's belt",
+        "--because",
+        "apprentice/debts=owing",
+        "--note",
+        "the apprentice takes the key while the miller sleeps",
+        "--source",
+        "1/8"
+      ]
+    },
+    {
+      "id": "flight",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--at",
+        "dawn",
+        "--because",
+        "miller/money=gone",
+        "--because",
+        "apprentice:constable/suspects=the apprentice",
+        "--because",
+        "bridge/state=washed out",
+        "--source",
+        "1/10"
+      ]
+    },
+    {
+      "id": "suspicion",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "constable",
+        "--predicate",
+        "suspects",
+        "--at",
+        "noon",
+        "--because",
+        "constable:apprentice/location=the road south",
+        "--source",
+        "1/13"
+      ]
+    },
+    {
+      "id": "flood",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "bridge",
+        "--predicate",
+        "state",
+        "--at",
+        "noon",
+        "--chance",
+        "--note",
+        "the storm",
+        "--source",
+        "1/12"
+      ]
+    },
+    {
+      "id": "buried",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "money",
+        "--value",
+        "buried under the floor",
+        "--at",
+        "dawn",
+        "--because",
+        "miller/money=gone",
+        "--source",
+        "1/11"
+      ]
+    },
+    {
+      "id": "dog-planted",
+      "args": [
+        "musai.world",
+        "setup",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--at",
+        "dusk",
+        "--note",
+        "the dog that never barks",
+        "--source",
+        "1/3"
+      ]
+    },
+    {
+      "id": "key-planted",
+      "args": [
+        "musai.world",
+        "setup",
+        "--world",
+        "mill",
+        "--subject",
+        "strongbox",
+        "--predicate",
+        "key",
+        "--at",
+        "dusk",
+        "--source",
+        "1/2"
+      ]
+    },
+    {
+      "id": "plot",
+      "args": ["musai.world", "plot", "--world", "mill"]
+    },
+    {
+      "id": "plot-knowledge",
+      "args": ["musai.world", "plot", "--world", "mill", "--kind", "unknown", "--kind", "backwards"]
+    },
+    {
+      "id": "why-suspicion",
+      "args": ["musai.world", "why", "--world", "mill", "--subject", "constable", "--predicate", "suspects"]
+    },
+    {
+      "id": "why-theft-at-dawn",
+      "args": ["musai.world", "why", "--world", "mill", "--subject", "miller", "--predicate", "money", "--at", "night"]
+    },
+    {
+      "id": "why-sister",
+      "args": ["musai.world", "why", "--world", "mill", "--subject", "sister", "--predicate", "location"]
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "mill"]
+    },
+    {
+      "id": "foreseen",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "sister",
+        "--subject",
+        "bridge",
+        "--predicate",
+        "state",
+        "--value",
+        "washed out",
+        "--at",
+        "dawn"
+      ]
+    },
+    {
+      "id": "holes",
+      "args": ["musai.world", "holes", "--world", "mill"]
+    },
+    {
+      "id": "probes",
+      "args": ["musai.world", "probes", "--world", "mill"]
+    },
+    {
+      "id": "homecoming",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--at",
+        "evening",
+        "--because",
+        "miller/money=gone",
+        "--note",
+        "she comes home to the theft"
+      ]
+    },
+    {
+      "id": "dog-barks",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--value",
+        "loose and barking",
+        "--at",
+        "noon",
+        "--source",
+        "1/14"
+      ]
+    },
+    {
+      "id": "bark",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "dog",
+        "--at",
+        "noon",
+        "--because",
+        "miller/dog=chained in the yard"
+      ]
+    },
+    {
+      "id": "plot-mended",
+      "args": ["musai.world", "plot", "--world", "mill", "--kind", "uncaused", "--kind", "unpaid"]
+    },
+    {
+      "id": "probes-mended",
+      "args": ["musai.world", "probes", "--world", "mill", "--from", "plot"]
+    },
+    {
+      "id": "fork-key",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "mill",
+        "--world",
+        "mill-key",
+        "--base",
+        "mill",
+        "--question",
+        "what if the key was hidden under the millstone"
+      ]
+    },
+    {
+      "id": "key-moved",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill-key",
+        "--subject",
+        "strongbox",
+        "--predicate",
+        "key",
+        "--value",
+        "under the millstone",
+        "--at",
+        "dusk",
+        "--correct"
+      ]
+    },
+    {
+      "id": "plot-fork",
+      "args": ["musai.world", "plot", "--world", "mill-key", "--kind", "otherwise"]
+    },
+    {
+      "id": "apprentice-back",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--value",
+        "the mill",
+        "--at",
+        "evening",
+        "--source",
+        "1/16"
+      ]
+    },
+    {
+      "id": "why-returned",
+      "args": [
+        "musai.world",
+        "why",
+        "--world",
+        "mill",
+        "--subject",
+        "apprentice",
+        "--predicate",
+        "location",
+        "--at",
+        "evening"
+      ]
+    },
+    {
+      "id": "plot-moving",
+      "args": ["musai.world", "plot", "--world", "mill", "--kind", "uncaused"]
+    },
+    {
+      "id": "location-moves",
+      "args": ["musai.world", "predicate", "--world", "mill", "--name", "location", "--kind", "moves"]
+    },
+    {
+      "id": "plot-moved",
+      "args": ["musai.world", "plot", "--world", "mill", "--kind", "uncaused"]
+    },
+    {
+      "id": "cause-bare",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--at",
+        "evening"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "cause-malformed",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--at",
+        "evening",
+        "--because",
+        "the storm"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "cause-reader",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--at",
+        "evening",
+        "--because",
+        "reader:miller/money"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "cause-nowhere",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "sister",
+        "--predicate",
+        "location",
+        "--at",
+        "midnight",
+        "--chance"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "cause-respelled",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "Sister",
+        "--predicate",
+        "location",
+        "--at",
+        "evening",
+        "--because",
+        "Miller/money=gone"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "rumours-many",
+      "args": ["musai.world", "predicate", "--world", "mill", "--name", "rumours", "--kind", "many"]
+    },
+    {
+      "id": "rumour-thief",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "village",
+        "--predicate",
+        "rumours",
+        "--value",
+        "a thief in the mill",
+        "--at",
+        "noon",
+        "--chance"
+      ]
+    },
+    {
+      "id": "cause-retract-whole",
+      "args": [
+        "musai.world",
+        "cause",
+        "--world",
+        "mill",
+        "--subject",
+        "village",
+        "--predicate",
+        "rumours",
+        "--at",
+        "noon",
+        "--retract"
+      ],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

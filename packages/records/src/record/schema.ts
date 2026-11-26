@@ -1,15 +1,15 @@
-import { recordId } from "../canonical/canonicalize.js";
+import { type RecordId, recordId } from "../canonical/canonicalize.js";
 import { assertNumberPolicy } from "../canonical/numbers.js";
 import { isPlainObject } from "../canonical/plain-object.js";
 import { NO_CLAIM_TYPES } from "./claim-types.js";
 import type { DraftResult, KindContract, ValidationOptions } from "./contract.js";
 import { invalid } from "./fields.js";
-import { type ArgumentRecord, argumentContract } from "./kinds/argument.js";
-import { type ArtifactRecord, artifactContract } from "./kinds/artifact.js";
+import { type AdoptionRecord, adoptionContract } from "./kinds/adoption.js";
 import { type AttestationRecord, attestationContract } from "./kinds/attestation.js";
-import { type CaseRecord, caseContract } from "./kinds/case.js";
 import { type ClaimRecord, claimContract } from "./kinds/claim.js";
 import { type ModuleRecord, moduleContract } from "./kinds/module.js";
+import { type ReadingRecord, readingContract } from "./kinds/reading.js";
+import { type RefusalRecord, refusalContract } from "./kinds/refusal.js";
 import { type RuleRecord, ruleContract } from "./kinds/rule.js";
 import { type RulingRecord, rulingContract } from "./kinds/ruling.js";
 import { type RunRecord, runContract } from "./kinds/run.js";
@@ -19,14 +19,19 @@ import { misplacedSealedPath, SEALED_KEY } from "./sealed.js";
 
 export type MusaiRecord =
   | ClaimRecord
-  | ArgumentRecord
   | RunRecord
   | RulingRecord
   | RuleRecord
-  | CaseRecord
-  | ArtifactRecord
   | AttestationRecord
-  | ModuleRecord;
+  | ModuleRecord
+  | ReadingRecord
+  | RefusalRecord
+  | AdoptionRecord;
+
+/** The records this one replaces: none for a reading, since a new reading answers a faulty one. */
+export function predecessorsOf(record: MusaiRecord): readonly RecordId[] {
+  return record.kind === "reading" ? [] : record.supersedes;
+}
 
 /** A record rebuilt from its kind's allow-list, so no stray key survives, or the refusal. */
 export type ValidationResult =
@@ -38,14 +43,14 @@ const WRITE_VALIDATION: ValidationOptions = { unregisteredClaimTypes: "refuse", 
 /** Typed over the closed kind list, so a kind with no contract does not compile. */
 export const KIND_CONTRACTS = {
   claim: claimContract,
-  argument: argumentContract,
   run: runContract,
   ruling: rulingContract,
   rule: ruleContract,
-  case: caseContract,
-  artifact: artifactContract,
   attestation: attestationContract,
   module: moduleContract,
+  reading: readingContract,
+  refusal: refusalContract,
+  adoption: adoptionContract,
 } satisfies { readonly [K in RecordKind]: KindContract<K, { readonly kind: K }> };
 
 /** The version this kernel writes per kind; a newer record is refused, never reinterpreted. */

@@ -86,6 +86,9 @@ export interface FetchResult {
   readonly record: PerformedRunRecord;
   /** Content ids this fetch read, a secret binding's among them, for dirty propagation. */
   readonly reads: ReadonlySet<string>;
+  /** The body as served, byte for byte unless a bound secret was scrubbed from it; absent where
+   * nothing answered. */
+  readonly body?: Uint8Array;
 }
 
 function hexDigestOf(bytes: Uint8Array): string {
@@ -249,5 +252,5 @@ export async function performFetch(
     cost: {},
   };
 
-  return { record: citationRecord(recipe, observation), reads };
+  return { record: citationRecord(recipe, observation), reads, body: report.length === 0 ? rawBytes : scrubbedBytes };
 }

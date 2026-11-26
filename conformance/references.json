@@ -1,5 +1,13 @@
 {
   "idPattern": "^sha256:[0-9a-f]{64}$",
+  "receipts": {
+    "claim": {
+      "recipes": "$.recipes[*].recipe"
+    },
+    "run": {
+      "recipe": "$.recipe"
+    }
+  },
   "kinds": {
     "claim": {
       "references": [
@@ -14,6 +22,13 @@
           "path": "$.supersedes[*]",
           "kinds": [
             "claim"
+          ],
+          "role": "citation"
+        },
+        {
+          "path": "$.conditions.defends",
+          "kinds": [
+            "run"
           ],
           "role": "citation"
         }
@@ -54,7 +69,7 @@
       "statements": [
         {
           "path": "$.about",
-          "why": "what the claim concerns, which joins it to a case"
+          "why": "what the claim concerns, in the pack's own naming"
         },
         {
           "path": "$.canonical",
@@ -69,58 +84,6 @@
           "why": "the sentence the claim states"
         }
       ]
-    },
-    "argument": {
-      "references": [
-        {
-          "path": "$.target",
-          "kinds": [
-            "claim",
-            "run",
-            "argument"
-          ],
-          "role": "citation"
-        },
-        {
-          "path": "$.evidence[*].run",
-          "kinds": [
-            "run"
-          ],
-          "role": "citation"
-        },
-        {
-          "path": "$.premises[*]",
-          "kinds": [
-            "claim"
-          ],
-          "role": "citation"
-        },
-        {
-          "path": "$.supersedes[*]",
-          "kinds": [
-            "argument"
-          ],
-          "role": "citation"
-        }
-      ],
-      "nonReferences": [
-        {
-          "path": "$.evidence[*].item",
-          "why": "the content id of what a parser selected from a run's observation"
-        }
-      ],
-      "opaque": [
-        {
-          "path": "$.reason",
-          "why": "text a person or a model wrote"
-        },
-        {
-          "path": "$.evidence[*].selector",
-          "why": "a parser's own name and key"
-        }
-      ],
-      "blobs": [],
-      "statements": []
     },
     "run": {
       "references": [
@@ -178,13 +141,6 @@
     "ruling": {
       "references": [
         {
-          "path": "$.claim",
-          "kinds": [
-            "claim"
-          ],
-          "role": "citation"
-        },
-        {
           "path": "$.over.claim",
           "kinds": [
             "claim"
@@ -192,9 +148,11 @@
           "role": "citation"
         },
         {
-          "path": "$.brief",
+          "path": "$.reads[*]",
           "kinds": [
-            "run"
+            "claim",
+            "run",
+            "attestation"
           ],
           "role": "citation"
         },
@@ -250,78 +208,6 @@
         }
       ]
     },
-    "case": {
-      "references": [
-        {
-          "path": "$.claims[*]",
-          "kinds": [
-            "claim"
-          ],
-          "role": "citation"
-        },
-        {
-          "path": "$.preset.moduleRecord",
-          "kinds": [
-            "module"
-          ],
-          "role": "pin"
-        },
-        {
-          "path": "$.supersedes[*]",
-          "kinds": [
-            "case"
-          ],
-          "role": "citation"
-        }
-      ],
-      "nonReferences": [],
-      "opaque": [
-        {
-          "path": "$.overrides",
-          "why": "slot assignments carried verbatim"
-        }
-      ],
-      "blobs": [],
-      "statements": [
-        {
-          "path": "$.slug",
-          "why": "the name a case is booked and found under"
-        }
-      ]
-    },
-    "artifact": {
-      "references": [
-        {
-          "path": "$.case",
-          "kinds": [
-            "case"
-          ],
-          "role": "citation"
-        },
-        {
-          "path": "$.content",
-          "kinds": [],
-          "role": "citation",
-          "grammar": "receipts"
-        },
-        {
-          "path": "$.supersedes[*]",
-          "kinds": [
-            "artifact"
-          ],
-          "role": "citation"
-        }
-      ],
-      "nonReferences": [],
-      "opaque": [
-        {
-          "path": "$.content",
-          "why": "text a person or a model wrote"
-        }
-      ],
-      "blobs": [],
-      "statements": []
-    },
     "attestation": {
       "references": [
         {
@@ -344,10 +230,6 @@
         {
           "path": "$.principal",
           "why": "who speaks for the subject"
-        },
-        {
-          "path": "$.audience",
-          "why": "who a release or a seal names"
         }
       ]
     },
@@ -381,6 +263,90 @@
         }
       ],
       "statements": []
+    },
+    "reading": {
+      "references": [],
+      "nonReferences": [],
+      "opaque": [
+        {
+          "path": "$.value",
+          "why": "the value a parser read, which may hold a digest of anything"
+        }
+      ],
+      "blobs": [],
+      "statements": [
+        {
+          "path": "$.subject",
+          "why": "what was read and how, which two machines must spell alike"
+        }
+      ]
+    },
+    "refusal": {
+      "references": [
+        {
+          "path": "$.supersedes[*]",
+          "kinds": [
+            "refusal"
+          ],
+          "role": "citation"
+        }
+      ],
+      "nonReferences": [],
+      "opaque": [
+        {
+          "path": "$.target",
+          "why": "what the actor asked to act on, by locator and digest"
+        },
+        {
+          "path": "$.reason",
+          "why": "text a person or a model wrote"
+        },
+        {
+          "path": "$.policy",
+          "why": "the policy by locator and the digest of the trust branch it was read from"
+        }
+      ],
+      "blobs": [],
+      "statements": [
+        {
+          "path": "$.actor",
+          "why": "who the policy refused"
+        }
+      ]
+    },
+    "adoption": {
+      "references": [
+        {
+          "path": "$.claims[*].claim",
+          "kinds": [
+            "claim"
+          ],
+          "role": "citation"
+        },
+        {
+          "path": "$.claims[*].trace",
+          "kinds": [
+            "reading"
+          ],
+          "role": "citation"
+        },
+        {
+          "path": "$.supersedes[*]",
+          "kinds": [
+            "adoption"
+          ],
+          "role": "citation"
+        }
+      ],
+      "nonReferences": [],
+      "opaque": [],
+      "blobs": [],
+      "statements": [
+        {
+          "path": "$.claims[*].subjects",
+          "why": "what each claim reads, which two machines must spell alike"
+        }
+      ]
     }
   }
 }

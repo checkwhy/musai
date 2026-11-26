@@ -81,8 +81,9 @@ function digestFromFetchObservation(reference: string, record: PerformedRunRecor
   return digest;
 }
 
-function withinAge(startedAt: Timestamp, ageLimitMs: number, now: Clock): boolean {
-  return instantOf(now()) - instantOf(startedAt) <= ageLimitMs;
+/** An untimed receipt has no age to be within. */
+function withinAge(startedAt: Timestamp | null, ageLimitMs: number, now: Clock): boolean {
+  return startedAt !== null && instantOf(now()) - instantOf(startedAt) <= ageLimitMs;
 }
 
 async function performResolution(

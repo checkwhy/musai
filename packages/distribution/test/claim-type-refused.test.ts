@@ -2,17 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { OperationContext } from "@musai/api-core";
-import { isOperationError, openWorkspace, runHandler } from "@musai/api-core";
+import { openWorkspace } from "@musai/api-core";
 import { buildModule } from "@musai/devkit";
 import { IndexDb } from "@musai/fold";
 import { initWorkspace, Store } from "@musai/store";
-import { blobStoreOf, fixedClock } from "@musai/test-support";
+import { blobStoreOf, fixedClock, placeWorkspaceKey, vouchInstall } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { caseBook } from "../src/ops/case.js";
 
 const MISDECLARED_MODULE_DIR = fileURLToPath(new URL("./fixtures/misdeclared", import.meta.url));
-const KIND = "misdeclared/entry";
 const CLAIM_TYPE = "misdeclared/noted@1";
 
 describe("a claim type whose canonical schema does not compile", () => {
@@ -23,19 +20,18 @@ describe("a claim type whose canonical schema does not compile", () => {
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-claim-type-refused-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     const store = new Store({ ctx: { gitDir }, scope, now });
     using index = new IndexDb(":memory:");
     await index.fold(store);
-    await buildModule(MISDECLARED_MODULE_DIR, store, { blobs: blobStoreOf(workspace), index, now });
+    await buildModule(MISDECLARED_MODULE_DIR, store, { blobs: blobStoreOf(workspace), index, now }).then(
+      ({ moduleRecordId }) => vouchInstall(store, moduleRecordId),
+    );
   }, 180_000);
 
   afterAll(async () => {
     await rm(workspace, { recursive: true, force: true });
   });
-
-  function ctx(): OperationContext {
-    return { workspace, scope, now };
-  }
 
   test("is a refused row the workspace opens with, naming the type", async () => {
     using opened = await openWorkspace({ workspace, scope, now });
@@ -45,17 +41,4 @@ describe("a claim type whose canonical schema does not compile", () => {
     expect(refused[0]!.reason).toContain("does not compile");
     expect(opened.claimTypes.has(CLAIM_TYPE)).toBe(false);
   });
-
-  test("refuses a booking of a kind naming it as a claim type nothing declares, never as a failure of its own", async () => {
-    const refused = await runHandler(caseBook, { slug: "noted-once", kind: KIND }, ctx()).catch(
-      (error: unknown) => error,
-    );
-
-    expect(isOperationError(refused)).toBe(true);
-    expect((refused as { reason: string }).reason).toBe("invalid-input");
-    expect((refused as { about: readonly string[] }).about).toEqual([CLAIM_TYPE]);
-    expect((refused as { detail: string }).detail).toBe(
-      `claim type has no declared identity dimensions: ${CLAIM_TYPE}`,
-    );
-  }, 60_000);
 });

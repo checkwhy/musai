@@ -1,4 +1,4 @@
-import type { Workspace } from "@musai/api-core";
+import type { AdmissionWorkspace, Workspace } from "@musai/api-core";
 import {
   admitCitedEdge,
   buildAdmissionWorkspace,
@@ -10,9 +10,7 @@ import {
   saltAsked,
   type WriteResult,
 } from "@musai/api-core";
-import type { AdmissionWorkspace } from "@musai/evaluate";
 import {
-  type CaseRecord,
   type ClaimRecord,
   CURRENT_SCHEMA_VERSIONS,
   type EvidenceEdge,
@@ -20,6 +18,7 @@ import {
   versionString,
 } from "@musai/records";
 import { idPrefixOf, onlyMatch, shortIdOf } from "../claim-ref.js";
+import { refuseRetiringAnothers } from "../retiring.js";
 
 export interface ForkKeepInput {
   readonly record: string;
@@ -28,24 +27,24 @@ export interface ForkKeepInput {
 export interface ForkKeepOutput extends WriteResult {
   readonly successor: RecordId;
   readonly supersedes: readonly RecordId[];
-  readonly slot?: string;
-  readonly slug?: string;
+  readonly slot: string;
 }
 
 function renderForkKeepText(output: ForkKeepOutput): string {
   return `${output.successor} supersedes ${output.supersedes.map(shortIdOf).join(", ")}`;
 }
 
-type Kept =
-  | { readonly kind: "claim"; readonly id: RecordId; readonly slot: string }
-  | { readonly kind: "case"; readonly id: RecordId; readonly slug: string };
+interface Kept {
+  readonly id: RecordId;
+  readonly slot: string;
+}
 
-/** The live claim contributor or live case a record id or a prefix of one names. */
+/** The live claim contributor a record id or a prefix of one names. */
 function keptRecord(opened: Workspace, named: string): Kept {
-  const hex = idPrefixOf(named, "claim or case to keep");
+  const hex = idPrefixOf(named, "claim to keep");
   const rows = opened.index.claimsWithHexPrefix(hex);
   const claims = rows.filter((row) => row.id.startsWith(`sha256:${hex}`));
-  const found = onlyMatch(opened.index, named, hex, [...claims, ...opened.index.casesWithHexPrefix(hex)], "record");
+  const found = onlyMatch(opened.index, named, hex, claims, "claim");
   if (found === undefined) {
     const slot = rows.find((row) => row.slot.startsWith(`sha256:${hex}`))?.slot;
     const held = slot === undefined ? [] : opened.index.contributorsAtSlot(slot).map((row) => row.id);
@@ -54,20 +53,14 @@ function keptRecord(opened: Workspace, named: string): Kept {
       about: [named],
       detail:
         slot === undefined
-          ? `${named} names no claim or case this workspace holds`
+          ? `${named} names no claim this workspace holds`
           : `${named} names the slot ${slot}, and a slot keeps one of its contributors: ${held.join(", ")}`,
     });
-  }
-  if ("record" in found) {
-    if (!opened.index.casesAtSlug(found.record.slug).some(({ id }) => id === found.id)) {
-      throw retired(opened, found.id);
-    }
-    return { kind: "case", id: found.id, slug: found.record.slug };
   }
   if (!opened.index.contributorsAtSlot(found.slot).some((row) => row.id === found.id)) {
     throw retired(opened, found.id);
   }
-  return { kind: "claim", id: found.id, slot: found.slot };
+  return { id: found.id, slot: found.slot };
 }
 
 function retired(opened: Workspace, id: RecordId): OperationError {
@@ -97,38 +90,15 @@ function noFork(id: RecordId, at: string, held: string): OperationError {
 }
 
 const forkKeepHandler: OperationHandler<ForkKeepInput, ForkKeepOutput> = {
-  async plan(input, opened) {
-    if (opened.clearance !== undefined) {
-      throw new OperationError({
-        reason: "invalid-input",
-        about: [opened.clearance],
-        detail: `refusing to keep under the clearance ${opened.clearance}: a successor supersedes every live record its fork holds, and a cleared fold may miss one sealed from it; keep from a surface launched with no clearance`,
-      });
-    }
+  async plan(input, opened, context) {
     const kept = keptRecord(opened, input.record);
-    if (kept.kind === "case") {
-      const supersedes = opened.index.inLandingOrder(opened.index.casesAtSlug(kept.slug)).map(({ id }) => id);
-      if (supersedes.length < 2) {
-        throw noFork(kept.id, kept.slug, `its slug ${kept.slug}`);
-      }
-      const { salt, ...record } = opened.read(kept.id) as CaseRecord & { readonly salt?: string };
-      const successor: CaseRecord = { ...record, schemaVersion: CURRENT_SCHEMA_VERSIONS.case, supersedes };
-      return {
-        plan: { put: [{ kind: "case", value: successor, ...saltAsked(salt !== undefined) }], attest: [], needs: [] },
-        output: (applied) => ({
-          minted: applied.minted,
-          successor: applied.minted[0]!.id,
-          supersedes,
-          slug: kept.slug,
-        }),
-      };
-    }
     if (opened.index.forkAtSlot(kept.slot).length === 0) {
       throw noFork(kept.id, kept.slot, `its slot ${shortIdOf(kept.slot)}`);
     }
     const { salt, ...record } = opened.read(kept.id) as ClaimRecord & { readonly salt?: string };
     await admitKeptEvidence(opened, record.evidence);
-    const supersedes = opened.index.inLandingOrder(opened.index.contributorsAtSlot(kept.slot)).map(({ id }) => id);
+    const supersedes = opened.index.contributorsAtSlot(kept.slot).map(({ id }) => id);
+    await refuseRetiringAnothers(opened, supersedes, context.principalName);
     const successor: ClaimRecord = { ...record, schemaVersion: CURRENT_SCHEMA_VERSIONS.claim, supersedes };
     return {
       plan: { put: [{ kind: "claim", value: successor, ...saltAsked(salt !== undefined) }], attest: [], needs: [] },
@@ -137,42 +107,41 @@ const forkKeepHandler: OperationHandler<ForkKeepInput, ForkKeepOutput> = {
   },
 };
 
-/** `fork.keep@1`: closes a forked slot or slug by a successor carrying the claim or case named,
- * superseding every live record the fork holds. */
+/** `fork.keep@2`: closes a forked slot by a successor carrying the claim named, superseding every
+ * live contributor the fork holds. */
 export const forkKeep = definedOperation<ForkKeepInput, ForkKeepOutput>(
   {
     id: "fork.keep",
-    version: versionString("1"),
+    version: versionString("2"),
     input: {
       type: "object",
       additionalProperties: false,
       required: ["record"],
       properties: {
-        record: { type: "string", description: "the record id, or a prefix of it, of the claim or case to keep" },
+        record: { type: "string", description: "the record id, or a prefix of it, of the claim to keep" },
       },
     },
     output: {
       type: "object",
       additionalProperties: false,
-      required: ["minted", "successor", "supersedes"],
+      required: ["minted", "successor", "supersedes", "slot"],
       properties: {
         minted: MINTED_ARRAY_SCHEMA,
         successor: { type: "string" },
         supersedes: { type: "array", items: { type: "string" } },
         slot: { type: "string" },
-        slug: { type: "string" },
       },
     },
     effect: "write",
     authority: null,
-    reasons: ["head-moved", "invalid-input", "no-such-record"],
+    reasons: ["head-moved", "invalid-input", "no-such-record", "not-authorised"],
     documentation:
-      "Closes a forked slot or slug by a successor carrying the claim or case named, superseding every live record the fork holds.",
+      "Closes a forked slot by a successor carrying the claim named, superseding every live contributor the fork holds.",
     cli: {
       verb: "keep",
       positional: ["record"],
       flags: [],
-      describe: "close a forked slot or slug, keeping the claim or case named and superseding every other",
+      describe: "close a forked slot, keeping the claim named and superseding every other",
     },
     renderText: renderForkKeepText,
     exitCode: () => 0,

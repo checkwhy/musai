@@ -1,0 +1,2 @@
+# Examples that fail on purpose, one sentence a line.
+the js example "console.log([].at(0).toString());" in docs/arrays.md runs as the page shows

@@ -8,8 +8,8 @@ import {
   ALLOWED_SIGNERS_CASES,
   type AllowedSignersCase,
   allowedSignersTable,
+  CONFORMANCE_DIR,
 } from "../scripts/conformance-allowed-signers.js";
-import { CONFORMANCE_DIR } from "../scripts/conformance-bundles.js";
 import { parseAllowedSigners, principalsOf, readAllowedSignersLine } from "../src/allowed-signers.js";
 
 const opensshAvailable = spawnSync("ssh-keygen", ["-Y", "check-novalidate"], { stdio: "ignore" }).error === undefined;

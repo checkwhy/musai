@@ -8,6 +8,7 @@ import { CURRENT_SCHEMA_VERSIONS, validateRecord } from "../src/record/schema.js
 const FINGERPRINT = `SHA256:${"Ab+/".repeat(10)}xyz`;
 const KEY = `key:${FINGERPRINT}`;
 const PSEUDONYM = `pseudonym:key-1:${"3f".repeat(32)}`;
+const TRUST = "a".repeat(40);
 
 function attestationBy(principal: string, schemaVersion: number): Record<string, unknown> {
   return {
@@ -19,6 +20,7 @@ function attestationBy(principal: string, schemaVersion: number): Record<string,
     via: "tty",
     purpose: "made",
     at: timestamp("2026-01-01T00:00:00.000Z"),
+    ...(schemaVersion === CURRENT_SCHEMA_VERSIONS.attestation ? { trust: TRUST } : {}),
     supersedes: [],
   };
 }
@@ -40,13 +42,14 @@ describe("an attestation's principal", () => {
     expect(() => keyPrincipal("SHA256:short")).toThrow(RangeError);
   });
 
-  test("at the current version is a key or a pseudonym, and a bare name is refused", () => {
+  test("at the current version is a key, and a pseudonym or a bare name is refused, since only a key signs", () => {
     const version = CURRENT_SCHEMA_VERSIONS.attestation;
     expect(validateRecord(attestationBy(KEY, version))).toMatchObject({ ok: true });
-    expect(validateRecord(attestationBy(PSEUDONYM, version))).toMatchObject({ ok: true });
-    const named = validateRecord(attestationBy("florin", version));
-    expect(named.ok).toBe(false);
-    expect(!named.ok && named.error).toContain("never a bare name");
+    for (const principal of [PSEUDONYM, "florin"]) {
+      const refused = validateRecord(attestationBy(principal, version));
+      expect(refused.ok, principal).toBe(false);
+      expect(!refused.ok && refused.error, principal).toContain("only a key signs");
+    }
   });
 
   test("at an earlier version reads as minted, a bare name and all", () => {

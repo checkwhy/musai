@@ -6,6 +6,7 @@ import {
   isExactInteger,
   isTimestamp,
   isVersionString,
+  TIMESTAMP_FORM,
   type Timestamp,
   type VersionString,
 } from "../../canonical/numbers.js";
@@ -45,7 +46,7 @@ export interface ResolvedBinaryObservation {
   digest: string;
 }
 
-export const BINDING_LAYERS = ["bindings", "project", "preset", "booking"] as const;
+export const BINDING_LAYERS = ["bindings", "project"] as const;
 
 export type BindingLayer = (typeof BINDING_LAYERS)[number];
 
@@ -76,6 +77,17 @@ export interface RunRecipe {
   /** Binaries reached for beyond the command's own program, by bare name; absent when none, so the
    * id is unchanged. */
   tooling?: string[];
+  /** Seconds the run may last before it is ended and reads undecided; absent, the kernel's
+   * default, `DEFAULT_RUN_DEADLINE_SECONDS`. */
+  deadlineSeconds?: number;
+}
+
+/** A recipe naming no deadline gets this one, long enough for a container to pull and start. */
+export const DEFAULT_RUN_DEADLINE_SECONDS = 600;
+
+/** Whether a recipe's deadline is a whole number of seconds a double holds exactly. */
+export function isDeadlineSeconds(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 /** Why a tooling list is invalid, else null. An empty, repeated or implicit name would give one run
@@ -156,8 +168,15 @@ export function readEntryFor(id: RecordId, key: string = id): ReadEntry {
   return { key, consumed: { sha256: hexOfRecordId(id) } };
 }
 
+/** The highest exit a process gives as its own answer; above it a shell reports a signal as 128
+ * plus its number. */
+export const ANSWERING_EXIT_CEILING = 128;
+
+/** A run a signal ended records this plus the signal's number, above any exit a process gives. */
+export const SIGNAL_EXIT_BASE = 256;
+
 /** What this machine saw running a recipe. `reads` is what it read beyond its recipe and bindings:
- * empty for a command or a fetch, the read-set for a brief. */
+ * empty for a command or a fetch, the read-set for an evaluation. */
 export interface RunObservation {
   resolved: ResourceDescriptor[];
   isolationHeld: IsolationLevel;
@@ -172,6 +191,28 @@ export interface RunObservation {
   finishedAt?: Timestamp;
   reads: ReadEntry[];
   cost: RunCost;
+  /** Present where the recipe's deadline ended the run, so its exit code decides nothing. */
+  timedOut?: true;
+  /** The commit the caller's checkout stood at, `clean` where the tree run on is that commit's;
+   * absent where the run stood on no commit. */
+  checkout?: RunCheckout;
+}
+
+export interface RunCheckout {
+  commit: string;
+  clean: boolean;
+}
+
+const COMMIT_FORM = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+function isRunCheckout(value: unknown): value is RunCheckout {
+  return (
+    isPlainObject(value) &&
+    Object.keys(value).sort().join() === "clean,commit" &&
+    typeof value["commit"] === "string" &&
+    COMMIT_FORM.test(value["commit"]) &&
+    typeof value["clean"] === "boolean"
+  );
 }
 
 /** What the kernel computed: the command naming it and the substrates it took, by digest. */
@@ -187,12 +228,12 @@ export interface ComputedObservation {
   cost: RunCost;
 }
 
-/** A command, a fetch or a testimony, performed in a declared environment, or the brief rendered
- * for a decider or a rule's evaluation, which the kernel computes. */
-export const RUN_KINDS = ["run", "citation", "testimony", "brief", "evaluation"] as const;
+/** A command, a fetch or a testimony, performed in a declared environment, or a rule's evaluation,
+ * which the kernel computes. */
+export const RUN_KINDS = ["run", "citation", "testimony", "evaluation"] as const;
 
 /** The kinds the kernel computes from records alone, so a stranger re-running one gets its id. */
-export const COMPUTED_RUN_KINDS = ["brief", "evaluation"] as const;
+export const COMPUTED_RUN_KINDS = ["evaluation"] as const;
 
 export type ComputedRunKind = (typeof COMPUTED_RUN_KINDS)[number];
 
@@ -564,6 +605,9 @@ function validateRun(fields: Record<string, unknown>): DraftResult<RunDraft> {
   if (refusedTooling !== null) {
     return invalid(refusedTooling);
   }
+  if (recipe["deadlineSeconds"] !== undefined && !isDeadlineSeconds(recipe["deadlineSeconds"])) {
+    return invalid("run.recipe.deadlineSeconds must be absent or a positive whole number of seconds");
+  }
 
   // A testimony binds its brief, crew and model as substrates; the transcript is its output.
   if (runKind === "testimony") {
@@ -629,11 +673,17 @@ function validateRun(fields: Record<string, unknown>): DraftResult<RunDraft> {
       return invalid(`run.observation.${instant} must be absent from a deterministic run, so its id is its content`);
     }
     if (timed && !isTimestamp(observation[instant])) {
-      return invalid(`run.observation.${instant} must be an RFC 3339 timestamp`);
+      return invalid(`run.observation.${instant} must be ${TIMESTAMP_FORM}`);
     }
   }
   if (!isReadEntryArray(observation["reads"])) {
     return invalid("run.observation.reads must be an array of { key, consumed }, each consumed naming a digest");
+  }
+  if (observation["timedOut"] !== undefined && observation["timedOut"] !== true) {
+    return invalid("run.observation.timedOut must be absent or true");
+  }
+  if (observation["checkout"] !== undefined && !isRunCheckout(observation["checkout"])) {
+    return invalid("run.observation.checkout must be absent or { commit, clean }, the commit as git's lowercase hex");
   }
 
   const record: RunDraft = {
@@ -653,6 +703,7 @@ function validateRun(fields: Record<string, unknown>): DraftResult<RunDraft> {
       substrates: (recipe["substrates"] as ResourceDescriptor[]).map(cloneDescriptor),
       isolation: recipe["isolation"] as IsolationLevel,
       ...(recipe["tooling"] === undefined ? {} : { tooling: [...(recipe["tooling"] as string[])] }),
+      ...(recipe["deadlineSeconds"] === undefined ? {} : { deadlineSeconds: recipe["deadlineSeconds"] as number }),
     },
     observation: {
       resolved: (observation["resolved"] as ResourceDescriptor[]).map(cloneDescriptor),
@@ -674,13 +725,22 @@ function validateRun(fields: Record<string, unknown>): DraftResult<RunDraft> {
         consumed: { ...entry.consumed },
       })),
       cost: cost.cost,
+      ...(observation["timedOut"] === true ? { timedOut: true as const } : {}),
+      ...(observation["checkout"] === undefined
+        ? {}
+        : {
+            checkout: {
+              commit: (observation["checkout"] as RunCheckout).commit,
+              clean: (observation["checkout"] as RunCheckout).clean,
+            },
+          }),
     },
   };
   return { ok: true, record };
 }
 
-/** A run read from before version 4, in the shape version 4 gives it: a brief computed, and a
- * deterministic run untimed. */
+/** A run read from before version 4, in the shape version 4 gives it: a computed run stripped to
+ * its computed fields, and a deterministic run untimed. */
 function inVersionFourShape(fields: Record<string, unknown>): Record<string, unknown> {
   const recipe = fields["recipe"] as Record<string, unknown>;
   const observation = fields["observation"] as Record<string, unknown>;

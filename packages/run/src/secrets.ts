@@ -1,6 +1,9 @@
+import { realpath } from "node:fs/promises";
+import { sep } from "node:path";
 import type { BindingObservation, ScrubEntry } from "@musai/records";
 import { keyedHash, RUN_ENV_HASH_PURPOSE } from "@musai/records";
 import { type KeyFile, keyById, keyMaterial, type WorkspaceKey } from "@musai/store";
+import { credentialIn } from "./credentials.js";
 import { RunRefusedError } from "./hygiene.js";
 
 /** A secret on a receipt: a keyed hash and the key id it was minted under, never the value. */
@@ -90,28 +93,14 @@ export function refuseSecretInArgv(command: readonly string[], bound: readonly B
   }
 }
 
-/** Narrow on purpose: a match refuses a citation outright, so each is a shape no ordinary
- * document wears. */
-const CREDENTIAL_PATTERNS: readonly { readonly name: string; readonly pattern: RegExp }[] = [
-  { name: "a PEM private key", pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/ },
-  { name: "an AWS access key id", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { name: "a GitHub token", pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/ },
-  { name: "an sk- prefixed API key", pattern: /\bsk-(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]{20,}/ },
-  { name: "a Slack token", pattern: /\bxox[abposr]-[A-Za-z0-9-]{10,}/ },
-  { name: "a Google API key", pattern: /\bAIza[0-9A-Za-z_-]{35}/ },
-  { name: "a Stripe live key", pattern: /\b[rs]k_live_[0-9A-Za-z]{24,}/ },
-];
-
 /** A record is never rewritten, so an undeclared credential is refused rather than redacted.
  * The refusal names the shape and offset, never the text. */
 export function refuseCredentialIn(locator: string, text: string): void {
-  for (const { name, pattern } of CREDENTIAL_PATTERNS) {
-    const match = pattern.exec(text);
-    if (match !== null) {
-      throw new RunRefusedError(
-        `refusing to cite ${locator}: its body carries ${name} at character ${match.index}, and a record is never rewritten; bind that value as a secret so the scrub removes it, then fetch again`,
-      );
-    }
+  const found = credentialIn(text);
+  if (found !== null) {
+    throw new RunRefusedError(
+      `refusing to cite ${locator}: its body carries ${found.kind} at character ${found.at}, and a record is never rewritten; bind that value as a secret so the scrub removes it, then fetch again`,
+    );
   }
 }
 
@@ -152,4 +141,38 @@ export function scrubOutput(
     }
   }
   return { text, report };
+}
+
+/** A machine's own place a run's output may name, by what it stands for. */
+export interface HostPath {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** Replaces each host path, and the real path it resolves to, the longest first, so a receipt names
+ * no place on this machine and a receiver's run reads alike. */
+export async function scrubHostPaths(
+  output: string,
+  paths: readonly HostPath[],
+): Promise<{ readonly text: string; readonly report: readonly ScrubEntry[] }> {
+  const forms: { readonly name: string; readonly form: string }[] = [];
+  for (const { name, path } of paths) {
+    const real = await realpath(path).catch(() => path);
+    for (const form of new Set([path, real])) {
+      if (form.length > 1 && form !== sep) {
+        forms.push({ name, form });
+      }
+    }
+  }
+  forms.sort((a, b) => b.form.length - a.form.length);
+  let text = output;
+  const counts = new Map<string, number>();
+  for (const { name, form } of forms) {
+    const replaced = replaceAllOccurrences(text, form, `[path:${name}]`);
+    text = replaced.text;
+    if (replaced.count > 0) {
+      counts.set(name, (counts.get(name) ?? 0) + replaced.count);
+    }
+  }
+  return { text, report: [...counts].map(([name, count]) => ({ name: `path:${name}`, count })) };
 }

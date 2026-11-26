@@ -2,36 +2,34 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DerivationJson } from "@musai/api-core";
 import { runHandler } from "@musai/api-core";
-import type { DerivationJson } from "@musai/evaluate";
 import {
-  type CaseRecord,
   type ClaimRecord,
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
   claimTypesFrom,
   type RecordId,
   type RulingRecord,
-  recordId,
   slotFor,
   timestamp,
-  versionString,
+  type ViaChannel,
 } from "@musai/records";
-import { initWorkspace, Store } from "@musai/store";
+import { initWorkspace, readTrustTip, Store } from "@musai/store";
 import {
+  allowedSignersLine,
   declareClaimTypes,
   fixedClock,
-  fixWorkspaceKey,
-  type NamedCaller,
-  namedCaller,
+  fixtureRunRecord,
+  generateTestKey,
+  placeWorkspaceKey,
+  type TestKey,
   writeTrustFile,
 } from "@musai/test-support";
-import { mintAttestation } from "@musai/trust";
-import { afterEach, describe, expect, test } from "vitest";
-import { briefRender } from "../src/ops/brief.js";
-import { caseStatus } from "../src/ops/case-status.js";
+import { mintAttestation, signAttestation } from "@musai/trust";
+import { afterAll, afterEach, describe, expect, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { claimStatus } from "../src/ops/claim.js";
-import { gateAnswer, gateAsk, gatePending } from "../src/ops/gate.js";
 import { rulingMake } from "../src/ops/ruling.js";
 import { claimWhy } from "../src/ops/why.js";
 
@@ -41,14 +39,47 @@ const CLAIM_TYPE = "musai.ruling-supersede-fixture-test/claim@1";
 const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: CLAIM_TYPE, identityDimensions: ["id"] };
 const CLAIM_TYPES = claimTypesFrom([CLAIM_DECLARATION]);
 
-/** The channel a surface establishes and the name it is launched under. */
-type Caller = NamedCaller;
+/** The channel a surface establishes and the key the call signs with: `null` for the workspace's
+ * own, which a call relayed through a model signs with. */
+interface Caller {
+  readonly via: ViaChannel;
+  readonly key: TestKey | null;
+  readonly principal: string;
+}
 
-const PERSON: Caller = namedCaller("tty", "person@example.com");
-const DELEGATE: Caller = namedCaller("model", "an-agent@example.com");
-const OWNER: Caller = namedCaller("tty", "owner@example.com");
-const MAINTAINER: Caller = namedCaller("tty", "maintainer@example.com");
-const ARBITER: Caller = namedCaller("tty", "arbiter@example.com");
+/** The committed pair every fixture places as the workspace's own key. */
+async function workspaceKey(): Promise<TestKey> {
+  const dir = await mkdtemp(join(tmpdir(), "musai-ruling-supersede-own-"));
+  try {
+    return await placeWorkspaceKey((await initWorkspace(dir, { now })).gitDir, now);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function keyed(via: ViaChannel, name: string): Promise<Caller> {
+  const key = await generateTestKey(name);
+  return { via, key, principal: key.principal };
+}
+
+const OWN = await workspaceKey();
+const PERSON = await keyed("tty", "person@example.com");
+const DELEGATE: Caller = { via: "model", key: null, principal: OWN.principal };
+const OWNER = await keyed("tty", "owner@example.com");
+const MAINTAINER = await keyed("tty", "maintainer@example.com");
+const ARBITER = await keyed("tty", "arbiter@example.com");
+/** A second maintainer: the owner's ruling's peer at person tier, without `override-person`. */
+const PEER = await keyed("tty", "peer@example.com");
+/** A second delegate, the first's peer at delegate tier, whose rulings land past the mint. */
+const OTHER_DELEGATE = await keyed("model", "another-agent@example.com");
+const KEYED = [PERSON, OWNER, MAINTAINER, ARBITER, PEER, OTHER_DELEGATE];
+
+afterAll(async () => {
+  await Promise.all(KEYED.map((caller) => rm(caller.key!.dir, { recursive: true, force: true })));
+});
+
+/** Every caller an owner, so each holds `override-person`. */
+const EVERY_OWNER = [OWN, ...KEYED].map((caller) => `${caller.principal} owner any\n`).join("");
 
 /** Three principals under a roles file; only the owner and the arbiter hold `override-person`. */
 const ROLES = [
@@ -61,32 +92,16 @@ const ROLES = [
 /** `ROLES` with the model's principal a delegate, so a delegate ruling is vouched for. */
 const ROLES_WITH_DELEGATE = `${ROLES}${DELEGATE.principal} delegate any\n`;
 
-/** A second maintainer: the owner's ruling's peer at person tier, without `override-person`. */
-const PEER: Caller = namedCaller("tty", "peer@example.com");
 const ROLES_WITH_PEER = `${ROLES}${PEER.principal} maintainer any\n`;
 
-/** A second delegate: the first delegate's peer, at delegate tier. */
-const OTHER_DELEGATE: Caller = namedCaller("model", "another-agent@example.com");
 const ROLES_WITH_DELEGATES = `${ROLES_WITH_DELEGATE}${OTHER_DELEGATE.principal} delegate any\n`;
 
 interface ClaimSpec {
   readonly id: string;
-  readonly exclusiveGroup?: string;
-  readonly disposition?: string;
 }
-
-const MENU: readonly ClaimSpec[] = [
-  { id: "a", exclusiveGroup: "disposition", disposition: "file" },
-  { id: "b", exclusiveGroup: "disposition", disposition: "comment" },
-  { id: "c", exclusiveGroup: "disposition", disposition: "withdraw" },
-];
 
 function claimFor(spec: ClaimSpec): ClaimRecord {
   const conditions: Record<string, string> = { id: spec.id };
-  if (spec.disposition !== undefined) {
-    conditions["disposition"] = spec.disposition;
-    conditions["gateClass"] = "intent";
-  }
   return {
     kind: "claim",
     supersedes: [],
@@ -98,7 +113,7 @@ function claimFor(spec: ClaimSpec): ClaimRecord {
     canonical: conditions,
     rendering: `the claim ${spec.id}`,
     evidence: [],
-    exclusiveGroup: spec.exclusiveGroup ?? null,
+    exclusiveGroup: null,
   };
 }
 
@@ -111,44 +126,27 @@ afterEach(async () => {
   }
 });
 
-/** A workspace with one case over `specs`, and a roles file where given: without one, every
- * principal holds `override-person`. */
-async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) {
+/** A workspace holding a claim per spec, its trust listing every caller's key under `roles`. */
+async function musai(specs: readonly ClaimSpec[], roles: string = EVERY_OWNER) {
   workspace = await mkdtemp(join(tmpdir(), "musai-ruling-supersede-test-"));
   const dir = workspace;
-  await initWorkspace(dir, { now });
-  await fixWorkspaceKey(dir);
-  if (roles !== undefined) {
-    await writeTrustFile({ gitDir: join(dir, ".musai") }, "roles", roles);
-  }
+  const { gitDir } = await initWorkspace(dir, { now });
+  await placeWorkspaceKey(gitDir, now);
   const scope = "default";
-  const store = new Store({ ctx: { gitDir: join(dir, ".musai") }, scope, now, claimTypes: CLAIM_TYPES });
+  const store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
+  // Installed while the workspace's own key is owner, which an install made then keeps.
   await declareClaimTypes(store, [CLAIM_DECLARATION]);
+  const signers = [OWN, ...KEYED.map((caller) => caller.key!)].map((key) => allowedSignersLine(key)).join("");
+  await writeTrustFile({ gitDir }, "allowed-signers", signers);
+  await writeTrustFile({ gitDir }, "roles", roles);
 
   const ids = new Map<string, RecordId>();
   for (const spec of specs) {
     const [id] = await store.putMany([{ kind: "claim", value: claimFor(spec) }]);
     ids.set(spec.id, id!);
   }
-  const caseRecord: CaseRecord = {
-    kind: "case",
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug,
-    claims: [...ids.values()],
-    preset: {
-      module: "musai.core",
-      contribution: "musai.core/bare",
-      moduleRecord: recordId({ marker: "ruling-supersede-fixture" }),
-    },
-    projectCommit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-    overrides: {},
-    evaluatorVersion: versionString("1"),
-  };
-  await store.putMany([{ kind: "case", value: caseRecord }]);
 
-  const reader = { workspace: dir, scope, now };
+  const reader = { core: MUSAI_CORE, workspace: dir, scope, now };
   const specById = new Map(specs.map((spec) => [spec.id, spec]));
   let rulingsMade = 0;
 
@@ -158,9 +156,6 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
   function slotOf(specId: string): string {
     return claimFor(specById.get(specId)!).slot;
   }
-  async function briefFor(claim: RecordId): Promise<RecordId> {
-    return (await runHandler(briefRender, { claim }, reader)).brief;
-  }
 
   return {
     dir,
@@ -169,15 +164,8 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
     reader,
     idOf,
     slotOf,
-    briefFor,
-    /** Rules a claim against `brief` or a fresh one, with a unique reason; answers the mint. */
-    async ruleOutput(
-      specId: string,
-      verdict: "holds" | "fails",
-      by: Caller,
-      supersedes: readonly RecordId[] = [],
-      brief?: RecordId,
-    ) {
+    /** Rules a claim with a unique reason; answers the mint. */
+    async ruleOutput(specId: string, verdict: "holds" | "fails", by: Caller, supersedes: readonly RecordId[] = []) {
       rulingsMade += 1;
       return runHandler(
         rulingMake,
@@ -185,10 +173,10 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
           claim: idOf(specId),
           verdict,
           reason: `ruling ${rulingsMade}: ${verdict}`,
-          brief: brief ?? (await briefFor(idOf(specId))),
           supersedes,
+          ...signedBy(by),
         },
-        { ...reader, ...by },
+        { ...reader, via: by.via },
       );
     },
     async rule(
@@ -196,20 +184,13 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
       verdict: "holds" | "fails",
       by: Caller,
       supersedes: readonly RecordId[] = [],
-      brief?: RecordId,
     ): Promise<RecordId> {
-      const output = await this.ruleOutput(specId, verdict, by, supersedes, brief);
+      const output = await this.ruleOutput(specId, verdict, by, supersedes);
       return output.minted.find((item) => item.kind === "ruling")!.id as RecordId;
     },
-    /** What `rule` is refused with, against a brief rendered before the caller read the head. */
-    async refusal(
-      specId: string,
-      verdict: "holds" | "fails",
-      by: Caller,
-      supersedes: readonly RecordId[],
-      brief: RecordId,
-    ): Promise<unknown> {
-      return this.rule(specId, verdict, by, supersedes, brief).catch((caught: unknown) => caught);
+    /** What `rule` is refused with. */
+    async refusal(specId: string, verdict: "holds" | "fails", by: Caller, supersedes: readonly RecordId[]) {
+      return this.rule(specId, verdict, by, supersedes).catch((caught: unknown) => caught);
     },
     async status(specId: string) {
       return runHandler(claimStatus, { claim: slotOf(specId) }, reader);
@@ -220,17 +201,6 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
         throw new Error(`claim ${specId} reads open (${output.reason}) with nothing to walk`);
       }
       return output.derivation;
-    },
-    async answer(specId: string, choice: string, by: Caller) {
-      const brief = (await runHandler(gateAsk, { claim: idOf(specId) }, reader)).brief;
-      return runHandler(
-        gateAnswer,
-        { pending: idOf(specId), brief, choice, reason: `answered ${choice}` },
-        { ...reader, ...by },
-      );
-    },
-    async pending(): Promise<readonly RecordId[]> {
-      return (await runHandler(gatePending, {}, reader)).gates.map((gate) => gate.claim);
     },
     async commitsSince(before: string | null): Promise<number> {
       const after = await store.tip();
@@ -246,6 +216,11 @@ async function musai(slug: string, specs: readonly ClaimSpec[], roles?: string) 
   };
 }
 
+/** The key input a call by `caller` names, none where it signs with the workspace's own. */
+function signedBy(caller: Caller): { readonly key?: string } {
+  return caller.key === null ? {} : { key: caller.key.keyPath };
+}
+
 /** Writes a claim superseding `spec`'s at its slot straight into the store, as no verb does. */
 async function supersedeClaim(fixture: Awaited<ReturnType<typeof musai>>, spec: ClaimSpec): Promise<RecordId> {
   const replacement: ClaimRecord = {
@@ -259,7 +234,7 @@ async function supersedeClaim(fixture: Awaited<ReturnType<typeof musai>>, spec: 
 
 describe("a ruling superseding another", () => {
   test("two same-tier rulings with opposite verdicts read contested, and the second naming the first reads its own verdict", async () => {
-    const fixture = await musai("supersession-not-recency", [{ id: "beside" }, { id: "over" }]);
+    const fixture = await musai([{ id: "beside" }, { id: "over" }]);
 
     await fixture.rule("beside", "holds", PERSON);
     await fixture.rule("beside", "fails", PERSON);
@@ -274,12 +249,11 @@ describe("a ruling superseding another", () => {
   });
 
   test("a principal corrects its own ruling in one commit holding the ruling and its attestation, and the claim reads the correction", async () => {
-    const fixture = await musai("own-correction", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const mistaken = await fixture.rule("only", "holds", PERSON);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const before = await fixture.store.tip();
 
-    const output = await fixture.ruleOutput("only", "fails", PERSON, [mistaken], brief);
+    const output = await fixture.ruleOutput("only", "fails", PERSON, [mistaken]);
 
     expect(await fixture.commitsSince(before)).toBe(1);
     expect(output.minted.map((item) => item.kind).sort()).toEqual(["attestation", "ruling"]);
@@ -290,12 +264,11 @@ describe("a ruling superseding another", () => {
   });
 
   test("a delegate cannot retire a person's ruling, and the refusal names that ruling before anything is minted", async () => {
-    const fixture = await musai("delegate-over-person", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const personal = await fixture.rule("only", "holds", PERSON);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const before = await fixture.store.tip();
 
-    const refusal = await fixture.refusal("only", "fails", DELEGATE, [personal], brief);
+    const refusal = await fixture.refusal("only", "fails", DELEGATE, [personal]);
 
     expect(refusal).toMatchObject({ reason: "not-authorised", about: [personal, DELEGATE.principal] });
     expect(await fixture.store.tip()).toBe(before);
@@ -303,7 +276,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a person retires a delegate's ruling", async () => {
-    const fixture = await musai("person-over-delegate", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const delegated = await fixture.rule("only", "holds", DELEGATE);
 
     const correction = await fixture.rule("only", "fails", PERSON, [delegated]);
@@ -314,12 +287,11 @@ describe("a ruling superseding another", () => {
   });
 
   test("a maintainer cannot retire the owner's ruling, ruling beside it contests the claim, and the arbiter retires both with one ruling", async () => {
-    const fixture = await musai("peers-and-arbiter", [{ id: "only" }], ROLES);
+    const fixture = await musai([{ id: "only" }], ROLES);
     const owners = await fixture.rule("only", "holds", OWNER);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const before = await fixture.store.tip();
 
-    const refusal = await fixture.refusal("only", "fails", MAINTAINER, [owners], brief);
+    const refusal = await fixture.refusal("only", "fails", MAINTAINER, [owners]);
     expect(refusal).toMatchObject({ reason: "not-authorised", about: [owners, MAINTAINER.principal] });
     expect(await fixture.store.tip()).toBe(before);
 
@@ -333,7 +305,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a maintainer corrects its own ruling without holding override-person", async () => {
-    const fixture = await musai("maintainer-own-correction", [{ id: "only" }], ROLES);
+    const fixture = await musai([{ id: "only" }], ROLES);
     const mistaken = await fixture.rule("only", "holds", MAINTAINER);
 
     await fixture.rule("only", "fails", MAINTAINER, [mistaken]);
@@ -342,7 +314,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a maintainer retires a delegate's ruling by tier alone, without holding override-person", async () => {
-    const fixture = await musai("maintainer-over-delegate", [{ id: "only" }], ROLES_WITH_DELEGATE);
+    const fixture = await musai([{ id: "only" }], ROLES_WITH_DELEGATE);
     const delegated = await fixture.rule("only", "holds", DELEGATE);
 
     await fixture.rule("only", "fails", MAINTAINER, [delegated]);
@@ -351,7 +323,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a delegate corrects its own delegate ruling, the one tier override-person never reaches", async () => {
-    const fixture = await musai("delegate-own-correction", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const mistaken = await fixture.rule("only", "holds", DELEGATE);
 
     await fixture.rule("only", "fails", DELEGATE, [mistaken]);
@@ -360,7 +332,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("the owner retires a maintainer's ruling alone, holding override-person", async () => {
-    const fixture = await musai("owner-over-maintainer", [{ id: "only" }], ROLES);
+    const fixture = await musai([{ id: "only" }], ROLES);
     const maintainers = await fixture.rule("only", "holds", MAINTAINER);
 
     await fixture.rule("only", "fails", OWNER, [maintainers]);
@@ -369,7 +341,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a ruling nothing vouches for is retired by a principal holding override-person and by no one without it", async () => {
-    const fixture = await musai("unvouched", [{ id: "only" }], ROLES);
+    const fixture = await musai([{ id: "only" }], ROLES);
     const unvouched: RulingRecord = {
       kind: "ruling",
       supersedes: [],
@@ -377,13 +349,12 @@ describe("a ruling superseding another", () => {
       over: { claim: fixture.idOf("only") },
       verdict: "holds",
       reason: "committed by a peer, signed by nobody",
-      brief: await fixture.briefFor(fixture.idOf("only")),
+      reads: [fixture.idOf("only")],
     };
     const [unvouchedId] = await fixture.store.putMany([{ kind: "ruling", value: unvouched }]);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const before = await fixture.store.tip();
 
-    const refusal = await fixture.refusal("only", "fails", MAINTAINER, [unvouchedId!], brief);
+    const refusal = await fixture.refusal("only", "fails", MAINTAINER, [unvouchedId!]);
     expect(refusal).toMatchObject({ reason: "not-authorised", about: [unvouchedId, MAINTAINER.principal] });
     expect((refusal as Error).message).toContain("nothing vouches for");
     expect(await fixture.store.tip()).toBe(before);
@@ -393,13 +364,12 @@ describe("a ruling superseding another", () => {
   });
 
   test("a ruling already superseded cannot be superseded again, and the refusal names what replaced it", async () => {
-    const fixture = await musai("already-superseded", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const first = await fixture.rule("only", "holds", PERSON);
     const second = await fixture.rule("only", "fails", PERSON, [first]);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const before = await fixture.store.tip();
 
-    const refusal = await fixture.refusal("only", "holds", PERSON, [first], brief);
+    const refusal = await fixture.refusal("only", "holds", PERSON, [first]);
 
     expect(refusal).toMatchObject({ reason: "invalid-input", about: [first] });
     expect((refusal as Error).message).toContain(`already superseded by ${second}`);
@@ -407,23 +377,17 @@ describe("a ruling superseding another", () => {
   });
 
   test("a ruling on another claim cannot be superseded from this one, and the refusal names that claim's slot", async () => {
-    const fixture = await musai("another-claim", [{ id: "here" }, { id: "there" }]);
+    const fixture = await musai([{ id: "here" }, { id: "there" }]);
     const elsewhere = await fixture.rule("there", "holds", PERSON);
 
-    const refusal = await fixture.refusal(
-      "here",
-      "fails",
-      PERSON,
-      [elsewhere],
-      await fixture.briefFor(fixture.idOf("here")),
-    );
+    const refusal = await fixture.refusal("here", "fails", PERSON, [elsewhere]);
 
     expect(refusal).toMatchObject({ reason: "invalid-input", about: [elsewhere] });
     expect((refusal as Error).message).toContain(`slot ${fixture.slotOf("there")}`);
   });
 
   test("a policy over a claim type is not retired by a ruling on one claim", async () => {
-    const fixture = await musai("policy", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const policy: RulingRecord = {
       kind: "ruling",
       supersedes: [],
@@ -431,47 +395,34 @@ describe("a ruling superseding another", () => {
       over: { type: CLAIM_TYPE, scope: {} },
       verdict: "holds",
       reason: "every claim of this type holds",
-      brief: await fixture.briefFor(fixture.idOf("only")),
+      reads: [fixture.idOf("only")],
     };
     const [policyId] = await fixture.store.putMany([{ kind: "ruling", value: policy }]);
 
-    const refusal = await fixture.refusal(
-      "only",
-      "fails",
-      PERSON,
-      [policyId!],
-      await fixture.briefFor(fixture.idOf("only")),
-    );
+    const refusal = await fixture.refusal("only", "fails", PERSON, [policyId!]);
 
     expect(refusal).toMatchObject({ reason: "invalid-input", about: [policyId] });
     expect((refusal as Error).message).toContain("policy");
   });
 
   test("a name that is a claim rather than a ruling is refused no-such-record", async () => {
-    const fixture = await musai("not-a-ruling", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
 
-    const refusal = await fixture.refusal(
-      "only",
-      "fails",
-      PERSON,
-      [fixture.idOf("only")],
-      await fixture.briefFor(fixture.idOf("only")),
-    );
+    const refusal = await fixture.refusal("only", "fails", PERSON, [fixture.idOf("only")]);
 
     expect(refusal).toMatchObject({ reason: "no-such-record", about: [fixture.idOf("only")] });
   });
 
   test("a ruling over a claim record a later claim supersedes is refused no-such-record naming the successor and its slot, whatever it supersedes", async () => {
     const spec = { id: "restated" };
-    const fixture = await musai("retired-claim", [spec]);
+    const fixture = await musai([spec]);
     const retired = fixture.idOf("restated");
-    const brief = await fixture.briefFor(retired);
     const replacement = await supersedeClaim(fixture, spec);
     const live = (
       await runHandler(
         rulingMake,
-        { claim: replacement, verdict: "holds", reason: "on the restated claim", brief },
-        { ...fixture.reader, ...PERSON },
+        { claim: replacement, verdict: "holds", reason: "on the restated claim", ...signedBy(PERSON) },
+        { ...fixture.reader, via: PERSON.via },
       )
     ).minted.find((item) => item.kind === "ruling")!.id as RecordId;
     const before = await fixture.store.tip();
@@ -479,8 +430,8 @@ describe("a ruling superseding another", () => {
     for (const supersedes of [[], [live]]) {
       const refusal = await runHandler(
         rulingMake,
-        { claim: retired, verdict: "fails", reason: "on the retired record", brief, supersedes },
-        { ...fixture.reader, ...PERSON },
+        { claim: retired, verdict: "fails", reason: "on the retired record", supersedes, ...signedBy(PERSON) },
+        { ...fixture.reader, via: PERSON.via },
       ).catch((caught: unknown) => caught);
 
       expect(refusal).toMatchObject({ reason: "no-such-record", about: [retired] });
@@ -491,32 +442,17 @@ describe("a ruling superseding another", () => {
     expect(await fixture.store.tip()).toBe(before);
   });
 
-  test("a bare gate answered under a claim record a later claim supersedes is refused no-such-record naming the successor", async () => {
-    const spec = { id: "gate" };
-    const fixture = await musai("retired-gate", [spec]);
-    const retired = fixture.idOf("gate");
-    const brief = await fixture.briefFor(retired);
-    const replacement = await supersedeClaim(fixture, spec);
-    const before = await fixture.store.tip();
-
-    const refusal = await runHandler(
-      gateAnswer,
-      { pending: retired, brief, choice: "holds", reason: "answered under the retired id" },
-      { ...fixture.reader, ...PERSON },
-    ).catch((caught: unknown) => caught);
-
-    expect(refusal).toMatchObject({ reason: "no-such-record", about: [retired] });
-    expect((refusal as Error).message).toContain(`superseded by ${replacement}`);
-    expect(await fixture.store.tip()).toBe(before);
-  });
-
   test("one correction naming two rulings in either order is one record id, its predecessors written sorted", async () => {
-    const fixture = await musai("two-orders", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const one = await fixture.rule("only", "holds", PERSON);
     const other = await fixture.rule("only", "fails", PERSON);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
-    const plan = { ...fixture.reader, ...PERSON, mode: "plan" as const };
-    const input = { claim: fixture.idOf("only"), verdict: "fails" as const, reason: "settling both", brief };
+    const plan = { ...fixture.reader, via: PERSON.via, mode: "plan" as const };
+    const input = {
+      claim: fixture.idOf("only"),
+      verdict: "fails" as const,
+      reason: "settling both",
+      ...signedBy(PERSON),
+    };
 
     const forward = await runHandler(rulingMake, { ...input, supersedes: [one, other] }, plan);
     const backward = await runHandler(rulingMake, { ...input, supersedes: [other, one] }, plan);
@@ -526,53 +462,39 @@ describe("a ruling superseding another", () => {
     expect((rulingOf(forward).record as RulingRecord).supersedes).toEqual([one, other].sort());
   });
 
-  test("a menu's answer moves in two steps: a fails over the holding member's hold reopens the menu, and another member's answer then holds", async () => {
-    const fixture = await musai("menu-correction", MENU);
-    const answered = (await fixture.answer("a", "file", PERSON)).minted.find((item) => item.kind === "ruling")!
-      .id as RecordId;
-    expect(await fixture.pending()).toEqual([]);
-
-    const direct = await fixture.refusal("b", "holds", PERSON, [], await fixture.briefFor(fixture.idOf("b")));
-    expect(direct).toMatchObject({ reason: "sibling-conflict", about: ["disposition", fixture.slotOf("a")] });
-
-    await fixture.rule("a", "fails", PERSON, [answered]);
-    expect(await fixture.pending()).toHaveLength(1);
-
-    await fixture.answer("b", "comment", PERSON);
-    expect(await fixture.pending()).toEqual([]);
-    const labels = await Promise.all(MENU.map(async (spec) => (await fixture.status(spec.id)).label));
-    expect(labels).toEqual(["fails", "holds", "fails"]);
-  });
-
   test("in plan mode a correction is previewed and nothing is written, and performing it mints the ids it previewed", async () => {
-    const fixture = await musai("plan-mode", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const mistaken = await fixture.rule("only", "holds", PERSON);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
     const input = {
       claim: fixture.idOf("only"),
       verdict: "fails" as const,
       reason: "the correction",
-      brief,
       supersedes: [mistaken],
+      ...signedBy(PERSON),
     };
     const before = await fixture.store.tip();
 
-    const previewed = await runHandler(rulingMake, input, { ...fixture.reader, ...PERSON, mode: "plan" });
+    const previewed = await runHandler(rulingMake, input, { ...fixture.reader, via: PERSON.via, mode: "plan" });
     expect(await fixture.store.tip()).toBe(before);
     expect((await fixture.status("only")).label).toBe("holds");
 
-    const performed = await runHandler(rulingMake, input, { ...fixture.reader, ...PERSON });
+    const performed = await runHandler(rulingMake, input, { ...fixture.reader, via: PERSON.via });
     expect(performed.minted.map((item) => item.id)).toEqual(previewed.minted.map((item) => item.id));
     expect((await fixture.status("only")).label).toBe("fails");
   });
 
   test("a salted ruling previewed mints the ids performing it writes, and still decides its claim", async () => {
-    const fixture = await musai("salted-ruling", [{ id: "only" }]);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
-    const input = { claim: fixture.idOf("only"), verdict: "fails" as const, reason: "ruled salted", brief, salt: true };
+    const fixture = await musai([{ id: "only" }]);
+    const input = {
+      claim: fixture.idOf("only"),
+      verdict: "fails" as const,
+      reason: "ruled salted",
+      salt: true,
+      ...signedBy(PERSON),
+    };
 
-    const previewed = await runHandler(rulingMake, input, { ...fixture.reader, ...PERSON, mode: "plan" });
-    const performed = await runHandler(rulingMake, input, { ...fixture.reader, ...PERSON });
+    const previewed = await runHandler(rulingMake, input, { ...fixture.reader, via: PERSON.via, mode: "plan" });
+    const performed = await runHandler(rulingMake, input, { ...fixture.reader, via: PERSON.via });
     expect(performed.minted.map((item) => item.id)).toEqual(previewed.minted.map((item) => item.id));
     const [ruling, attestation] = performed.minted;
     expect(ruling!.record).toMatchObject({ kind: "ruling", salt: expect.stringMatching(/^[0-9a-f]{64}$/) });
@@ -581,7 +503,7 @@ describe("a ruling superseding another", () => {
   });
 
   test("a fold rebuilt from the log answers the same status for a corrected claim", async () => {
-    const fixture = await musai("rebuilt-fold", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const mistaken = await fixture.rule("only", "holds", PERSON);
     await fixture.rule("only", "fails", PERSON, [mistaken]);
     const folded = await fixture.status("only");
@@ -599,34 +521,36 @@ describe("a ruling superseding another", () => {
   });
 });
 
+/** The person as why names them: the alias allowed-signers lists, then the key. */
+const PERSON_SHOWN = `${PERSON.key!.name} (${PERSON.principal})`;
+
 /** A derivation's hops as label, id, wording and children. */
 function hopsOf(node: DerivationJson): unknown {
   return { label: node.label, id: node.id, decidedBy: node.decidedBy, children: node.children.map(hopsOf) };
 }
 
 describe("why walks from a ruling to the rulings it replaced", () => {
-  test("a corrected claim's derivation reaches the correction, its brief, and the mistaken ruling as a superseded hop naming its verdict and principal", async () => {
-    const fixture = await musai("why-correction", [{ id: "only" }]);
+  test("a corrected claim's derivation reaches the correction, the claim it read, and the mistaken ruling as a superseded hop naming its verdict and principal", async () => {
+    const fixture = await musai([{ id: "only" }]);
     const mistaken = await fixture.rule("only", "holds", PERSON);
-    const brief = await fixture.briefFor(fixture.idOf("only"));
-    const correction = await fixture.rule("only", "fails", PERSON, [mistaken], brief);
+    const correction = await fixture.rule("only", "fails", PERSON, [mistaken]);
 
     const derivation = await fixture.why("only");
 
     const rulingHop = derivation.children[0]!;
     expect(rulingHop).toMatchObject({ label: "ruling", id: correction });
-    expect(rulingHop.children.map((child) => child.id)).toEqual([brief, mistaken]);
-    expect(rulingHop.children[0]!.label).toBe("brief");
+    expect(rulingHop.children.map((child) => child.id)).toEqual([fixture.idOf("only"), mistaken]);
+    expect(rulingHop.children[0]!.label).toBe("claim");
     expect(hopsOf(rulingHop.children[1]!)).toEqual({
       label: "superseded",
       id: mistaken,
-      decidedBy: `holds, person ruling by ${PERSON.principal}`,
+      decidedBy: `holds, person ruling by ${PERSON_SHOWN}`,
       children: [],
     });
   });
 
   test("a chain of two corrections walks down both retired rulings, each beneath the one that replaced it", async () => {
-    const fixture = await musai("why-chain", [{ id: "only" }]);
+    const fixture = await musai([{ id: "only" }]);
     const first = await fixture.rule("only", "holds", PERSON);
     const second = await fixture.rule("only", "fails", PERSON, [first]);
     const third = await fixture.rule("only", "holds", PERSON, [second]);
@@ -634,21 +558,20 @@ describe("why walks from a ruling to the rulings it replaced", () => {
     const rulingHop = (await fixture.why("only")).children[0]!;
 
     expect(rulingHop).toMatchObject({ label: "ruling", id: third });
-    expect(rulingHop.children.map((child) => child.label)).toEqual(["brief", "superseded"]);
+    expect(rulingHop.children.map((child) => child.label)).toEqual(["claim", "superseded"]);
     expect(hopsOf(rulingHop.children[1]!)).toEqual({
       label: "superseded",
       id: second,
-      decidedBy: `fails, person ruling by ${PERSON.principal}`,
+      decidedBy: `fails, person ruling by ${PERSON_SHOWN}`,
       children: [
-        { label: "superseded", id: first, decidedBy: `holds, person ruling by ${PERSON.principal}`, children: [] },
+        { label: "superseded", id: first, decidedBy: `holds, person ruling by ${PERSON_SHOWN}`, children: [] },
       ],
     });
   });
 
   test("a ruling that supersedes nothing derives the tree it derived with no correction in the store", async () => {
-    const fixture = await musai("why-uncorrected", [{ id: "here" }, { id: "there" }]);
-    const brief = await fixture.briefFor(fixture.idOf("here"));
-    await fixture.rule("here", "holds", PERSON, [], brief);
+    const fixture = await musai([{ id: "here" }, { id: "there" }]);
+    await fixture.rule("here", "holds", PERSON, []);
     const uncorrected = await fixture.why("here");
 
     const mistaken = await fixture.rule("there", "holds", PERSON);
@@ -656,11 +579,11 @@ describe("why walks from a ruling to the rulings it replaced", () => {
     const beside = await fixture.why("here");
 
     expect(beside).toEqual(uncorrected);
-    expect(beside.children[0]!.children.map((child) => child.id)).toEqual([brief]);
+    expect(beside.children[0]!.children.map((child) => child.id)).toEqual([fixture.idOf("here")]);
   });
 });
 
-/** A ruling and its attestation put straight into the store, as a writer past the mint could. */
+/** A ruling and its signed attestation put straight into the store, as one past the mint. */
 async function writeRuling(
   fixture: Awaited<ReturnType<typeof musai>>,
   specId: string,
@@ -675,7 +598,7 @@ async function writeRuling(
     over: { claim: fixture.idOf(specId) },
     verdict,
     reason: `${by.principal} writes ${verdict}`,
-    brief: await fixture.briefFor(fixture.idOf(specId)),
+    reads: [fixture.idOf(specId)],
   };
   const [id] = await fixture.store.putMany([{ kind: "ruling", value: ruling }]);
   const attestation = mintAttestation({
@@ -685,8 +608,10 @@ async function writeRuling(
     via: by.via,
     purpose: "made",
     at: now(),
+    trust: await readTrustTip({ gitDir: join(fixture.dir, ".musai") }),
   });
-  await fixture.store.putMany([{ kind: "attestation", value: attestation.record }]);
+  const signature = await signAttestation({ attestation, keyPath: by.key!.keyPath });
+  await fixture.store.putMany([{ kind: "attestation", value: attestation.record, signature }]);
   return id!;
 }
 
@@ -695,22 +620,19 @@ function nodesIn(node: DerivationJson): DerivationJson[] {
 }
 
 describe("a succession the rule does not admit, written past the mint", () => {
-  test("a peer's same-tier succession with a conflicting verdict leaves both rulings live, and status and progress read the claim contested", async () => {
-    const fixture = await musai("peer-fork", [{ id: "only" }], ROLES_WITH_PEER);
+  test("a peer's same-tier succession with a conflicting verdict leaves both rulings live, and status reads the claim contested", async () => {
+    const fixture = await musai([{ id: "only" }], ROLES_WITH_PEER);
     const maintainers = await fixture.rule("only", "holds", MAINTAINER);
     await writeRuling(fixture, "only", "fails", PEER, [maintainers]);
 
     const status = await fixture.status("only");
-    const progress = await runHandler(caseStatus, { case: "peer-fork" }, fixture.reader);
 
     expect(status.label).toBe("open");
     expect(status.reason).toBe("contested-authority");
-    expect(progress.counts).toEqual({ holds: 0, fails: 0, open: 1, notChosen: 0 });
-    expect(progress.done).toBe(false);
   });
 
   test("the mint admits a correction of a name whose succession did not count", async () => {
-    const fixture = await musai("uncounted-then-corrected", [{ id: "only" }], ROLES_WITH_PEER);
+    const fixture = await musai([{ id: "only" }], ROLES_WITH_PEER);
     const maintainers = await fixture.rule("only", "holds", MAINTAINER);
     await writeRuling(fixture, "only", "fails", PEER, [maintainers]);
 
@@ -720,7 +642,7 @@ describe("a succession the rule does not admit, written past the mint", () => {
   });
 
   test("why renders a name whose succession did not count with its tier, unmarked, beneath one that did", async () => {
-    const fixture = await musai("uncounted-in-why", [{ id: "only" }], ROLES_WITH_DELEGATES);
+    const fixture = await musai([{ id: "only" }], ROLES_WITH_DELEGATES);
     const delegated = await fixture.rule("only", "holds", DELEGATE);
     const peers = await writeRuling(fixture, "only", "fails", OTHER_DELEGATE, [delegated]);
     const maintainers = await fixture.rule("only", "fails", MAINTAINER, [peers]);
@@ -735,9 +657,9 @@ describe("a succession the rule does not admit, written past the mint", () => {
   });
 
   test("why walks no name that is not a ruling as a ruling", async () => {
-    const fixture = await musai("named-a-run", [{ id: "only" }], ROLES_WITH_PEER);
-    const run = await fixture.briefFor(fixture.idOf("only"));
-    const ruling = await writeRuling(fixture, "only", "fails", MAINTAINER, [run]);
+    const fixture = await musai([{ id: "only" }], ROLES_WITH_PEER);
+    const [run] = await fixture.store.putMany([{ kind: "run", value: fixtureRunRecord("a run named as a ruling") }]);
+    const ruling = await writeRuling(fixture, "only", "fails", MAINTAINER, [run!]);
 
     const rulingNode = nodesIn(await fixture.why("only")).find((node) => node.id === ruling)!;
 

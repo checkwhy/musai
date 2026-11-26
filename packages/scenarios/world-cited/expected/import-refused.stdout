@@ -1,0 +1,1 @@
+{"about":["musai.world/import"],"code":"invocation","detail":"musai.world/import refused: facts[1] is refused, so nothing of the batch lands: an amount adds to a running sum: --add stands without --value, --multi or --until","reason":"invalid-input"}

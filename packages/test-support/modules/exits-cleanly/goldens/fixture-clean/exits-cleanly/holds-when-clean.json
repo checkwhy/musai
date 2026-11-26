@@ -1,0 +1,50 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "holds",
+    "reason": "the run exited cleanly"
+  },
+  "reads": [
+    "evidence:sha256:e90c1c10fb9644a03c701e1e93ba0a60e7a6f783ec2f1edfead88518885ea3ae"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "request",
+        "needs": [
+          {
+            "kind": "run",
+            "recipe": {
+              "command": [
+                "node",
+                "-e",
+                "process.stdout.write('ok')"
+              ],
+              "workingDirectory": ".",
+              "environment": {},
+              "declared": [],
+              "substrates": [
+                {
+                  "name": "tree",
+                  "uri": "musai:tree"
+                }
+              ],
+              "isolation": "hygiene"
+            }
+          }
+        ]
+      },
+      "reads": []
+    },
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "holds",
+        "reason": "the run exited cleanly"
+      },
+      "reads": [
+        "evidence:sha256:e90c1c10fb9644a03c701e1e93ba0a60e7a6f783ec2f1edfead88518885ea3ae"
+      ]
+    }
+  ]
+}

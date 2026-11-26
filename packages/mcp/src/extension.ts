@@ -44,41 +44,46 @@ export interface McpResources {
 export interface McpExtension {
   readonly tools: readonly McpExtensionTool[];
   readonly resources?: McpResources;
+  /** Handed to the client at initialization, telling a model when to call this server. */
+  readonly instructions?: string;
+  /** Each listed tool's `_meta` by its name, such as a client's hint for finding or loading it. */
+  readonly toolMeta?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
 export interface McpDistribution extends Distribution {
   readonly extensions?: { readonly mcp?: McpExtension };
 }
 
-/** The server must declare the `resources` capability first, or the SDK refuses the handlers;
- * where no workspace stands, none is listed and a read is refused before `read` runs. */
+/** Needs the `resources` capability declared first; `standing` answers the session a read stands
+ * in, and where no workspace stands none is listed and a read is refused. */
 export function registerResourceHandlers(
   server: Server,
   resources: McpResources,
-  session: McpResourceSession,
+  standing: () => Promise<McpResourceSession>,
   guard: ReadGuard,
+  json: boolean,
 ): void {
   server.setRequestHandler(ListResourcesRequestSchema, () =>
-    refusalCrossingAsRpcError(() =>
+    refusalCrossingAsRpcError(json, () =>
       guard(async (makers) => ({ resources: makers === undefined ? [...resources.resources] : [] })),
     ),
   );
 
   server.setRequestHandler(ListResourceTemplatesRequestSchema, () =>
-    refusalCrossingAsRpcError(() =>
+    refusalCrossingAsRpcError(json, () =>
       guard(async (makers) => ({ resourceTemplates: makers === undefined ? [...resources.templates] : [] })),
     ),
   );
 
   server.setRequestHandler(ReadResourceRequestSchema, async (request) =>
     closingWorkspaces(() =>
-      refusalCrossingAsRpcError(() =>
+      refusalCrossingAsRpcError(json, () =>
         guard(async (makers) => {
           const { uri } = request.params;
           if (makers !== undefined) {
-            throw noWorkspaceRefusal("no-such-record", uri, session.context.workspace, makers);
+            throw noWorkspaceRefusal("no-such-record", uri, (await standing()).context.workspace, makers);
           }
-          return resources.read(session, uri);
+          return resources.read(await standing(), uri);
         }),
       ),
     ),

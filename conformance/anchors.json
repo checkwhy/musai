@@ -1,0 +1,292 @@
+{
+  "cases": [
+    {
+      "name": "bound and unchanged",
+      "text": "It reproduces on 6.4.1.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces on 6.4.1.",
+          "digest": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "bound": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "bound, then rewritten",
+      "text": "It reproduces on 6.5.0.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces on 6.5.0.",
+          "digest": "sha256:97d76fa8952724af3582c0811097369ba6aadea6b43750246bbf50b17116ed51",
+          "bound": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "no binding line",
+      "text": "It reproduces.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces.",
+          "digest": "sha256:f239f604d7023ac58985e4109e0197804c5cc6e56d4c58753746bf7756377332",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "no receipts section",
+      "text": "It reproduces.[^b237f71b25a7]\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": null,
+          "sentence": "It reproduces.",
+          "digest": "sha256:f239f604d7023ac58985e4109e0197804c5cc6e56d4c58753746bf7756377332",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "whitespace collapsed and references removed",
+      "text": "Intro.\n\n  It\treproduces[^b237f71b25a7]   on\n6.4.1.[^b237f71b25a7:musai.core/numbers@1:exit code]  \n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n[^b237f71b25a7:musai.core/numbers@1:exit code]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1 -->\n<!-- sentence [^b237f71b25a7:musai.core/numbers@1:exit code] sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces on 6.4.1.",
+          "digest": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "bound": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "checked": true
+        },
+        {
+          "label": "b237f71b25a7:musai.core/numbers@1:exit code",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces on 6.4.1.",
+          "digest": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "bound": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "carriage returns",
+      "text": "It reproduces\r\non 6.4.1.[^b237f71b25a7]\r\n \t\r\nAfter.\r\n\r\n## Receipts\r\n\r\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\r\n<!-- sentence [^b237f71b25a7] sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1 -->\r\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "It reproduces on 6.4.1.",
+          "digest": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "bound": "sha256:b7d91d1885d1911c722b1d162119ae4924cc966773ca9e247cec5b4d671d9cf1",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "one label in two paragraphs",
+      "text": "First.[^b237f71b25a7]\n\nSecond[^b237f71b25a7] and again.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:b5db268cfff94dfb37e735f390c743b0d02f9d2931df106f7869bcb3dd3fdacb -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "First.\nSecond and again.",
+          "digest": "sha256:b5db268cfff94dfb37e735f390c743b0d02f9d2931df106f7869bcb3dd3fdacb",
+          "bound": "sha256:b5db268cfff94dfb37e735f390c743b0d02f9d2931df106f7869bcb3dd3fdacb",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "a label bound twice",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "binding lines read only as written",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n <!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n<!-- Sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "a binding line in the body",
+      "text": "<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n\nOne.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "<!-- sentence sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\nOne.",
+          "digest": "sha256:e0735748f6ec7c6f1b166e1d5cac547a760100aff531afc2efa6b4f63c0a894d",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "trailing blanks after a binding line",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 --> \t\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "decomposed text and spaces that are not blanks",
+      "text": "Café au lait.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:0ccb847eee3ebb0deb29e421f6a8f27b3db9c34fbfe4b4744093b47969abad86 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "Café au lait.",
+          "digest": "sha256:0ccb847eee3ebb0deb29e421f6a8f27b3db9c34fbfe4b4744093b47969abad86",
+          "bound": "sha256:0ccb847eee3ebb0deb29e421f6a8f27b3db9c34fbfe4b4744093b47969abad86",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "a heading after a lone carriage return",
+      "text": "One.[^b237f71b25a7]\r## Receipts\r\r[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\r<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\r",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "a heading after a line separator",
+      "text": "One.[^b237f71b25a7] ## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One. ",
+          "digest": "sha256:a2e35e63bcc1e365b4268e76f6867b25ae559bfdc9e86849a3ff70a438fda7bc",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "a definition after a paragraph separator",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts [^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc \n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "unicode spaces around the heading and a definition",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts　 ﻿\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc \n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "a heading with text after it on its line, then one alone",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts of a kind\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "a next line is no line end",
+      "text": "One.[^b237f71b25a7]## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": null,
+          "sentence": "One.## Receipts",
+          "digest": "sha256:10a145ff43e909cadd56f98a46f37445048a84665cc20d5aaa095cfad9502d62",
+          "bound": null,
+          "checked": false
+        }
+      ]
+    },
+    {
+      "name": "a definition's id on the next line",
+      "text": "One.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]:\nsha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "a definition in the body is no reference",
+      "text": "[^b237f71b25a7]: not a reference\n\nOne.[^b237f71b25a7]\n\n## Receipts\n\n[^b237f71b25a7]: sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc\n<!-- sentence [^b237f71b25a7] sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122 -->\n",
+      "anchors": [
+        {
+          "label": "b237f71b25a7",
+          "fullId": "sha256:b237f71b25a762fb746dd09ba5e79721ae775e9e33675603db5981d59e5558dc",
+          "sentence": "One.",
+          "digest": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "bound": "sha256:70277bfc409b502132d7a48b2a3b386294264b31f7bf024a5fb0cafabb8ac122",
+          "checked": true
+        }
+      ]
+    }
+  ]
+}

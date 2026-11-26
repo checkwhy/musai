@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { RunRecipe } from "@musai/records";
@@ -9,7 +9,14 @@ import { execa } from "execa";
 import { describe, expect, test } from "vitest";
 import { BindingError, readBindings } from "../src/bindings.js";
 import { RunRefusedError } from "../src/hygiene.js";
-import { movedSecretReads, refuseSecretInArgv, scrubOutput, secretObservation, secretReadId } from "../src/secrets.js";
+import {
+  movedSecretReads,
+  refuseSecretInArgv,
+  scrubHostPaths,
+  scrubOutput,
+  secretObservation,
+  secretReadId,
+} from "../src/secrets.js";
 import { performRecipe } from "../src/spawn.js";
 
 const now = fixedClock("2026-01-01T00:00:00.000Z");
@@ -787,4 +794,36 @@ describe("a refusal over the workspace's bindings or key file names the file and
       });
     },
   );
+});
+
+describe("scrubHostPaths: a receipt names no place on the machine that ran it", () => {
+  test("replaces the longest path first, and each real path a link resolves to, counting each name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "musai-scrub-"));
+    try {
+      const run = join(root, "work", "run");
+      await mkdir(run, { recursive: true });
+      const linked = join(root, "linked");
+      await symlink(run, linked);
+
+      const { text, report } = await scrubHostPaths(`at ${run}/a.txt and ${root}/b, again ${run}`, [
+        { name: "tree", path: root },
+        { name: "run", path: linked },
+      ]);
+
+      expect(text).toBe("at [path:run]/a.txt and [path:tree]/b, again [path:run]");
+      expect(report).toEqual([
+        { name: "path:run", count: 2 },
+        { name: "path:tree", count: 1 },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("never replaces the root alone, which every absolute path begins with", async () => {
+    expect(await scrubHostPaths("/usr/bin/env", [{ name: "home", path: "/" }])).toEqual({
+      text: "/usr/bin/env",
+      report: [],
+    });
+  });
 });

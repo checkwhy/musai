@@ -1,0 +1,1 @@
+{"about":["pypi:tinyproject@file:///srv/pypi"],"code":"invocation","detail":"refusing the input pypi:tinyproject@file:///srv/pypi: file:///srv/pypi names a file by an absolute path; name it as file:<path> inside the tree; an input is one of http:, image:, lockfile:, pypi:, ref:, subtree:","reason":"invalid-input"}

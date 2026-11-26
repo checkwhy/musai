@@ -157,15 +157,3 @@ export function scopeAdmits(
 export function conditionReadText(value: ConditionValue): string {
   return typeof value === "string" ? value : new TextDecoder().decode(canonicalBytes(value));
 }
-
-/** The point one dimension holds, for a reader that cannot act on a span; a scope there throws. */
-export function conditionString(conditions: Readonly<Conditions>, key: string): string | undefined {
-  const value = conditions[key];
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    throw new RangeError(`the condition ${key} holds a scope, and this reader needs the single value a point names`);
-  }
-  return value;
-}

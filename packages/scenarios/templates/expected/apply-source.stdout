@@ -1,0 +1,1 @@
+{"coverage":{"fails":0,"holds":0,"items":[{"item":"strings/en.json","label":"open","reason":"no-evidence","short":"<id-36:12>"}],"open":1,"stale":0,"template":"fixture-strings/source"},"expansion":null,"minted":[{"claim":"sha256:<id-37>","item":"strings/en.json","slot":"sha256:<id-36>"}],"unchanged":0,"vanished":[]}

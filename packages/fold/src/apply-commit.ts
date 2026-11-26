@@ -1,22 +1,15 @@
-import type { ArtifactRecord, RunRecord } from "@musai/records";
+import type { RunRecord } from "@musai/records";
 import {
   type EventKind,
   eventKindForRecordKind,
-  isSealedValue,
-  parseReceiptsSection,
+  predecessorsOf,
   type RecordId,
   recordId,
   renderedTextOf,
   renderSelector,
 } from "@musai/records";
 import { type FoldRow, type FoldTable, rowStatementsFor } from "./fold-extension.js";
-import type {
-  ContributedRows,
-  FoldedRecord,
-  FoldInterruptEvent,
-  IndexedWithdrawing,
-  RefusedRecordPath,
-} from "./rows.js";
+import type { ContributedRows, FoldedRecord, FoldInterruptEvent, RefusedRecordPath } from "./rows.js";
 import type { IndexConnection } from "./sqlite-provider.js";
 
 interface FoldedCommit {
@@ -24,9 +17,8 @@ interface FoldedCommit {
   committedAt: string;
 }
 
-/** A deterministic run carries no instant, so it orders by the commit that landed it. */
-function startedAtOf(run: RunRecord, commit: FoldedCommit): string {
-  return ("startedAt" in run.observation ? run.observation.startedAt : undefined) ?? commit.committedAt;
+function startedAtOf(run: RunRecord): string | null {
+  return ("startedAt" in run.observation ? run.observation.startedAt : undefined) ?? null;
 }
 
 export function applyCommit(
@@ -34,8 +26,6 @@ export function applyCommit(
   commit: FoldedCommit,
   added: readonly FoldedRecord[],
   refused: readonly RefusedRecordPath[],
-  withdrawing: readonly IndexedWithdrawing[],
-  replaced: readonly RecordId[],
   contributed: readonly ContributedRows[],
   onStep?: (event: FoldInterruptEvent) => void,
 ): void {
@@ -51,15 +41,6 @@ export function applyCommit(
         "INSERT INTO refusals (commit_sha, path, id, reason) VALUES (?, ?, ?, ?) " +
           "ON CONFLICT(commit_sha, path) DO UPDATE SET id = excluded.id, reason = excluded.reason",
       ).run(commit.sha, refusal.path, refusal.id, refusal.reason);
-    }
-    for (const { id, record, verified } of withdrawing) {
-      db.prepare(
-        "INSERT INTO withdrawing_attestations (id, subject, record_json, verified) VALUES (?, ?, ?, ?) " +
-          "ON CONFLICT(id) DO NOTHING",
-      ).run(id, record.subject, JSON.stringify(record), verified === null ? null : Number(verified));
-    }
-    for (const id of replaced) {
-      db.prepare("INSERT INTO withheld_replacements (id) VALUES (?) ON CONFLICT(id) DO NOTHING").run(id);
     }
     for (const { id, record, position } of added) {
       // A record belongs to the first commit that holds it; a later re-add does not move it.
@@ -84,7 +65,7 @@ export function applyCommit(
             "ON CONFLICT(commit_sha, position) DO NOTHING",
         ).run(commit.sha, position, kind, about, id);
       }
-      for (const predecessor of record.supersedes) {
+      for (const predecessor of predecessorsOf(record)) {
         db.prepare(
           "INSERT INTO succession (predecessor, successor, successor_kind) VALUES (?, ?, ?) " +
             "ON CONFLICT(predecessor, successor) DO NOTHING",
@@ -103,6 +84,18 @@ export function applyCommit(
           record.exclusiveGroup,
           JSON.stringify(record),
         );
+        // A bare-string condition, as every identity dimension is, is a key a claim is found by.
+        db.prepare("DELETE FROM claim_conditions WHERE claim_id = ?").run(id);
+        for (const [name, value] of Object.entries(record.conditions)) {
+          if (typeof value === "string") {
+            db.prepare("INSERT INTO claim_conditions (claim_id, type, name, value) VALUES (?, ?, ?, ?)").run(
+              id,
+              record.type,
+              name,
+              value,
+            );
+          }
+        }
         db.prepare("DELETE FROM evidence_edges WHERE claim_slot = ? AND record_id = ?").run(record.slot, id);
         for (const edge of record.evidence) {
           db.prepare(
@@ -140,39 +133,23 @@ export function applyCommit(
           "INSERT INTO rules (id, contribution, record_json) VALUES (?, ?, ?) " +
             "ON CONFLICT(id) DO UPDATE SET contribution = excluded.contribution, record_json = excluded.record_json",
         ).run(id, record.contribution, JSON.stringify(record));
-      } else if (record.kind === "argument") {
-        db.prepare(
-          "INSERT INTO arguments (id, target, record_json) VALUES (?, ?, ?) " +
-            "ON CONFLICT(id) DO UPDATE SET target = excluded.target, record_json = excluded.record_json",
-        ).run(id, record.target, JSON.stringify(record));
       } else if (record.kind === "run") {
         const recipeIdValue = recordId(record.recipe);
         db.prepare(
           "INSERT INTO receipts (recipe_id, record_id, started_at, record_json) VALUES (?, ?, ?, ?) " +
             "ON CONFLICT(recipe_id, record_id) DO UPDATE SET started_at = excluded.started_at, record_json = excluded.record_json",
-        ).run(recipeIdValue, id, startedAtOf(record, commit), JSON.stringify(record));
+        ).run(recipeIdValue, id, startedAtOf(record), JSON.stringify(record));
         for (const read of record.observation.reads) {
           db.prepare(
             "INSERT INTO reads (reader, key, consumed_json) VALUES (?, ?, ?) " +
               "ON CONFLICT(reader, key) DO UPDATE SET consumed_json = excluded.consumed_json",
           ).run(id, read.key, JSON.stringify(read.consumed));
         }
-      } else if (record.kind === "artifact") {
-        const artifact = record as ArtifactRecord;
+      } else if (record.kind === "reading") {
         db.prepare(
-          "INSERT INTO artifacts (id, case_id, record_json) VALUES (?, ?, ?) " +
-            "ON CONFLICT(id) DO UPDATE SET case_id = excluded.case_id, record_json = excluded.record_json",
-        ).run(id, artifact.case, JSON.stringify(record));
-        db.prepare("DELETE FROM artifact_anchors WHERE artifact_id = ?").run(id);
-        // A sealed artifact's receipts section is ciphertext, so it anchors nothing.
-        const anchored = isSealedValue(artifact.content) ? "" : artifact.content;
-        for (const [label, fullId] of parseReceiptsSection(anchored)) {
-          db.prepare("INSERT INTO artifact_anchors (artifact_id, label, full_id) VALUES (?, ?, ?)").run(
-            id,
-            label,
-            fullId,
-          );
-        }
+          "INSERT INTO readings (id, subject, record_json) VALUES (?, ?, ?) " +
+            "ON CONFLICT(id) DO UPDATE SET subject = excluded.subject, record_json = excluded.record_json",
+        ).run(id, record.subject, JSON.stringify(record));
       } else if (record.kind === "module") {
         for (const entry of record.manifest.contributions) {
           db.prepare(
@@ -183,17 +160,6 @@ export function applyCommit(
               "module_name = excluded.module_name, module_version = excluded.module_version, " +
               "contribution_kind = excluded.contribution_kind, entry_json = excluded.entry_json",
           ).run(id, record.name, record.version, entry.id, entry.version, entry.kind, JSON.stringify(entry));
-        }
-      } else if (record.kind === "case") {
-        db.prepare(
-          "INSERT INTO cases (id, slug, record_json) VALUES (?, ?, ?) " +
-            "ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, record_json = excluded.record_json",
-        ).run(id, record.slug, JSON.stringify(record));
-        db.prepare("DELETE FROM case_claims WHERE case_id = ?").run(id);
-        for (const claimId of record.claims) {
-          db.prepare(
-            "INSERT INTO case_claims (case_id, claim_id) VALUES (?, ?) " + "ON CONFLICT(case_id, claim_id) DO NOTHING",
-          ).run(id, claimId);
         }
       } else if (record.kind === "attestation") {
         db.prepare(

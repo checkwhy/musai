@@ -1,8 +1,6 @@
-import { EVALUATE_COMMAND, rulesNamedBy, type Workspace } from "@musai/api-core";
-import type { RuleVerdict } from "@musai/evaluate";
+import { EVALUATE_COMMAND, type RuleVerdict, rulesNamedBy, type Workspace, withClockRead } from "@musai/api-core";
 import type { IndexDb, IndexedContribution } from "@musai/fold";
 import {
-  type Audience,
   type ClaimRecord,
   type ComputedRecipe,
   type ComputedRunRecord,
@@ -13,20 +11,16 @@ import {
   type RecordId,
   recipeOfReadKey,
   recordId,
-  slotReadKey,
+  type Timestamp,
 } from "@musai/records";
 import { RUNNER_PERFORMER } from "@musai/run";
 import type { HeldWrites } from "@musai/store";
 
 /** An evaluation's recipe: the rule by its module's digest, over the claim at a slot, so every
- * evaluation of one claim by one build of its rule under one clearance shares it. */
-export function evaluationRecipe(
-  contribution: IndexedContribution,
-  slot: string,
-  clearance: Audience | undefined,
-): ComputedRecipe {
+ * evaluation of one claim by one build of its rule shares it. */
+export function evaluationRecipe(contribution: IndexedContribution, slot: string): ComputedRecipe {
   return {
-    command: [EVALUATE_COMMAND, contribution.entry.id, slot, ...(clearance === undefined ? [] : [clearance])],
+    command: [EVALUATE_COMMAND, contribution.entry.id, slot],
     substrates: [
       {
         name: "rule",
@@ -41,15 +35,18 @@ function textOf(value: unknown): string {
   return new TextDecoder().decode(canonicalBytes(value));
 }
 
-/** Mints an evaluation only where the claim's latest read or concluded otherwise, superseding it,
- * in one commit with the receipts its loop `performed`, so no reader sees them land apart. */
+/** Mints an evaluation only where the claim's latest read or concluded otherwise, in one commit
+ * with the receipts its loop `performed` and the `clock` reading a time-bound verdict rests on. */
 export async function mintEvaluation(
   opened: Workspace,
   performed: HeldWrites,
   recipe: ComputedRecipe,
-  reads: readonly ReadEntry[],
+  handed: readonly ReadEntry[],
   verdict: RuleVerdict,
+  clock: Timestamp | null,
 ): Promise<RecordId | null> {
+  const clocked = clock === null ? null : withClockRead(handed, clock);
+  const reads = clocked?.reads ?? handed;
   const observation = {
     output: textOf({ label: verdict.label, reason: verdict.reason }),
     reads: [...reads],
@@ -73,8 +70,11 @@ export async function mintEvaluation(
     recipe,
     observation,
   };
-  const [minted] = await performed.land([{ kind: "run", value: run }]);
-  return minted!;
+  const minted = await performed.land([
+    ...(clocked === null ? [] : [{ kind: "reading" as const, value: clocked.reading }]),
+    { kind: "run", value: run },
+  ]);
+  return minted.at(-1)!;
 }
 
 export interface IndexedEvaluation {
@@ -100,19 +100,18 @@ export function recordedEvaluation(evaluation: IndexedEvaluation): {
   return { verdict: { kind: "verdict", label, reason }, receipts };
 }
 
-/** The evaluation a check is read from as of the records `landed` holds: the latest under
- * `clearance` by its rule's build installed then, what a brief packs and a read answers from. */
+/** The evaluation a check is read from as of the records `landed` holds: the latest by its
+ * rule's build installed then, what a read answers from. */
 export function checkEvaluation(
   index: IndexDb,
   claim: Pick<ClaimRecord, "slot" | "conditions">,
   landed: (id: RecordId) => boolean,
-  clearance: Audience | undefined,
 ): { readonly rule: IndexedContribution; readonly evaluation: IndexedEvaluation } | null {
   const [rule] = rulesNamedBy(index, claim.conditions, landed);
   if (rule === undefined) {
     return null;
   }
-  const recipe = recordId(evaluationRecipe(rule, claim.slot, clearance));
+  const recipe = recordId(evaluationRecipe(rule, claim.slot));
   const latest = index.receiptsByRecipe(recipe).find((receipt) => landed(receipt.recordId));
   return latest === undefined
     ? null
@@ -131,31 +130,11 @@ export function concludedCheck(
   index: IndexDb,
   claim: Pick<ClaimRecord, "slot" | "conditions">,
   landed: (id: RecordId) => boolean,
-  clearance: Audience | undefined,
 ): ConcludedCheck | null {
-  const chosen = checkEvaluation(index, claim, landed, clearance);
+  const chosen = checkEvaluation(index, claim, landed);
   if (chosen === null) {
     return null;
   }
   const { verdict, receipts } = recordedEvaluation(chosen.evaluation);
   return verdict.label === "open" ? null : { rule: chosen.rule.entry.id, verdict: verdict.label, receipts };
-}
-
-/** Whether the check's rule as installed at `landed` has not judged it under `clearance`, where an
- * earlier build of that rule has. */
-export function unevaluatedSinceRebuild(
-  index: IndexDb,
-  claim: Pick<ClaimRecord, "slot" | "conditions">,
-  landed: (id: RecordId) => boolean,
-  clearance: Audience | undefined,
-): boolean {
-  const [rule] = rulesNamedBy(index, claim.conditions, landed);
-  if (rule === undefined || checkEvaluation(index, claim, landed, clearance) !== null) {
-    return false;
-  }
-  const command = textOf(evaluationRecipe(rule, claim.slot, clearance).command);
-  return index.readersOf(slotReadKey(claim.slot)).some(({ reader }) => {
-    const run = landed(reader) ? index.recordById(reader)?.record : undefined;
-    return run?.kind === "run" && run.runKind === "evaluation" && textOf(run.recipe.command) === command;
-  });
 }

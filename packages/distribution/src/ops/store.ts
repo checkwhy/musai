@@ -1,8 +1,8 @@
 import { rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { OperationDescriptor } from "@musai/api-core";
+import { dirname } from "node:path";
+import { type OperationDescriptor, storageOf, writerFor } from "@musai/api-core";
 import { versionString } from "@musai/records";
-import { MUSAI_DIR, ONE_LEVEL_REF_PREFIX, type Relayout, relayoutScope, scopeIndexPath } from "@musai/store";
+import { ONE_LEVEL_REF_PREFIX, type Relayout, scopeIndexPath } from "@musai/store";
 
 export type StoreRelayoutInput = Record<string, never>;
 
@@ -19,7 +19,6 @@ export const storeRelayout: OperationDescriptor<StoreRelayoutInput, Relayout> = 
   },
   effect: "performs",
   authority: null,
-  authorOnly: true,
   plans: true,
   reasons: ["record-corrupted", "head-moved", "invalid-input"],
   documentation:
@@ -37,11 +36,14 @@ export const storeRelayout: OperationDescriptor<StoreRelayoutInput, Relayout> = 
       : `moved ${output.records} record${output.records === 1 ? "" : "s"} two levels deep across ${output.commits} commit${output.commits === 1 ? "" : "s"}`,
   exitCode: () => 0,
   async handler(_input, context) {
-    const gitDir = join(context.workspace, MUSAI_DIR);
-    const relayout = await relayoutScope({ gitDir }, context.scope, { write: context.mode !== "plan" });
+    const storage = storageOf(context);
+    const relayout = await storage.relayout(context.scope, {
+      write: context.mode !== "plan",
+      writer: await writerFor(storage.localDir),
+    });
     if (context.mode !== "plan" && relayout.records > 0) {
       // The fold's cursor names a commit the rewritten history no longer descends from.
-      await rm(dirname(scopeIndexPath(gitDir, context.scope)), { recursive: true, force: true });
+      await rm(dirname(scopeIndexPath(storage.location, context.scope)), { recursive: true, force: true });
     }
     return relayout;
   },

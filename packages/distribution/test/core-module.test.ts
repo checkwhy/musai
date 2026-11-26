@@ -2,9 +2,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readDeclarativeParameters } from "@musai/api-core";
+import { answeringExitsOf, readDeclarativeParameters, runRestartLoop } from "@musai/api-core";
 import { buildModule, runModuleTests } from "@musai/devkit";
-import { runRestartLoop } from "@musai/evaluate";
 import { IndexDb } from "@musai/fold";
 import {
   ENVELOPE_PROTOCOL,
@@ -15,10 +14,12 @@ import {
   kernelPoint,
 } from "@musai/modules";
 import {
+  ANSWERING_EXIT_CEILING,
   type Conditions,
   CURRENT_SCHEMA_VERSIONS,
   type ModuleRecord,
   recordId,
+  SIGNAL_EXIT_BASE,
   validateRecord,
   versionString,
 } from "@musai/records";
@@ -53,12 +54,11 @@ function entryFor(request: Pick<EnvelopeRequest, "contribution" | "id" | "versio
 const PARAMETERS_CONDITION = "musai.core/declarative";
 
 describe("the core module's own suite, driven through the fixture runner", () => {
-  test("every fixture case passes under every host this machine can run a module through, and their replay agrees", async () => {
+  test("every fixture case passes in-process, and its replay agrees", async () => {
     const report = await runModuleTests(MODULE_DIR, { now: FIXED_NOW });
     const unexpected = report.results.filter((result) => result.status === "fail");
     expect(unexpected, JSON.stringify(unexpected, null, 2)).toEqual([]);
     expect(report.ok).toBe(true);
-    // Each fixture runs through every host as a subprocess, which the default budget does not fit.
   }, 60_000);
 });
 
@@ -112,7 +112,7 @@ describe("the derived manifest declares every parser this file contributes", () 
     }
   });
 
-  test("the same manifest names seven slots and three presets, each namespaced under musai.core", async () => {
+  test("the same manifest names five slots, each namespaced under musai.core", async () => {
     const dir = await mkdtemp(join(tmpdir(), "musai-core-module-build-"));
     scratchDirs.push(dir);
     const { gitDir } = await initWorkspace(dir, { now: FIXED_NOW });
@@ -133,23 +133,16 @@ describe("the derived manifest declares every parser this file contributes", () 
     const slots = moduleRecord.manifest.contributions.filter((entry) => entry.kind === "slot");
     expect(slots.map((entry) => entry.id).sort()).toEqual(
       [
-        "musai.core/brief-budget",
         "musai.core/invocation-limits",
         "musai.core/isolation-policy",
         "musai.core/need-concurrency",
         "musai.core/pack-irreversible",
         "musai.core/resolution-age",
-        "musai.core/signing-level",
       ].sort(),
-    );
-
-    const presets = moduleRecord.manifest.contributions.filter((entry) => entry.kind === "preset");
-    expect(presets.map((entry) => entry.id).sort()).toEqual(
-      ["musai.core/bare", "musai.core/ci", "musai.core/interactive"].sort(),
     );
   });
 
-  test("the same manifest names four requirements, each naming its own binary and an install line", async () => {
+  test("the same manifest names six requirements, each naming its own binary and an install line", async () => {
     const dir = await mkdtemp(join(tmpdir(), "musai-core-module-build-"));
     scratchDirs.push(dir);
     const { gitDir } = await initWorkspace(dir, { now: FIXED_NOW });
@@ -171,7 +164,14 @@ describe("the derived manifest declares every parser this file contributes", () 
 
     const requirements = moduleRecord.manifest.contributions.filter((entry) => entry.kind === "requirement");
     expect(requirements.map((entry) => entry.id).sort()).toEqual(
-      ["musai.core/git", "musai.core/ssh-keygen", "musai.core/node", "musai.core/docker"].sort(),
+      [
+        "musai.core/git",
+        "musai.core/ssh-keygen",
+        "musai.core/node",
+        "musai.core/docker",
+        "musai.core/strace",
+        "musai.core/unshare",
+      ].sort(),
     );
     for (const entry of requirements) {
       expect(typeof entry.input.binary).toBe("string");
@@ -362,7 +362,7 @@ describe("what a recipe the kernel could not perform decides", () => {
   });
 });
 
-describe("the declarative rule decides the six kinds it knows inline and asks the kernel to invoke whatever decides any other", () => {
+describe("the declarative rule decides the seven kinds it knows inline and asks the kernel to invoke whatever decides any other", () => {
   /** A kind no module here answers for; to the rule it is only a contribution id. */
   const CONTRIBUTED = "elsewhere.example/approximately";
   const recipe = {
@@ -419,12 +419,33 @@ describe("the declarative rule decides the six kinds it knows inline and asks th
 
   const oneRecipe = { recipes: [{ name: "r", kind: "run", recipe }] };
 
-  test("an expectation of one of the six kinds is decided inline and asks for no invoke", async () => {
+  test("an expectation of one of the seven kinds is decided inline and asks for no invoke", async () => {
     const output = await answer(
       { ...oneRecipe, expectations: [{ kind: "exitCodeIs", recipe: "r", value: 0 }] },
       { evidence: [evidence] },
     );
     expect(output).toEqual({ kind: "verdict", label: "holds", reason: "r's exit code is 0 as expected" });
+  });
+
+  test("an exit above the answering ceiling answers neither the rule nor a receipt's reuse", async () => {
+    const parameters = { ...oneRecipe, expectations: [{ kind: "exitCodeIs", recipe: "r", value: 3 }] };
+    const [answers] = answeringExitsOf(
+      readDeclarativeParameters(PARAMETERS_CONDITION, declarativeConditions(parameters)),
+    ).values();
+    const ruledOn = (exitCode: number) => answer(parameters, { evidence: [{ ...evidence, exitCode }] });
+
+    expect(answers!(ANSWERING_EXIT_CEILING)).toBe(true);
+    expect(await ruledOn(ANSWERING_EXIT_CEILING)).toMatchObject({ kind: "verdict", label: "fails" });
+    expect(answers!(130)).toBe(false);
+    expect(await ruledOn(130)).toMatchObject({
+      label: "open",
+      undecided: true,
+      reason: expect.stringContaining("r was ended by SIGINT (exit 130)"),
+    });
+    expect(await ruledOn(SIGNAL_EXIT_BASE + 9)).toMatchObject({
+      undecided: true,
+      reason: expect.stringContaining(`r was ended by SIGKILL (exit ${SIGNAL_EXIT_BASE + 9})`),
+    });
   });
 
   test("an expectation of any other kind asks for one invoke naming that kind, handed the expectation and the evidence by recipe name", async () => {
@@ -560,7 +581,7 @@ describe("the declarative rule decides the six kinds it knows inline and asks th
     ];
     for (const value of unreadable) {
       const conditions = { [PARAMETERS_CONDITION]: value };
-      expect(readDeclarativeParameters(conditions)).toBeNull();
+      expect(readDeclarativeParameters(PARAMETERS_CONDITION, conditions)).toBeNull();
       expect(await answerTo(conditions, {})).toEqual({
         kind: "error",
         error: {
@@ -575,7 +596,7 @@ describe("the declarative rule decides the six kinds it knows inline and asks th
       ...oneRecipe,
       expectations: [{ kind: "exitCodeIs", recipe: "r", value: 0 }],
     });
-    expect(readDeclarativeParameters(readable)).not.toBeNull();
+    expect(readDeclarativeParameters(PARAMETERS_CONDITION, readable)).not.toBeNull();
     expect(await answerTo(readable, {})).toMatchObject({ kind: "request" });
   });
 });
@@ -680,6 +701,7 @@ describe("a data-only module — a manifest with no bundle — contributes a wor
             output: true,
             documentation:
               "evaluated by musai.core/declarative with a parameter object checking that a run naming only node as its own binary exits cleanly — this manifest carries no bundle, since it has no code of its own",
+            runsOnTree: "when-its-recipes-do",
           },
         ],
         sourceTree: { digest: { gitTree: "b".repeat(40) } },

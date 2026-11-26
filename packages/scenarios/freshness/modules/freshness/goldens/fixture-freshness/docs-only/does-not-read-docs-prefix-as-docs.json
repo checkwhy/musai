@@ -1,0 +1,24 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "fails",
+    "reason": "moved outside docs/: docs-old/notes.md"
+  },
+  "reads": [
+    "dim:under=docs",
+    "evidence:sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "fails",
+        "reason": "moved outside docs/: docs-old/notes.md"
+      },
+      "reads": [
+        "dim:under=docs",
+        "evidence:sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    }
+  ]
+}

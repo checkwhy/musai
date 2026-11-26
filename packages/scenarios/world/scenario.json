@@ -1,0 +1,899 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "day-one",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-1"]
+    },
+    {
+      "id": "dawn-one",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "d1-0600", "--within", "day-1"]
+    },
+    {
+      "id": "dusk-one",
+      "args": [
+        "musai.world",
+        "moment",
+        "--world",
+        "harbour",
+        "--name",
+        "d1-1800",
+        "--within",
+        "day-1",
+        "--after",
+        "d1-0600"
+      ]
+    },
+    {
+      "id": "day-two",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-2", "--after", "day-1"]
+    },
+    {
+      "id": "dawn-two",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "d2-0600", "--within", "day-2"]
+    },
+    {
+      "id": "noon-two",
+      "args": [
+        "musai.world",
+        "moment",
+        "--world",
+        "harbour",
+        "--name",
+        "d2-1200",
+        "--within",
+        "day-2",
+        "--after",
+        "d2-0600"
+      ]
+    },
+    {
+      "id": "storm",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "storm", "--after", "d2-1200"]
+    },
+    {
+      "id": "calm",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "calm", "--after", "d2-1200"]
+    },
+    {
+      "id": "berth-north",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "north",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "crew-pilot",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "crew",
+        "--value",
+        "pilot",
+        "--at",
+        "day-1",
+        "--multi"
+      ]
+    },
+    {
+      "id": "crew-cook",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "crew",
+        "--value",
+        "cook",
+        "--at",
+        "d1-1800",
+        "--multi"
+      ]
+    },
+    {
+      "id": "purse-wages",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "12.50",
+        "--at",
+        "d1-0600",
+        "--note",
+        "wages"
+      ]
+    },
+    {
+      "id": "purse-fare",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "-3",
+        "--at",
+        "d1-1800",
+        "--note",
+        "fare"
+      ]
+    },
+    {
+      "id": "hair-narrator",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "red",
+        "--at",
+        "day-1",
+        "--voice",
+        "narrator",
+        "--source",
+        "1/2"
+      ]
+    },
+    {
+      "id": "hair-tomas",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "auburn",
+        "--at",
+        "day-1",
+        "--voice",
+        "tomas",
+        "--source",
+        "1/3"
+      ]
+    },
+    {
+      "id": "tomas-alive",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "tomas",
+        "--predicate",
+        "alive",
+        "--at",
+        "day-1",
+        "--until",
+        "storm"
+      ]
+    },
+    {
+      "id": "amount-with-value",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "2",
+        "--value",
+        "x",
+        "--at",
+        "day-1"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "amount-inexact",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "1e3",
+        "--at",
+        "day-1"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "at-noon",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "d2-1200"]
+    },
+    {
+      "id": "at-day-one",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-1"]
+    },
+    {
+      "id": "at-storm",
+      "mcp": {
+        "tool": "musai_world_at",
+        "arguments": {
+          "world": "harbour",
+          "at": "storm",
+          "subject": "tomas"
+        }
+      }
+    },
+    {
+      "id": "at-calm",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "calm", "--subject", "tomas"]
+    },
+    {
+      "id": "at-nowhere",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-9"],
+      "exit": 2
+    },
+    {
+      "id": "brief-quay",
+      "args": [
+        "musai.world",
+        "brief",
+        "--world",
+        "harbour",
+        "--at",
+        "d2-1200",
+        "--reads",
+        "ferry",
+        "--reads",
+        "mara/purse"
+      ]
+    },
+    {
+      "id": "check-quay",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--scene",
+        "the-quay",
+        "--at",
+        "d2-1200",
+        "--text",
+        "The ferry lay at the north berth, its pilot asleep at the wheel. Mara counted nine fifty into her palm. Her red hair whipped in the wind. Tomas had drowned, the harbour said, though nobody had seen it. The ferry's name was Gull. Rain came on.",
+        "--states",
+        "{\"sentence\":\"The ferry lay at the north berth, its pilot asleep at the wheel.\",\"subject\":\"ferry\",\"predicate\":\"berth\",\"value\":\"north\"}",
+        "--states",
+        "{\"sentence\":\"The ferry lay at the north berth, its pilot asleep at the wheel.\",\"subject\":\"ferry\",\"predicate\":\"crew\",\"value\":\"pilot\"}",
+        "--states",
+        "{\"sentence\":\"Mara counted nine fifty into her palm.\",\"subject\":\"mara\",\"predicate\":\"purse\",\"value\":\"9.5\",\"actor\":\"mara\"}",
+        "--states",
+        "{\"sentence\":\"Her red hair whipped in the wind.\",\"subject\":\"mara\",\"predicate\":\"hair\",\"value\":\"Red\"}",
+        "--states",
+        "{\"sentence\":\"Tomas had drowned, the harbour said, though nobody had seen it.\",\"subject\":\"tomas\",\"predicate\":\"alive\",\"voice\":\"harbour gossip\",\"denies\":true}",
+        "--states",
+        "{\"sentence\":\"The ferry's name was Gull.\",\"subject\":\"ferry\",\"predicate\":\"name\",\"value\":\"Gull\"}",
+        "--states",
+        "{\"sentence\":\"The ferry was painted blue.\",\"subject\":\"ferry\",\"predicate\":\"paint\",\"value\":\"blue\"}"
+      ]
+    },
+    {
+      "id": "check-squall",
+      "mcp": {
+        "tool": "musai_world_check",
+        "arguments": {
+          "world": "harbour",
+          "scene": "the-squall",
+          "at": "storm",
+          "text": "Tomas hauled the nets alone. \"She's at the south berth,\" he shouted into the wind.",
+          "states": [
+            {
+              "sentence": "Tomas hauled the nets alone.",
+              "subject": "tomas",
+              "predicate": "alive",
+              "implied": true
+            },
+            {
+              "sentence": "\"She's at the south berth,\" he shouted into the wind.",
+              "subject": "ferry",
+              "predicate": "berth",
+              "value": "south",
+              "voice": "tomas"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "check-nothing",
+      "args": ["musai.world", "check", "--world", "harbour", "--at", "d2-1200"],
+      "exit": 2
+    },
+    {
+      "id": "check-fare",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--at",
+        "d1-1800",
+        "--states",
+        "{\"sentence\":\"She paid three for the crossing.\",\"subject\":\"mara\",\"predicate\":\"purse\",\"value\":\"-3\",\"change\":true}",
+        "--states",
+        "{\"sentence\":\"She tipped the pilot seven.\",\"subject\":\"mara\",\"predicate\":\"purse\",\"value\":\"-7\",\"change\":true}"
+      ]
+    },
+    {
+      "id": "land-quay",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-quay",
+        "--at",
+        "d2-1200",
+        "--order",
+        "1/10",
+        "--reads",
+        "ferry",
+        "--reads",
+        "mara/purse",
+        "--source",
+        "manuscript/quay.md",
+        "--as-of",
+        "${brief-quay.data.asOf}",
+        "--states",
+        "{\"sentence\":\"The ferry lay at the north berth, its pilot asleep at the wheel.\",\"subject\":\"ferry\",\"predicate\":\"berth\",\"value\":\"north\"}",
+        "--states",
+        "{\"sentence\":\"Mara counted nine fifty into her palm.\",\"subject\":\"mara\",\"predicate\":\"purse\",\"value\":\"9.5\"}"
+      ]
+    },
+    {
+      "id": "land-squall",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-squall",
+        "--at",
+        "storm",
+        "--order",
+        "1/9",
+        "--reads",
+        "tomas"
+      ]
+    },
+    {
+      "id": "land-calm",
+      "args": ["musai.world", "scene", "--world", "harbour", "--name", "the-calm", "--at", "calm", "--order", "2/1"]
+    },
+    {
+      "id": "stale-none",
+      "args": ["musai.world", "stale", "--world", "harbour"]
+    },
+    {
+      "id": "berth-south",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "south",
+        "--at",
+        "d1-1800"
+      ]
+    },
+    {
+      "id": "purse-bread",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "-1.25",
+        "--at",
+        "d2-0600",
+        "--note",
+        "bread"
+      ]
+    },
+    {
+      "id": "tomas-dies-sooner",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "tomas",
+        "--predicate",
+        "alive",
+        "--at",
+        "day-1",
+        "--until",
+        "d2-0600",
+        "--correct"
+      ]
+    },
+    {
+      "id": "hair-settled",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "red",
+        "--at",
+        "day-1",
+        "--correct"
+      ]
+    },
+    {
+      "id": "stale-after",
+      "args": ["musai.world", "stale", "--world", "harbour"]
+    },
+    {
+      "id": "stale-contradicted",
+      "args": ["musai.world", "stale", "--world", "harbour", "--contradicted"]
+    },
+    {
+      "id": "stale-mcp",
+      "mcp": {
+        "tool": "musai_world_stale",
+        "arguments": {
+          "world": "harbour",
+          "subject": "ferry"
+        }
+      }
+    },
+    {
+      "id": "brief-landed",
+      "args": ["musai.world", "brief", "--world", "harbour", "--scene", "the-quay"]
+    },
+    {
+      "id": "at-after",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "calm"]
+    },
+    {
+      "id": "reland-quay",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-quay",
+        "--at",
+        "d2-1200",
+        "--order",
+        "1/10",
+        "--reads",
+        "ferry",
+        "--reads",
+        "mara/purse",
+        "--source",
+        "manuscript/quay.md",
+        "--as-of",
+        "${brief-landed.data.asOf}"
+      ]
+    },
+    {
+      "id": "stale-relanded",
+      "args": ["musai.world", "stale", "--world", "harbour"]
+    },
+    {
+      "id": "ledger-known",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "tomas",
+        "--predicate",
+        "knows",
+        "--value",
+        "the ledger is forged",
+        "--at",
+        "calm",
+        "--multi"
+      ]
+    },
+    {
+      "id": "check-early",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--at",
+        "d2-1200",
+        "--states",
+        "{\"sentence\":\"Tomas knew the ledger was forged.\",\"subject\":\"tomas\",\"predicate\":\"knows\",\"value\":\"the ledger is forged\"}"
+      ]
+    },
+    {
+      "id": "ferry-look",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "look",
+        "--value",
+        "A squat grey hull with a red stripe along the waterline, never repainted, and a cracked stern lamp",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "ferry-owner",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "owner",
+        "--value",
+        "the harbour board",
+        "--at",
+        "day-1",
+        "--voice",
+        "tomas"
+      ]
+    },
+    {
+      "id": "years-after",
+      "args": [
+        "musai.world",
+        "moment",
+        "--world",
+        "harbour",
+        "--name",
+        "years-after",
+        "--after",
+        "storm",
+        "--after",
+        "calm",
+        "--telling"
+      ]
+    },
+    {
+      "id": "ferry-crossings",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "crossings",
+        "--value",
+        "forty",
+        "--at",
+        "years-after",
+        "--voice",
+        "narrator"
+      ]
+    },
+    {
+      "id": "check-described",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--at",
+        "d2-1200",
+        "--states",
+        "{\"sentence\":\"The red stripe ran along her waterline.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"red stripe along the waterline\"}",
+        "--states",
+        "{\"sentence\":\"A squat grey hull with a blue stripe along the waterline rode the swell.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"A squat grey hull with a blue stripe along the waterline\"}",
+        "--states",
+        "{\"sentence\":\"She was a proud old boat.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"a proud old boat\"}",
+        "--states",
+        "{\"sentence\":\"She had no stern lamp.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"a stern lamp\",\"denies\":true}",
+        "--states",
+        "{\"sentence\":\"She was no proud old boat.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"a proud old boat\",\"denies\":true}",
+        "--states",
+        "{\"sentence\":\"She had been repainted that spring.\",\"subject\":\"ferry\",\"predicate\":\"look\",\"value\":\"repainted\"}",
+        "--states",
+        "{\"sentence\":\"\\\"The Guild owns her,\\\" Tomas said.\",\"subject\":\"ferry\",\"predicate\":\"owner\",\"value\":\"the Guild\",\"voice\":\"tomas\"}",
+        "--states",
+        "{\"sentence\":\"\\\"The Guild owns her,\\\" Mara said.\",\"subject\":\"ferry\",\"predicate\":\"owner\",\"value\":\"the Guild\",\"voice\":\"mara\"}",
+        "--states",
+        "{\"sentence\":\"She would make forty crossings before she was broken up.\",\"subject\":\"ferry\",\"predicate\":\"crossings\",\"value\":\"forty\"}",
+        "--states",
+        "{\"sentence\":\"\\\"She'll make forty crossings,\\\" Mara said.\",\"subject\":\"ferry\",\"predicate\":\"crossings\",\"value\":\"forty\",\"voice\":\"mara\"}"
+      ]
+    },
+    {
+      "id": "check-span",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--from",
+        "day-1",
+        "--at",
+        "d2-1200",
+        "--states",
+        "{\"sentence\":\"The ferry lay at the north berth.\",\"subject\":\"ferry\",\"predicate\":\"berth\",\"value\":\"north\"}",
+        "--states",
+        "{\"sentence\":\"By noon she lay at the north berth.\",\"subject\":\"ferry\",\"predicate\":\"berth\",\"value\":\"north\",\"at\":\"d2-1200\"}"
+      ]
+    },
+    {
+      "id": "check-joined",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--at",
+        "d2-1200",
+        "--states",
+        "{\"sentence\":\"The pilot and the cook were aboard.\",\"subject\":\"ferry\",\"predicate\":\"crew\",\"value\":\"pilot | cook\"}",
+        "--states",
+        "{\"sentence\":\"Nobody was aboard, no pilot and no cook.\",\"subject\":\"ferry\",\"predicate\":\"crew\",\"value\":\"pilot | cook\",\"denies\":true}"
+      ]
+    },
+    {
+      "id": "brief-nothing",
+      "args": ["musai.world", "brief", "--world", "harbour"],
+      "exit": 2
+    },
+    {
+      "id": "brief-unlanded",
+      "args": ["musai.world", "brief", "--world", "harbour", "--scene", "the-wreck"],
+      "exit": 2
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "harbour"]
+    },
+    {
+      "id": "claims-hair",
+      "args": ["lab", "claims", "musai.world/fact@1", "--where", "{\"world\":\"harbour\",\"subject\":\"mara\"}"]
+    },
+    {
+      "id": "moment-after-nothing",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-3", "--after", "day-9"],
+      "exit": 2
+    },
+    {
+      "id": "moment-loop",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-1", "--after", "day-2"],
+      "exit": 2
+    },
+    {
+      "id": "berth-clash",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "west",
+        "--at",
+        "day-1"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "subject-respelt",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "Ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "west",
+        "--at",
+        "day-2"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "fact-nowhere",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "west",
+        "--at",
+        "day-9"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "birthplace-fixed",
+      "args": [
+        "musai.world",
+        "predicate",
+        "--world",
+        "harbour",
+        "--name",
+        "born-in",
+        "--kind",
+        "fixed",
+        "--means",
+        "where the subject was born"
+      ]
+    },
+    {
+      "id": "born-harbour",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "born-in",
+        "--value",
+        "harbour",
+        "--at",
+        "day-1",
+        "--source",
+        "1/1"
+      ]
+    },
+    {
+      "id": "born-elsewhere",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "born-in",
+        "--value",
+        "inland",
+        "--at",
+        "d2-1200"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "drowned-once",
+      "args": ["musai.world", "predicate", "--world", "harbour", "--name", "drowned", "--kind", "once"]
+    },
+    {
+      "id": "drowned-until",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "tomas",
+        "--predicate",
+        "drowned",
+        "--at",
+        "storm",
+        "--until",
+        "calm"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "overview-vocabulary",
+      "args": ["musai.world", "overview", "--world", "harbour"]
+    },
+    {
+      "id": "check-wording",
+      "args": [
+        "musai.world",
+        "check",
+        "--world",
+        "harbour",
+        "--at",
+        "years-after",
+        "--states",
+        "{\"sentence\":\"She made her 40 crossings.\",\"subject\":\"ferry\",\"predicate\":\"crossings\",\"value\":\"40\"}",
+        "--states",
+        "{\"sentence\":\"\\\"The harbour-board owns her,\\\" Tomas said.\",\"subject\":\"ferry\",\"predicate\":\"owner\",\"value\":\"harbour-board\",\"voice\":\"tomas\"}",
+        "--states",
+        "{\"sentence\":\"Mara was born in the harbour where she grew up.\",\"subject\":\"mara\",\"predicate\":\"born-in\",\"value\":\"the harbour where she grew up\"}",
+        "--states",
+        "{\"sentence\":\"The cooks slept below.\",\"subject\":\"ferry\",\"predicate\":\"crew\",\"value\":\"cooks\"}",
+        "--states",
+        "{\"sentence\":\"She made forty-one crossings.\",\"subject\":\"ferry\",\"predicate\":\"crossings\",\"value\":\"41\"}"
+      ]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

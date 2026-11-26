@@ -14,8 +14,8 @@ describe("the tool list a client is handed", () => {
     ).toBe(null);
   });
 
-  test("brief.render projects to the tool name DESIGN.md's own tool list spells", () => {
-    expect(TOOLS.some((tool) => tool.name === "brief_render")).toBe(true);
+  test("check.run projects to the tool name DESIGN.md spells", () => {
+    expect(TOOLS.some((tool) => tool.name === "check_run")).toBe(true);
   });
 
   test("an operation that constrains its output to nothing declares no output schema, rather than a boolean one", () => {

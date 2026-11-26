@@ -1,9 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Audience, Clock, RecordKind } from "@musai/records";
+import type { Clock, RecordKind } from "@musai/records";
 import {
   blobThreshold,
+  byCodeUnit,
   type ClaimTypes,
   canonicalBytes,
   exceedsBlobThreshold,
@@ -31,19 +32,24 @@ import {
   gitCatFile,
   gitCatFileBatch,
   gitCommitTree,
+  gitForEachRef,
   gitHashObjectBatch,
   gitIsAncestor,
   gitLogChanges,
+  gitLogMinting,
   gitLooseObjectCount,
   gitLsTree,
   gitPackWithoutPruning,
   gitRevParse,
   gitSpliceTree,
+  gitUpdateRefCas,
   isAbsentPathError,
   ORDER_TRAILER,
+  SESSION_TRAILER,
   unansweredBatchSpec,
 } from "./git.js";
 import { LOCAL_DIR } from "./init.js";
+import { recordMintedRuns } from "./minted-runs.js";
 import type {
   ChangedPath,
   CommitChanges,
@@ -72,29 +78,77 @@ export class InvalidScopeError extends KernelError {
   }
 }
 
-/** Refuses rather than sanitises, since a rewritten scope name would write into another ref. */
-function assertValidScope(scope: string): void {
-  if (scope.length === 0) {
-    throw new InvalidScopeError(scope, "a scope name must not be empty");
+/** Refuses rather than sanitises, since a rewritten name would write into another ref. */
+function assertValidSegment(name: string, what: "scope" | "writer"): void {
+  if (name.length === 0) {
+    throw new InvalidScopeError(name, `a ${what} name must not be empty`);
   }
-  if (!SCOPE_CHARACTER_PATTERN.test(scope)) {
+  if (!SCOPE_CHARACTER_PATTERN.test(name)) {
     throw new InvalidScopeError(
-      scope,
-      "a scope name may hold only unaccented letters, digits, and the separators '-', '_' and '.'",
+      name,
+      `a ${what} name may hold only unaccented letters, digits, and the separators '-', '_' and '.'`,
     );
   }
-  if (SCOPE_SEPARATOR_CHARACTERS.includes(scope[0]!) || SCOPE_SEPARATOR_CHARACTERS.includes(scope[scope.length - 1]!)) {
-    throw new InvalidScopeError(scope, "a scope name must not begin or end with a separator");
+  if (SCOPE_SEPARATOR_CHARACTERS.includes(name[0]!) || SCOPE_SEPARATOR_CHARACTERS.includes(name[name.length - 1]!)) {
+    throw new InvalidScopeError(name, `a ${what} name must not begin or end with a separator`);
   }
-  if (scope.includes("..")) {
-    throw new InvalidScopeError(scope, "a scope name must not contain a doubled dot");
+  if (name.includes("..")) {
+    throw new InvalidScopeError(name, `a ${what} name must not contain a doubled dot`);
   }
 }
 
-/** The store's only ref-name producer, so validating here covers every path through it. */
+/** Every writer's records in a scope, unioned: local, derived, never shared between machines. */
 export function scopeRefName(scope: string): string {
-  assertValidScope(scope);
+  assertValidSegment(scope, "scope");
   return `refs/heads/scope/${scope}`;
+}
+
+/** Each writer's own refs, the only ones machines exchange, so no two writers swap one ref. */
+export const WRITER_REF_PREFIX = "refs/musai/";
+
+/** Written by `writer` alone, so a push of it is always a fast-forward. */
+export function writerRefName(writer: string, scope: string): string {
+  assertValidSegment(writer, "writer");
+  assertValidSegment(scope, "scope");
+  return `${WRITER_REF_PREFIX}${writer}/${scope}`;
+}
+
+export interface WriterTip {
+  readonly writer: string;
+  readonly scope: string;
+  readonly tip: string;
+}
+
+/** The writer and scope a ref names, or `null` for a ref in no writer's shape. */
+export function writerOfRef(ref: string): { readonly writer: string; readonly scope: string } | null {
+  if (!ref.startsWith(WRITER_REF_PREFIX)) {
+    return null;
+  }
+  const [writer, scope, ...rest] = ref.slice(WRITER_REF_PREFIX.length).split("/");
+  if (writer === undefined || scope === undefined || rest.length > 0) {
+    return null;
+  }
+  try {
+    writerRefName(writer, scope);
+  } catch {
+    return null;
+  }
+  return { writer, scope };
+}
+
+/** Every writer's ref, by writer then scope; a ref under the prefix in no such shape is skipped. */
+export async function listWriterTips(ctx: GitContext): Promise<WriterTip[]> {
+  return (await gitForEachRef(ctx, WRITER_REF_PREFIX))
+    .flatMap(({ ref, sha }) => {
+      const named = writerOfRef(ref);
+      return named === null ? [] : [{ ...named, tip: sha }];
+    })
+    .sort((a, b) => byCodeUnit(a.writer, b.writer) || byCodeUnit(a.scope, b.scope));
+}
+
+/** The writers whose refs hold `scope`, by writer. */
+export async function writersOf(ctx: GitContext, scope: string): Promise<WriterTip[]> {
+  return (await listWriterTips(ctx)).filter((writer) => writer.scope === scope);
 }
 
 export interface MergeOptions {
@@ -122,22 +176,33 @@ export interface StoreOptions {
   /** A cleared reader's fold: a read by an id it does not hold, and this store did not write,
    * answers as if none were written. */
   holds?: (id: RecordId) => boolean;
-  /** A station's clearance, whose derived key salts what it writes in place of the workspace's. */
-  clearance?: Audience;
   /** The configuration its opener read; a store handed none reads it at its first write. */
   config?: WorkspaceConfig;
+  /** Whose ref a write lands on beside the scope's union, asked at the first write; a store handed
+   * none writes the union alone. */
+  writer?: () => Promise<string>;
+  /** The harness session a write is made for, as `<harness>:<id>`, named on its commits. */
+  session?: string;
 }
 
 /** Git's `gc.auto` default: `init` turns git's collection off, so the store packs itself. */
 export const PACK_THRESHOLD = 6700;
 
-function buildCommitMessage(items: readonly { readonly kind: RecordKind }[], ids: RecordId[]): string {
+/** The writer is left out, so two machines writing one record at one instant make one commit. */
+function buildCommitMessage(
+  items: readonly { readonly kind: RecordKind }[],
+  ids: RecordId[],
+  session: string | undefined,
+): string {
   const kinds = [...new Set(items.map((item) => item.kind))].join(", ");
   const subject = `write ${items.length} record${items.length === 1 ? "" : "s"} (${kinds})`;
   const trailers = ["Musai-Event: record.put"];
   const claimIds = ids.filter((_, index) => items[index]!.kind === "claim");
   if (claimIds.length > 0) {
     trailers.push(`Musai-Claim: ${claimIds.join(", ")}`);
+  }
+  if (session !== undefined) {
+    trailers.push(`${SESSION_TRAILER}: ${session}`);
   }
   trailers.push(`${ORDER_TRAILER}: ${ids.join(", ")}`);
   return `${subject}\n\n${trailers.join("\n")}\n`;
@@ -199,13 +264,17 @@ export class Store implements RecordStore, RecordWriter {
   private readonly claimTypes: ClaimTypes;
   private readonly packThreshold: number;
   private readonly holds: (id: RecordId) => boolean;
-  private readonly clearance: Audience | undefined;
   /** Read back before any fold holds them, as an evaluation reads the receipts it mints. */
   private readonly written = new Set<RecordId>();
   private configPromise: Promise<WorkspaceConfig> | null;
   /** The loose objects this store last counted, plus every object it could have written since;
    * `null` until it counts. */
   private looseBound: number | null = null;
+  private readonly writerOf: (() => Promise<string>) | undefined;
+  private readonly session: string | undefined;
+  private writerPromise: Promise<string> | null = null;
+  /** Writer tips the union already reaches, so a read past the first asks git nothing new. */
+  private readonly reached = new Set<string>();
 
   constructor(options: StoreOptions) {
     this.ctx = options.ctx;
@@ -214,8 +283,14 @@ export class Store implements RecordStore, RecordWriter {
     this.claimTypes = options.claimTypes ?? NO_CLAIM_TYPES;
     this.packThreshold = options.packThreshold ?? PACK_THRESHOLD;
     this.holds = options.holds ?? (() => true);
-    this.clearance = options.clearance;
     this.configPromise = options.config === undefined ? null : Promise.resolve(options.config);
+    this.writerOf = options.writer;
+    this.session = options.session;
+  }
+
+  /** The workspace's git directory, whose `local/` holds this machine's keys. */
+  get gitDir(): string {
+    return this.ctx.gitDir;
   }
 
   private get refName(): string {
@@ -230,13 +305,101 @@ export class Store implements RecordStore, RecordWriter {
     return this.configPromise;
   }
 
-  /** The record salted as its writer salts it: under its clearance's key where it has one. */
+  /** The record salted under the workspace key. */
   salted(record: MusaiRecord): Promise<MusaiRecord> {
-    return salted(join(this.ctx.gitDir, LOCAL_DIR), record, { now: this.now, clearance: this.clearance });
+    return salted(join(this.ctx.gitDir, LOCAL_DIR), record, { now: this.now });
   }
 
+  /** The harness session each record of the scope was minted for, as the commit writing it says. */
+  async minting(): Promise<ReadonlyMap<RecordId, string>> {
+    const tip = await this.tip();
+    return tip === null ? new Map() : gitLogMinting(this.ctx, tip);
+  }
+
+  /** The union's tip, once it holds every writer's: a writer it does not yet reach is merged in. */
   async tip(): Promise<string | null> {
-    return gitRevParse(this.ctx, this.refName);
+    for (;;) {
+      const union = await gitRevParse(this.ctx, this.refName);
+      const behind = await this.writersBeyond(union);
+      if (behind.length === 0) {
+        return union;
+      }
+      const merged = await this.unionWith(union, behind);
+      if (await gitUpdateRefCas(this.ctx, this.refName, merged, union)) {
+        return merged;
+      }
+    }
+  }
+
+  /** The writers of this scope whose tip `union` does not reach. */
+  private async writersBeyond(union: string | null): Promise<WriterTip[]> {
+    const beyond: WriterTip[] = [];
+    for (const writer of await writersOf(this.ctx, this.scope)) {
+      if (writer.tip === union || this.reached.has(writer.tip)) {
+        continue;
+      }
+      if (union !== null && (await gitIsAncestor(this.ctx, writer.tip, union))) {
+        this.reached.add(writer.tip);
+        continue;
+      }
+      beyond.push(writer);
+    }
+    return beyond;
+  }
+
+  /** A fast-forward where one history holds the other, else a commit whose parents are both and
+   * whose tree is their union, which a path that is an id makes free of conflict. */
+  private async unionWith(tip: string | null, writers: readonly WriterTip[]): Promise<string> {
+    let union = tip;
+    for (const { writer, tip: theirs } of writers) {
+      if (union === null || (await gitIsAncestor(this.ctx, union, theirs))) {
+        union = theirs;
+        continue;
+      }
+      if (await gitIsAncestor(this.ctx, theirs, union)) {
+        continue;
+      }
+      const files = await scopeDifference(this.ctx, theirs, union);
+      const { sha } = await gitSpliceTree(this.ctx, union, files);
+      const message =
+        `merge writer ${writer}'s records into scope ${this.scope}\n\n` +
+        `Musai-Event: record.union\nMusai-Source: ${writer} ${theirs}\n`;
+      union = await gitCommitTree(this.ctx, sha, [union, theirs], message, this.now);
+    }
+    // The caller hands at least one writer, so the union names a commit.
+    return union as string;
+  }
+
+  /** This store's writer, named once, so every write of one store lands on one writer's ref. */
+  private writer(): Promise<string> | null {
+    if (this.writerOf === undefined) {
+      return null;
+    }
+    this.writerPromise ??= this.writerOf().then((writer) => {
+      writerRefName(writer, this.scope);
+      return writer;
+    });
+    return this.writerPromise;
+  }
+
+  /** Moves the writer's ref to `commit` unless it already holds it; a ref another process of the
+   * same writer moved past `commit` stays where it is, so a ref only ever moves forward. */
+  private async advanceWriter(commit: string): Promise<void> {
+    const named = this.writer();
+    if (named === null) {
+      return;
+    }
+    const ref = writerRefName(await named, this.scope);
+    for (;;) {
+      const held = await gitRevParse(this.ctx, ref);
+      if (held === commit || (held !== null && (await gitIsAncestor(this.ctx, commit, held)))) {
+        return;
+      }
+      if (await gitUpdateRefCas(this.ctx, ref, commit, held)) {
+        this.reached.add(commit);
+        return;
+      }
+    }
   }
 
   async descends(from: string, to: string): Promise<boolean> {
@@ -254,7 +417,7 @@ export class Store implements RecordStore, RecordWriter {
 
   /** One object write, one tree, one commit and one compare-and-swap for the whole batch. */
   async putMany(items: readonly PutItem[], hooks: CasRetryHooks = {}): Promise<RecordId[]> {
-    return this.writeBatch(items, (tmpDir) => this.stage(items, tmpDir), hooks);
+    return this.writeBatch(items, (tmpDir) => this.stage(items, tmpDir), hooks, true);
   }
 
   /** Writes held back from the scope, each minted and readable at once, until `land` writes them
@@ -281,13 +444,14 @@ export class Store implements RecordStore, RecordWriter {
 
   /** Records arriving whole keep their bytes, so each keeps the version and id it was minted at. */
   async placeMany(items: readonly PlacedItem[], hooks: CasRetryHooks = {}): Promise<RecordId[]> {
-    return this.writeBatch(items, (tmpDir) => this.placed(items, tmpDir), hooks);
+    return this.writeBatch(items, (tmpDir) => this.placed(items, tmpDir), hooks, false);
   }
 
   private async writeBatch(
     items: readonly { readonly kind: RecordKind }[],
     staged: (tmpDir: string) => Promise<{ readonly ids: RecordId[]; readonly files: ScopeFile[] }>,
     hooks: CasRetryHooks,
+    minted: boolean,
   ): Promise<RecordId[]> {
     if (items.length === 0) {
       return [];
@@ -299,10 +463,19 @@ export class Store implements RecordStore, RecordWriter {
     const tmpDir = await mkdtemp(join(tmpdir(), "musai-put-"));
     try {
       const { ids, files } = await staged(tmpDir);
-      const message = buildCommitMessage(items, ids);
-      await this.swapRef(async (tip) => ({ commitSha: await this.splice(tip, files, message), value: ids }), hooks);
+      const message = buildCommitMessage(items, ids, minted ? this.session : undefined);
+      await this.writer();
+      await this.tip();
+      const landed = await this.swapRef(async (tip) => {
+        const commitSha = await this.splice(tip, files, message);
+        return { commitSha, value: commitSha };
+      }, hooks);
+      await this.advanceWriter(landed);
       for (const id of ids) {
         this.written.add(id);
+      }
+      if (minted) {
+        await this.recordRuns(items, ids);
       }
       await this.packPastThreshold();
       return ids;
@@ -311,10 +484,17 @@ export class Store implements RecordStore, RecordWriter {
     }
   }
 
+  private recordRuns(items: readonly { readonly kind: RecordKind }[], ids: readonly RecordId[]): Promise<void> {
+    const runs = items.flatMap((item, at) => (item.kind === "run" ? [ids[at]!] : []));
+    return recordMintedRuns(join(this.ctx.gitDir, LOCAL_DIR), runs);
+  }
+
   /** Every record and file `source` holds and this scope lacks, or the chosen records with the
    * attestations over them, in one commit whose only parent is this scope's tip. */
   async mergeFrom(source: string, options: MergeOptions = {}, hooks: CasRetryHooks = {}): Promise<MergeResult> {
-    const sourceTip = await gitRevParse(this.ctx, scopeRefName(source));
+    const sourceTip = await this.unionTipOf(source);
+    await this.writer();
+    await this.tip();
     const tmpDir = await mkdtemp(join(tmpdir(), "musai-merge-"));
     try {
       const staged = options.with === undefined ? { ids: [], files: [] } : await this.stage(options.with, tmpDir);
@@ -333,6 +513,10 @@ export class Store implements RecordStore, RecordWriter {
         const commitSha = files.length === 0 && tip !== null ? tip : await this.splice(tip, files, message);
         return { commitSha, value: { commit: commitSha === tip ? null : commitSha, merged, put: staged.ids } };
       }, hooks);
+      if (result.commit !== null) {
+        await this.advanceWriter(result.commit);
+      }
+      await this.recordRuns(options.with ?? [], staged.ids);
       await this.packPastThreshold();
       return result;
     } finally {
@@ -342,9 +526,14 @@ export class Store implements RecordStore, RecordWriter {
 
   /** The records `mergeFrom` would carry from `source` at this scope's tip, writing nothing. */
   async mergePreview(source: string, ids?: readonly RecordId[]): Promise<RecordId[]> {
-    const sourceTip = await gitRevParse(this.ctx, scopeRefName(source));
+    const sourceTip = await this.unionTipOf(source);
     const landing = await this.landing(source, sourceTip, await this.tip(), ids, []);
     return landing.filter((file) => !isSidecarPath(file.path)).map((file) => idFromPath(file.path));
+  }
+
+  /** Another scope's union as it stands once its writers are merged in. */
+  private unionTipOf(scope: string): Promise<string | null> {
+    return new Store({ ctx: this.ctx, scope, now: this.now }).tip();
   }
 
   /** The merged ids in the order the source's commits past `tip` wrote them. */

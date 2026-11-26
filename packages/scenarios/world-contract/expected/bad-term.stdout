@@ -1,0 +1,1 @@
+{"about":["musai.world/scene"],"code":"invocation","detail":"musai.world/scene refused: --before reads subject/predicate[=value], or knower:subject/predicate[=value], not \"wren in Saltmarsh\"","reason":"invalid-input"}

@@ -2,15 +2,16 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOperationError, type OperationContext, openWorkspace } from "@musai/api-core";
+import { type OperationContext, OperationError, openWorkspace } from "@musai/api-core";
 import { buildModule } from "@musai/devkit";
 import { IndexDb } from "@musai/fold";
 import { appendCall, type CallLogRequest, type CallLogResponse, callTool, openCallLog } from "@musai/mcp";
 import { initWorkspace, LOCAL_DIR, listKeys, MUSAI_DIR, mintKeyFile, Store } from "@musai/store";
-import { blobStoreOf, fixedClock } from "@musai/test-support";
+import { blobStoreOf, fixedClock, placeWorkspaceKey } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { MUSAI } from "../../src/musai.js";
 import { repoGitDir } from "../repo-git-dir.js";
+import { vouchForModules } from "../vouch.js";
 
 const GREETER_FIXTURE_DIR = fileURLToPath(new URL("./fixtures/greeter", import.meta.url));
 const KNOWN_SECRET_VALUE = "definitely-not-supposed-to-leak-mcp-call-log";
@@ -192,7 +193,7 @@ describe("appendCall", () => {
 
   test("nothing here writes to the record store, and no stored record's bytes name the log's own path", async () => {
     using opened = await openWorkspace({ workspace, scope: "default", now });
-    const before = await opened.store.list("case");
+    const before = await opened.store.list("claim");
 
     const log = await openCallLog(workspace);
     await appendCall(
@@ -203,7 +204,7 @@ describe("appendCall", () => {
     );
 
     using reopened = await openWorkspace({ workspace, scope: "default", now });
-    const after = await reopened.store.list("case");
+    const after = await reopened.store.list("claim");
     expect(after).toEqual(before);
 
     for (const id of await reopened.store.list("module")) {
@@ -219,10 +220,11 @@ describe("a real, genuinely esbuild-bundled contribution call, logged through ca
 
   beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-call-log-real-"));
-    await initWorkspace(workspace, { now });
+    const { gitDir } = await initWorkspace(workspace, { now });
+    const key = await placeWorkspaceKey(gitDir, now);
     context = { workspace, scope: "default", now };
     const sourceGitDir = await repoGitDir();
-    const store = new Store({ ctx: { gitDir: join(workspace, MUSAI_DIR) }, scope: "default", now });
+    const store = new Store({ ctx: { gitDir }, scope: "default", now });
     using index = new IndexDb(":memory:");
     await index.fold(store);
     await buildModule(GREETER_FIXTURE_DIR, store, {
@@ -231,6 +233,7 @@ describe("a real, genuinely esbuild-bundled contribution call, logged through ca
       sourceGitDir,
       now,
     });
+    await vouchForModules(store, key, now());
   }, 30_000);
 
   afterEach(async () => {
@@ -256,7 +259,7 @@ describe("a real, genuinely esbuild-bundled contribution call, logged through ca
     const error = await callTool(MUSAI, context, "greeter_greets", {}, async () => log).catch(
       (caught: unknown) => caught,
     );
-    expect(isOperationError(error)).toBe(true);
+    expect(error instanceof OperationError).toBe(true);
 
     const [line] = await readLoggedLines(log.path);
     expect(line!.response.ok).toBe(false);

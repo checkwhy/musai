@@ -4,10 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Read at run time from beside the bundle, as each workspace package reads its own. */
-const COPIED = [
-  ["node_modules/@musai/distribution/dist/artefacts", "dist/artefacts"],
-  ["node_modules/@musai/devkit/dist/templates", "dist/templates"],
-];
+const COPIED = [["node_modules/@musai/distribution/dist/artefacts", "dist/artefacts"]];
 
 /** Workspace-only fields: the bundle depends on its bundler alone, an install runs no script of
  * ours, and only the staged directory, which `pnpm pack` and `pnpm publish` read, is published. */

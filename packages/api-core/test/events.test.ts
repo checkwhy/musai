@@ -2,11 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENVELOPE_PROTOCOL } from "@musai/modules";
-import { type CaseRecord, CURRENT_SCHEMA_VERSIONS, type ModuleRecord, recordId, versionString } from "@musai/records";
+import { CURRENT_SCHEMA_VERSIONS, type ModuleRecord, type RulingRecord, recordId, versionString } from "@musai/records";
 import { type GitContext, initWorkspace, type PutItem, Store } from "@musai/store";
-import { fixedClock } from "@musai/test-support";
+import { FIXTURE_CORE, fixedClock } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { isOperationError } from "../src/errors.js";
+import { OperationError } from "../src/errors.js";
 import { type Event, eventsSince } from "../src/events.js";
 import { openWorkspace } from "../src/open-workspace.js";
 
@@ -37,32 +37,25 @@ function moduleItem(name: string, version: string): PutItem {
   return { kind: "module", value: moduleRecord };
 }
 
-function caseItem(slug: string): PutItem {
-  const caseRecord: CaseRecord = {
-    kind: "case",
+function rulingItem(reason: string): PutItem {
+  const ruling: RulingRecord = {
+    kind: "ruling",
     supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug,
-    claims: [],
-    preset: {
-      module: "musai.core",
-      contribution: "musai.core/bare",
-      moduleRecord: recordId({ marker: "events-test" }),
-    },
-    projectCommit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-    overrides: {},
-    evaluatorVersion: versionString("1"),
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.ruling,
+    over: { claim: recordId({ marker: "events-test" }) },
+    verdict: "holds",
+    reason,
+    reads: [],
   };
-  return { kind: "case", value: caseRecord };
+  return { kind: "ruling", value: ruling };
 }
 
 async function installFixtureModule(store: Store, name: string, version: string): Promise<void> {
   await store.putMany([moduleItem(name, version)]);
 }
 
-async function bookEmptyCase(store: Store, slug: string): Promise<void> {
-  await store.putMany([caseItem(slug)]);
+async function ruleOnNothingInstalled(store: Store, reason: string): Promise<void> {
+  await store.putMany([rulingItem(reason)]);
 }
 
 function isModuleEvent(event: Event): boolean {
@@ -71,7 +64,7 @@ function isModuleEvent(event: Event): boolean {
 
 async function refusalOf(pending: Promise<unknown>): Promise<{ reason: string }> {
   const error = await pending.catch((caught: unknown) => caught);
-  expect(isOperationError(error)).toBe(true);
+  expect(error instanceof OperationError).toBe(true);
   return error as { reason: string };
 }
 
@@ -93,7 +86,7 @@ describe("eventsSince", () => {
   }
 
   test("a workspace with no commits at all returns no events and the empty cursor, and reading from that cursor answers the same", async () => {
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const first = await eventsSince(opened);
     const second = await eventsSince(opened, first.cursor);
     expect(first).toEqual({ events: [], cursor: "" });
@@ -102,10 +95,10 @@ describe("eventsSince", () => {
 
   test("an install produces exactly one module event, whatever else the scope holds", async () => {
     const store = storeAt();
-    await bookEmptyCase(store, "unrelated-case");
+    await ruleOnNothingInstalled(store, "an unrelated ruling");
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const moduleEvents = (await eventsSince(opened)).events.filter(isModuleEvent);
     expect(moduleEvents).toEqual([{ kind: "module.installed", at: moduleEvents[0]!.at, about: "pack" }]);
   });
@@ -114,7 +107,7 @@ describe("eventsSince", () => {
     const store = storeAt();
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const first = await eventsSince(opened);
     expect(first.events).toHaveLength(1);
 
@@ -127,7 +120,7 @@ describe("eventsSince", () => {
     await installFixtureModule(store, "pack", "1");
     await installFixtureModule(store, "pack", "2");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const result = await eventsSince(opened);
     expect(result.events.map((event) => event.kind)).toEqual(["module.installed", "pin.changed"]);
     expect(result.events.every((event) => event.about === "pack")).toBe(true);
@@ -137,11 +130,11 @@ describe("eventsSince", () => {
     const store = storeAt();
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const afterInstall = await eventsSince(opened);
 
     await installFixtureModule(store, "pack", "2");
-    using reopened = await openWorkspace({ workspace, scope, now });
+    using reopened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const afterPin = await eventsSince(reopened, afterInstall.cursor);
     expect(afterPin.events).toEqual([{ kind: "pin.changed", at: afterPin.events[0]!.at, about: "pack" }]);
   });
@@ -150,7 +143,7 @@ describe("eventsSince", () => {
     const store = storeAt();
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const unheld = "0".repeat(40);
     expect((await refusalOf(eventsSince(opened, unheld))).reason).toBe("stale");
     expect((await refusalOf(eventsSince(opened, `${unheld}:0`))).reason).toBe("stale");
@@ -160,7 +153,7 @@ describe("eventsSince", () => {
     const store = storeAt();
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const { cursor } = await eventsSince(opened);
     for (const unparseable of [
       "not-a-cursor",
@@ -178,10 +171,10 @@ describe("eventsSince", () => {
 
   test("reading from the empty cursor answers exactly what reading with no cursor answers", async () => {
     const store = storeAt();
-    await store.putMany([caseItem("first"), moduleItem("pack", "1")]);
+    await store.putMany([rulingItem("first"), moduleItem("pack", "1")]);
     await installFixtureModule(store, "pack", "2");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const withNone = await eventsSince(opened);
     expect(withNone.events).toHaveLength(3);
     expect(await eventsSince(opened, "")).toEqual(withNone);
@@ -189,13 +182,13 @@ describe("eventsSince", () => {
 
   test("a bare commit sha reads on from the end of that commit", async () => {
     const store = storeAt();
-    await store.putMany([caseItem("first"), moduleItem("pack", "1")]);
-    using opened = await openWorkspace({ workspace, scope, now });
+    await store.putMany([rulingItem("first"), moduleItem("pack", "1")]);
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const first = await eventsSince(opened);
     expect(first.events.map((event) => event.at)).toEqual([first.cursor, first.cursor]);
 
     await installFixtureModule(store, "pack", "2");
-    using reopened = await openWorkspace({ workspace, scope, now });
+    using reopened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const all = await eventsSince(reopened);
     expect(all.events).toHaveLength(3);
     expect(await eventsSince(reopened, first.cursor)).toEqual({ events: all.events.slice(2), cursor: all.cursor });
@@ -203,10 +196,10 @@ describe("eventsSince", () => {
 
   test("a commit sha with a position reads on from after that position within the commit", async () => {
     const store = storeAt();
-    await store.putMany([caseItem("first"), moduleItem("pack", "1")]);
+    await store.putMany([rulingItem("first"), moduleItem("pack", "1")]);
     await installFixtureModule(store, "pack", "2");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const all = await eventsSince(opened);
     const commit = all.events[0]!.at;
     expect(await eventsSince(opened, `${commit}:0`)).toEqual({ events: all.events.slice(1), cursor: all.cursor });
@@ -214,10 +207,10 @@ describe("eventsSince", () => {
 
   test("a position at or past the commit's last answers the same rows as the bare commit sha", async () => {
     const store = storeAt();
-    await store.putMany([caseItem("first"), moduleItem("pack", "1")]);
+    await store.putMany([rulingItem("first"), moduleItem("pack", "1")]);
     await installFixtureModule(store, "pack", "2");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const commit = (await eventsSince(opened)).events[0]!.at;
     const bare = await eventsSince(opened, commit);
     expect(bare.events).toHaveLength(1);
@@ -230,7 +223,7 @@ describe("eventsSince", () => {
     const store = storeAt();
     await installFixtureModule(store, "pack", "1");
 
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: FIXTURE_CORE, workspace, scope, now });
     const first = await eventsSince(opened);
     const second = await eventsSince(opened);
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));

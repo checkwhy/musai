@@ -1,0 +1,1 @@
+{"about":["musai.world/moment"],"code":"invocation","detail":"musai.world/moment refused: day-1 cannot come after day-2, which comes after it","reason":"invalid-input"}

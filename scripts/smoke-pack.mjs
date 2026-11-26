@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ const SHIMS = new Set(["pnpm", "npm", "musai"]);
 const STEP_TIMEOUT_MS = 180_000;
 const STATEMENT = "the greeting says hello";
 const MODULE_DIR = join("rules", "greeting");
+const MODULE_SOURCE = join(root, "packages", "test-support", "modules", "exits-cleanly");
 /** How this machine reaches the registry, its proxy and its extra CAs, passed to the stranger. */
 const NETWORK = [
   "HTTPS_PROXY",
@@ -125,11 +126,6 @@ function smoke(scratch) {
   const tarball = pack(scratch);
   inspect(tarball);
 
-  const bin = join(scratch, "bin");
-  run("go", ["build", "-o", join(bin, windows ? "musai-verify.exe" : "musai-verify"), "./cmd/musai-verify"], {
-    cwd: join(root, "verify"),
-  });
-
   const home = join(scratch, "home");
   const install = join(scratch, "install");
   const project = join(scratch, "project");
@@ -142,13 +138,9 @@ function smoke(scratch) {
   // A stranger's machine: a home of its own, and the registry only for the package's dependency.
   const env = {
     ...Object.fromEntries(passed.map((name) => [name, process.env[name]])),
-    PATH: [
-      join(install, "node_modules", ".bin"),
-      bin,
-      dirname(process.execPath),
-      locate("git"),
-      locate("ssh-keygen"),
-    ].join(delimiter),
+    PATH: [join(install, "node_modules", ".bin"), dirname(process.execPath), locate("git"), locate("ssh-keygen")].join(
+      delimiter,
+    ),
     HOME: home,
     USERPROFILE: home,
     GIT_CONFIG_NOSYSTEM: "1",
@@ -189,11 +181,9 @@ function smoke(scratch) {
   }
   expectOutput(stranger("musai", ["status", checked.short]), /holds/, "musai status");
   expectOutput(stranger("musai", ["why", checked.short]), /node check\.js · exit 0/, "musai why");
-  const bundle = join(scratch, "bundle.tar.gz");
-  stranger("musai", ["export", checked.short, "--to", "public", "--out", bundle, "--key", key]);
-  expectOutput(stranger("musai-verify", ["verify", bundle]), / 0 errors/, "musai-verify verify");
+  expectOutput(stranger("musai", ["script", checked.short]), /node check\.js/, "musai script");
 
-  stranger("musai", ["lab", "module", "new", MODULE_DIR]);
+  cpSync(MODULE_SOURCE, join(project, MODULE_DIR), { recursive: true });
   const built = JSON.parse(stranger("musai", ["lab", "module", "build", MODULE_DIR, "--json"]).stdout);
   const clone = join(scratch, "clone");
   mkdirSync(clone);
@@ -201,8 +191,8 @@ function smoke(scratch) {
   /** @param {string[]} args */
   const fromClone = (args) => run(process.execPath, [cli, ...args], { cwd: clone, env });
   run("git", ["init", "--quiet", "--initial-branch", "main"], { cwd: clone, env });
-  fromClone(["init"]);
-  fromClone(["lab", "module", "new", MODULE_DIR]);
+  fromClone(["init", "."]);
+  cpSync(MODULE_SOURCE, join(clone, MODULE_DIR), { recursive: true });
   const cloned = JSON.parse(fromClone(["lab", "module", "build", MODULE_DIR, "--json"]).stdout);
   if (cloned.bundleId !== built.bundleId) {
     fail(`a module built from npm bundles to ${built.bundleId}, and from the clone to ${cloned.bundleId}`);
@@ -219,9 +209,7 @@ const started = Date.now();
 try {
   smoke(scratch);
   const seconds = Math.round((Date.now() - started) / 1000);
-  process.stdout.write(
-    `smoke-pack: packed, installed, checked, exported, verified and built a module in ${seconds}s\n`,
-  );
+  process.stdout.write(`smoke-pack: packed, installed, checked and built a module in ${seconds}s\n`);
 } catch (error) {
   process.stderr.write(`smoke-pack: ${error instanceof SmokeFailure ? error.message : error}\n`);
   process.exitCode = 1;

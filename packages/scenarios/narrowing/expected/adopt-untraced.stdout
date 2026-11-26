@@ -1,0 +1,1 @@
+[{"type":"text","text":"{\"about\":[\"sha256:<id-1>\"],\"detail\":\"refusing to narrow <id-2:12>: nothing traced what its run reads, and a narrowing rests on what it read; run musai lab trace <id-2:12>\",\"reason\":\"no-evidence\"}"}]

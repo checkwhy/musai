@@ -1,0 +1,89 @@
+{
+  "steps": [
+    {
+      "id": "book-1",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/book",
+        "message": "the first draft"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "unnamed",
+      "args": ["scribe", "tale.md", "--size", "200", "--trace"],
+      "exit": 2
+    },
+    {
+      "id": "first-brief",
+      "args": ["scribe", "tale.md", "--size", "200", "--model", "scribe-model-1"]
+    },
+    {
+      "id": "driven",
+      "args": [
+        "scribe",
+        "tale.md",
+        "--size",
+        "200",
+        "--model",
+        "scribe-model-1",
+        "--workspace",
+        "$WORKSPACE",
+        "--json",
+        "--",
+        "node",
+        "$SCENARIO/scribes/honest.mjs"
+      ]
+    },
+    {
+      "id": "again",
+      "args": ["scribe", "tale.md", "--size", "200", "--model", "scribe-model-1"]
+    },
+    {
+      "id": "accept-relayed",
+      "args": ["scribe", "tale.md", "--size", "200", "--accept", "0"],
+      "exit": 2
+    },
+    {
+      "id": "over-mcp",
+      "mcp": {
+        "tool": "scribe_run",
+        "arguments": {
+          "source": "tale.md",
+          "size": 200,
+          "model": "scribe-model-1"
+        }
+      }
+    },
+    {
+      "id": "stuck",
+      "args": [
+        "scribe",
+        "tale.md",
+        "--size",
+        "200",
+        "--world",
+        "stuck",
+        "--into",
+        "canon/stuck",
+        "--tries",
+        "2",
+        "--model",
+        "scribe-model-2",
+        "--workspace",
+        "$WORKSPACE",
+        "--json",
+        "--",
+        "node",
+        "$SCENARIO/scribes/stubborn.mjs"
+      ],
+      "exit": 7
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

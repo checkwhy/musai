@@ -19,9 +19,11 @@ import { execa } from "execa";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { gitCatFile, gitLsTree, gitRevParse } from "../src/git.js";
 import { ONE_LEVEL_REF_PREFIX, oneLevelRecordCount, relayoutScope } from "../src/relayout.js";
-import { Store, scopeRefName } from "../src/store.js";
+import { Store, scopeRefName, writerRefName } from "../src/store.js";
 
 const CLAIM_TYPE = "musai.demo/claim@1";
+const OWN = "key-1111111111111111111111111111111111111111111111111111111111111111-00000000-0000-4000-8000-000000000000";
+
 const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: CLAIM_TYPE, identityDimensions: ["subject"] };
 
 function claim(subject: string): ClaimRecord {
@@ -101,7 +103,7 @@ describe("relaying out a scope written before record paths went two levels deep"
     const ref = scopeRefName(repo.scope);
     const history = await log(repo, ref);
 
-    const result = await relayoutScope(repo.ctx, repo.scope);
+    const result = await relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN });
 
     expect(result).toEqual({ commits: 2, records: 2 });
     expect(await log(repo, ref)).toEqual(history);
@@ -113,6 +115,39 @@ describe("relaying out a scope written before record paths went two levels deep"
     expect(await gitRevParse(repo.ctx, `${ONE_LEVEL_REF_PREFIX}${repo.scope}`)).toBe(before);
   });
 
+  it("moves the writer's ref that stood at the one-level tip to the rewritten tip", async () => {
+    const before = await oneLevelHistory([[{ path: oneLevelPath(ids[0]!), bytes: bytes[0]! }]]);
+    const writer = writerRefName(OWN, repo.scope);
+    await execa("git", ["--git-dir", repo.ctx.gitDir, "update-ref", writer, before]);
+
+    await relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN });
+
+    expect(await gitRevParse(repo.ctx, writer)).toBe(await gitRevParse(repo.ctx, scopeRefName(repo.scope)));
+  });
+
+  it("refuses a scope whose writer's ref stands apart from its tip, moving nothing", async () => {
+    const first = await oneLevelHistory([[{ path: oneLevelPath(ids[0]!), bytes: bytes[0]! }]]);
+    const before = await oneLevelHistory([[{ path: oneLevelPath(ids[1]!), bytes: bytes[1]! }]]);
+    const writer = writerRefName(OWN, repo.scope);
+    await execa("git", ["--git-dir", repo.ctx.gitDir, "update-ref", writer, first]);
+
+    await expect(relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN })).rejects.toThrow(
+      /moves the writer's ref/,
+    );
+    expect(await gitRevParse(repo.ctx, scopeRefName(repo.scope))).toBe(before);
+  });
+
+  it("refuses a scope another writer's ref holds, leaving that ref as its writer left it", async () => {
+    const before = await oneLevelHistory([[{ path: oneLevelPath(ids[0]!), bytes: bytes[0]! }]]);
+    const other = writerRefName(OWN.replace("key-1111", "key-2222"), repo.scope);
+    await execa("git", ["--git-dir", repo.ctx.gitDir, "update-ref", other, before]);
+
+    await expect(relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN })).rejects.toThrow(
+      /another writer's ref/,
+    );
+    expect(await gitRevParse(repo.ctx, other)).toBe(before);
+  });
+
   it("names how many records a scope's history holds at one-level paths", async () => {
     await oneLevelHistory([
       [{ path: oneLevelPath(ids[0]!), bytes: bytes[0]! }],
@@ -120,7 +155,7 @@ describe("relaying out a scope written before record paths went two levels deep"
     ]);
 
     expect(await oneLevelRecordCount(repo.ctx, repo.scope)).toBe(2);
-    await relayoutScope(repo.ctx, repo.scope);
+    await relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN });
     expect(await oneLevelRecordCount(repo.ctx, repo.scope)).toBe(0);
   });
 
@@ -130,7 +165,9 @@ describe("relaying out a scope written before record paths went two levels deep"
       [{ path: oneLevelPath(ids[1]!), bytes: bytes[0]! }],
     ]);
 
-    await expect(relayoutScope(repo.ctx, repo.scope)).rejects.toMatchObject({ reason: "record-corrupted" });
+    await expect(relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN })).rejects.toMatchObject({
+      reason: "record-corrupted",
+    });
     expect(await gitRevParse(repo.ctx, scopeRefName(repo.scope))).toBe(before);
     expect(await gitRevParse(repo.ctx, `${ONE_LEVEL_REF_PREFIX}${repo.scope}`)).toBeNull();
   });
@@ -141,7 +178,9 @@ describe("relaying out a scope written before record paths went two levels deep"
       [{ path: "records/claim/stray.json", bytes: bytes[1]! }],
     ]);
 
-    await expect(relayoutScope(repo.ctx, repo.scope)).rejects.toMatchObject({ reason: "record-corrupted" });
+    await expect(relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN })).rejects.toMatchObject({
+      reason: "record-corrupted",
+    });
     expect(await gitRevParse(repo.ctx, scopeRefName(repo.scope))).toBe(before);
   });
 
@@ -149,14 +188,17 @@ describe("relaying out a scope written before record paths went two levels deep"
     await writeFixtureRecords(repo, [{ kind: "claim", value: claim("third") }]);
     const before = await gitRevParse(repo.ctx, scopeRefName(repo.scope));
 
-    expect(await relayoutScope(repo.ctx, repo.scope)).toEqual({ commits: 0, records: 0 });
+    expect(await relayoutScope(repo.ctx, repo.scope, { write: true, writer: OWN })).toEqual({ commits: 0, records: 0 });
     expect(await gitRevParse(repo.ctx, scopeRefName(repo.scope))).toBe(before);
   });
 
   it("counts what it would rewrite and writes nothing when it only plans", async () => {
     const before = await oneLevelHistory([[{ path: oneLevelPath(ids[0]!), bytes: bytes[0]! }]]);
 
-    expect(await relayoutScope(repo.ctx, repo.scope, { write: false })).toEqual({ commits: 1, records: 1 });
+    expect(await relayoutScope(repo.ctx, repo.scope, { write: false, writer: OWN })).toEqual({
+      commits: 1,
+      records: 1,
+    });
     expect(await gitRevParse(repo.ctx, scopeRefName(repo.scope))).toBe(before);
   });
 });

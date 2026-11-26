@@ -1,0 +1,1 @@
+{"data":{"at":"eve","beliefs":[{"predicate":"patron","subject":"clerk","values":["the inspector"],"ways":["of themselves"]}],"knower":"clerk","world":"inn"},"text":"clerk at eve holds 1 belief(s) of world inn, each as they hold it. This is all of the world they have: where it is silent, they do not know.\nclerk patron: the inspector (of themselves)"}

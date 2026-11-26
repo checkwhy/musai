@@ -7,7 +7,7 @@ import { fixedClock, ownConfigValue, ownGit, ownRefFormat, writeOwnConfig } from
 import { execa } from "execa";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { gitCheckIgnored } from "../src/git.js";
-import { adoptWorkspace, initWorkspace, LOCAL_DIR, MUSAI_DIR } from "../src/init.js";
+import { adoptWorkspace, initWorkspace, isMarkedWorkspace, LOCAL_DIR, MUSAI_DIR } from "../src/init.js";
 
 const FIXED_INSTANT = "2026-01-01T00:00:00.000Z";
 const FIXED_NOW = fixedClock(FIXED_INSTANT);
@@ -75,7 +75,7 @@ describe("initWorkspace", () => {
     expect(await ownConfigValue(gitDir, "gc.pruneExpire")).toBe("never");
   });
 
-  test("seeds main with the configuration file and the allowed-signers, roles and audiences files", async () => {
+  test("seeds main with the configuration file and the allowed-signers and roles files", async () => {
     const workspace = await makeTempWorkspace();
     const { gitDir } = await initWorkspace(workspace, { now: FIXED_NOW });
 
@@ -83,7 +83,7 @@ describe("initWorkspace", () => {
     expect(stdout).toContain("config.json");
     expect(stdout).toContain("allowed-signers");
     expect(stdout).toContain("roles");
-    expect(stdout).toContain("audiences");
+    expect(stdout).not.toContain("audiences");
   });
 
   test("creates local/ for the index and the workspace key, and it is never tracked", async () => {
@@ -336,6 +336,19 @@ describe("what an initialisation leaves, finished or not", () => {
   });
 });
 
+describe("isMarkedWorkspace", () => {
+  test("a workspace init made or adopted carries its marker, and a bare repository with a main does not", async () => {
+    const source = await makeTempWorkspace();
+    await initWorkspace(source, { now: FIXED_NOW });
+    const cloned = join(await cloneWorkspace(source), MUSAI_DIR);
+
+    expect(await isMarkedWorkspace(join(source, MUSAI_DIR))).toBe(true);
+    expect(await isMarkedWorkspace(cloned)).toBe(false);
+    await adoptWorkspace(cloned);
+    expect(await isMarkedWorkspace(cloned)).toBe(true);
+  });
+});
+
 describe("adoptWorkspace", () => {
   test("adopting a directory that holds no workspace writes nothing", async () => {
     const root = await makeTempWorkspace();
@@ -396,7 +409,7 @@ describe("adoptWorkspace", () => {
     expect(await ownConfigValue(gitDir, "gc.pruneExpire")).toBe("never");
   });
 
-  test("an adoption finding the configuration locked by another writer refuses by name while a setting is missing, making no local/, and adopts once both are set", async () => {
+  test("an adoption finding the configuration locked by another writer refuses by name while a setting is missing, making no local/, and adopts once every one is set", async () => {
     const source = await makeTempWorkspace();
     await initWorkspace(source, { now: FIXED_NOW });
     const gitDir = join(await cloneWorkspace(source), MUSAI_DIR);
@@ -415,6 +428,7 @@ describe("adoptWorkspace", () => {
     await rm(lock);
     await writeOwnConfig(gitDir, ["gc.auto", "0"]);
     await writeOwnConfig(gitDir, ["gc.pruneExpire", "never"]);
+    await writeOwnConfig(gitDir, ["musai.workspace", "true"]);
     await writeFile(lock, "");
 
     expect(await adoptWorkspace(gitDir)).toBe("adopted");

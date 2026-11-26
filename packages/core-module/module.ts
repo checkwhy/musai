@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: "always" | "never" | "when-its-recipes-do";
 }
 
 const MODULE_NAME = "musai.core";
@@ -198,9 +199,18 @@ const PARSER_CONTRIBUTIONS: readonly ContributionEntry[] = [
 interface RuleInput {
   readonly claimId: string;
   readonly conditions: Readonly<Record<string, unknown>>;
-  readonly evidence: readonly { readonly runId: string; readonly exitCode: number; readonly output: string }[];
+  readonly evidence: readonly RuleEvidence[];
   readonly refusals?: readonly RuleRefusal[];
   readonly invocations?: readonly RuleInvocation[];
+}
+
+/** One receipt as the rule reads it; `timedOut` where the recipe's deadline ended the run. */
+interface RuleEvidence {
+  readonly runId: string;
+  readonly exitCode: number;
+  readonly output: string;
+  readonly timedOut?: true;
+  readonly deadlineSeconds?: number;
 }
 
 /** A need the kernel could not give, so the rule concludes naming why instead of asking again. */
@@ -235,8 +245,15 @@ interface FieldRef {
 type DeclarativeExpectation =
   | { readonly kind: "equals"; readonly selector: FieldRef; readonly value: unknown }
   | { readonly kind: "differsFrom"; readonly selector: FieldRef; readonly value: unknown }
-  | { readonly kind: "exitCodeIs"; readonly recipe: string; readonly value: number }
+  | {
+      readonly kind: "exitCodeIs";
+      readonly recipe: string;
+      readonly value: number;
+      readonly failsWith?: readonly number[];
+      readonly control?: boolean;
+    }
   | { readonly kind: "keyExists"; readonly selector: FieldRef; readonly key: string }
+  | { readonly kind: "valueIs"; readonly selector: FieldRef; readonly value: string; readonly within?: string }
   | { readonly kind: "selectedItemsEqual"; readonly left: FieldRef; readonly right: FieldRef }
   | { readonly kind: "selectedItemsDiffer"; readonly left: FieldRef; readonly right: FieldRef };
 
@@ -245,6 +262,7 @@ const EXPECTATION_KINDS = [
   "differsFrom",
   "exitCodeIs",
   "keyExists",
+  "valueIs",
   "selectedItemsEqual",
   "selectedItemsDiffer",
 ];
@@ -350,13 +368,38 @@ function missingInlineField(expectation: Record<string, unknown>): string | null
     if (typeof expectation.recipe !== "string") {
       return "its recipe by name";
     }
-    return typeof expectation.value === "number" ? null : "the exit code it expects as a number";
+    if (typeof expectation.value !== "number") {
+      return "the exit code it expects as a number";
+    }
+    if (expectation.control !== undefined && typeof expectation.control !== "boolean") {
+      return "control as a boolean";
+    }
+    const failsWith = expectation.failsWith;
+    const codes = Array.isArray(failsWith) && failsWith.every((code) => Number.isInteger(code));
+    return failsWith === undefined || (codes && !failsWith.includes(expectation.value))
+      ? null
+      : "failsWith as the exit codes that decide it does not hold, apart from the one it expects";
   }
   if (kind === "keyExists") {
     if (!isFieldRef(expectation.selector)) {
       return "its selector as " + FIELD_REF;
     }
     return typeof expectation.key === "string" ? null : "the key it looks for as a string";
+  }
+  if (kind === "valueIs") {
+    if (!isFieldRef(expectation.selector)) {
+      return "its selector as " + FIELD_REF;
+    }
+    if (typeof expectation.value !== "string") {
+      return "the value it expects as a string";
+    }
+    const within = expectation.within;
+    if (within === undefined) {
+      return null;
+    }
+    return typeof within === "string" && toleranceOf(within) !== null && decimalOf(expectation.value) !== null
+      ? null
+      : "within as a decimal, or a decimal followed by %, beside a decimal value";
   }
   if (kind === "selectedItemsEqual" || kind === "selectedItemsDiffer") {
     if (!isFieldRef(expectation.left)) {
@@ -399,10 +442,199 @@ function fieldValue(ref: FieldRef, byName: Record<string, RuleInput["evidence"][
   return ref.field === "output" ? entry.output : entry.exitCode;
 }
 
+/** A decimal held exactly: its digits as an integer and how many of them follow the point. */
+interface Decimal {
+  readonly digits: bigint;
+  readonly scale: number;
+}
+
+const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;
+
+function decimalOf(text: string): Decimal | null {
+  const parsed = DECIMAL.exec(text);
+  if (parsed === null) {
+    return null;
+  }
+  const fraction = parsed[3] ?? "";
+  const digits = BigInt(parsed[2]! + fraction);
+  return { digits: parsed[1] === "-" ? -digits : digits, scale: fraction.length };
+}
+
+/** Both at the larger scale, so they compare as integers. */
+function aligned(left: Decimal, right: Decimal): readonly [bigint, bigint, number] {
+  const scale = Math.max(left.scale, right.scale);
+  const up = (decimal: Decimal) => decimal.digits * 10n ** BigInt(scale - decimal.scale);
+  return [up(left), up(right), scale];
+}
+
+/** A tolerance as an absolute decimal, or a share of the expected value where it ends in %. */
+function toleranceOf(text: string): { readonly amount: Decimal; readonly relative: boolean } | null {
+  const relative = text.endsWith("%");
+  const amount = decimalOf(relative ? text.slice(0, -1) : text);
+  return amount === null || amount.digits < 0n ? null : { amount, relative };
+}
+
+/** The last line of an output holding anything, trimmed: where a command prints its value. */
+function lastLine(output: unknown): string | null {
+  if (typeof output !== "string") {
+    return null;
+  }
+  const lines = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines.length === 0 ? null : lines[lines.length - 1]!;
+}
+
+/** Whether `read` lies within `within` of `expected`, decided on exact decimals, never doubles. */
+function isWithin(read: Decimal, expected: Decimal, within: string): boolean {
+  const { amount, relative } = toleranceOf(within)!;
+  const [x, v, scale] = aligned(read, expected);
+  const gap = (x > v ? x - v : v - x) * 10n ** BigInt(amount.scale);
+  return relative ? gap * 100n <= amount.digits * (v < 0n ? -v : v) : gap <= amount.digits * 10n ** BigInt(scale);
+}
+
+function valueOutcome(
+  expectation: Extract<DeclarativeExpectation, { kind: "valueIs" }>,
+  byName: Record<string, RuleInput["evidence"][number]>,
+): Outcome {
+  const where = expectation.selector.recipe + "'s last line";
+  const line = lastLine(fieldValue(expectation.selector, byName));
+  const wanted =
+    JSON.stringify(expectation.value) + (expectation.within === undefined ? "" : " within " + expectation.within);
+  if (line === null) {
+    return { met: false, untested: true, reason: where + " is empty, so it read no value to compare with " + wanted };
+  }
+  const read = decimalOf(line);
+  const expected = decimalOf(expectation.value);
+  if (expectation.within !== undefined && read === null) {
+    return {
+      met: false,
+      untested: true,
+      reason: where + " reads " + JSON.stringify(line) + ", no decimal to compare with " + wanted,
+    };
+  }
+  const met =
+    read !== null && expected !== null
+      ? isWithin(read, expected, expectation.within ?? "0")
+      : line === expectation.value;
+  return {
+    met,
+    reason: where + " reads " + JSON.stringify(line) + (met ? ", which is " : ", which is not ") + wanted,
+  };
+}
+
+/** An unmet expectation is `untested` where the run could not decide the sentence it judges. */
+interface Outcome {
+  readonly met: boolean;
+  readonly reason: string;
+  readonly untested?: true;
+}
+
+/** The shell's exit for a program it could not find. */
+const EXIT_PROGRAM_NOT_FOUND = 127;
+
+/** By `grep`'s, `test`'s and pytest's convention, 1 is the one exit that decides no. */
+const DECIDED_NO: readonly number[] = [1];
+
+/** `@musai/records`' ceiling and signal base, held here as literals since a module imports nothing:
+ * above the ceiling a shell reports a signal as 128 plus its number, the kernel as 256 plus it. */
+const ANSWERING_EXIT_CEILING = 128;
+const SIGNAL_EXIT_BASE = 256;
+
+/** POSIX's numbers for the signals that end a run, which a pure rule cannot ask the OS for. */
+const SIGNAL_NAMES: Readonly<Record<number, string>> = {
+  1: "SIGHUP",
+  2: "SIGINT",
+  3: "SIGQUIT",
+  6: "SIGABRT",
+  9: "SIGKILL",
+  11: "SIGSEGV",
+  13: "SIGPIPE",
+  15: "SIGTERM",
+};
+
+/** A fetch's code is its HTTP status, -1 where no answer came: every other status decides. */
+const FETCH_NO_ANSWER = -1;
+
+/** How many of a run's last output lines an undecided reason quotes, and how long each may be. */
+const TAIL_LINES = 5;
+const TAIL_LINE_LENGTH = 200;
+
+function outputTail(output: string): string {
+  const lines = output.trimEnd().split("\n").slice(-TAIL_LINES);
+  if (lines.length === 1 && lines[0] === "") {
+    return "; it printed nothing";
+  }
+  const clipped = lines.map((line) => (line.length > TAIL_LINE_LENGTH ? line.slice(0, TAIL_LINE_LENGTH) + "…" : line));
+  return "; its last lines:\n" + clipped.map((line) => "  " + line).join("\n");
+}
+
+/** Why an exit other than the expected one was taken as deciding the sentence does not hold. */
+function decidedNoBecause(
+  expectation: { readonly value: number; readonly failsWith?: readonly number[] },
+  fetched: boolean,
+): string {
+  if (fetched || expectation.failsWith !== undefined) {
+    return "";
+  }
+  return expectation.value === 0
+    ? ", and an exit of 1 is taken as the command having run and decided the sentence does not hold; a command that exits 1 on any error by habit should exit another code there, or name the codes that decide with failsWith"
+    : ", and with no failsWith named, every exit but " + String(expectation.value) + " decides it does not hold";
+}
+
+/** Why a run that answered with neither code decided nothing, naming its exit or signal. */
+function undecidedBy(
+  recipe: string,
+  entry: RuleEvidence,
+  value: number,
+  failsWith: readonly number[],
+  fetched = false,
+): string {
+  const tail = outputTail(entry.output);
+  if (fetched && entry.exitCode === FETCH_NO_ANSWER) {
+    return recipe + " got no answer from where it fetches, so it decided nothing" + tail;
+  }
+  if (entry.timedOut === true) {
+    return (
+      recipe +
+      " outlived its deadline of " +
+      String(entry.deadlineSeconds) +
+      " s and was ended, so it decided nothing" +
+      tail
+    );
+  }
+  if (entry.exitCode > ANSWERING_EXIT_CEILING) {
+    const number = entry.exitCode - (entry.exitCode >= SIGNAL_EXIT_BASE ? SIGNAL_EXIT_BASE : ANSWERING_EXIT_CEILING);
+    const signal = SIGNAL_NAMES[number] ?? "signal " + String(number);
+    return recipe + " was ended by " + signal + " (exit " + String(entry.exitCode) + "), so it decided nothing" + tail;
+  }
+  if (entry.exitCode === EXIT_PROGRAM_NOT_FOUND) {
+    return (
+      recipe +
+      " exited 127, so a program it runs was not on the declared PATH and the sentence was never tested: " +
+      "name each program with --tool <name> (tool over MCP)" +
+      tail
+    );
+  }
+  return (
+    recipe +
+    " exited " +
+    String(entry.exitCode) +
+    ", which decides neither way: " +
+    String(value) +
+    " says it holds and " +
+    failsWith.join(" or ") +
+    " that it does not, so anything else is a run that could not decide" +
+    tail
+  );
+}
+
 function evaluateExpectation(
   expectation: DeclarativeExpectation,
   byName: Record<string, RuleInput["evidence"][number]>,
-): { readonly met: boolean; readonly reason: string } {
+  fetched: ReadonlySet<string>,
+): Outcome {
   if (expectation.kind === "equals") {
     const value = fieldValue(expectation.selector, byName);
     const met = JSON.stringify(value) === JSON.stringify(expectation.value);
@@ -437,15 +669,59 @@ function evaluateExpectation(
           expectation.recipe,
       );
     }
-    const met = entry.exitCode === expectation.value;
+    const failsWith = expectation.failsWith ?? DECIDED_NO;
+    const met = entry.timedOut !== true && entry.exitCode === expectation.value;
+    // Expecting another exit than 0 with no codes named, every clean exit but the expected decides.
+    const anyOther = expectation.failsWith === undefined && expectation.value !== 0;
+    const decides =
+      fetched.has(expectation.recipe) && expectation.failsWith === undefined
+        ? entry.exitCode !== FETCH_NO_ANSWER
+        : anyOther
+          ? entry.exitCode <= ANSWERING_EXIT_CEILING
+          : failsWith.includes(entry.exitCode);
+    if (!met && (entry.timedOut === true || !decides)) {
+      const reason = undecidedBy(
+        expectation.recipe,
+        entry,
+        expectation.value,
+        failsWith,
+        fetched.has(expectation.recipe),
+      );
+      return {
+        met,
+        untested: true,
+        reason:
+          expectation.control === true
+            ? "the control could not decide, so nothing backs the check's answer: " + reason
+            : reason,
+      };
+    }
+    if (!met && expectation.control === true) {
+      return {
+        met,
+        untested: true,
+        reason:
+          expectation.recipe +
+          " exited " +
+          String(entry.exitCode) +
+          " where the control should exit " +
+          String(expectation.value) +
+          ", so nothing shows the command tells a target that has it from one that does not",
+      };
+    }
     return {
       met,
       reason:
         expectation.recipe +
         "'s exit code is " +
         String(entry.exitCode) +
-        (met ? " as expected" : ", not " + String(expectation.value)),
+        (met
+          ? " as expected"
+          : ", not " + String(expectation.value) + decidedNoBecause(expectation, fetched.has(expectation.recipe))),
     };
+  }
+  if (expectation.kind === "valueIs") {
+    return valueOutcome(expectation, byName);
   }
   if (expectation.kind === "keyExists") {
     const value = fieldValue(expectation.selector, byName);
@@ -600,10 +876,16 @@ function decideDeclarative(input: RuleInput): unknown {
       };
     }
 
-    const outcomes: { readonly met: boolean; readonly reason: string }[] = [];
+    const fetched = new Set(parameters.recipes.filter(({ kind }) => kind === "fetch").map(({ name }) => name));
+    const ended = parameters.recipes.find((recipe) => byName[recipe.name]?.timedOut === true);
+    if (ended !== undefined) {
+      const entry = byName[ended.name]!;
+      return { kind: "verdict", label: "open", reason: undecidedBy(ended.name, entry, 0, DECIDED_NO), undecided: true };
+    }
+    const outcomes: Outcome[] = [];
     for (const expectation of parameters.expectations) {
       if (isInlineExpectation(expectation)) {
-        outcomes.push(evaluateExpectation(expectation, byName));
+        outcomes.push(evaluateExpectation(expectation, byName, fetched));
         continue;
       }
       const answer = expectationAnswer(invocationFor(expectation)!.output);
@@ -619,11 +901,14 @@ function decideDeclarative(input: RuleInput): unknown {
       }
       outcomes.push(answer);
     }
-    const failed = outcomes.find((outcome) => !outcome.met);
+    const failed =
+      outcomes.find((outcome) => !outcome.met && outcome.untested === true) ?? outcomes.find((outcome) => !outcome.met);
     if (failed === undefined) {
       return { kind: "verdict", label: "holds", reason: outcomes.map((outcome) => outcome.reason).join("; ") };
     }
-    return { kind: "verdict", label: "fails", reason: failed.reason };
+    return failed.untested === true
+      ? { kind: "verdict", label: "open", reason: failed.reason, undecided: true }
+      : { kind: "verdict", label: "fails", reason: failed.reason };
   } catch (error) {
     return {
       kind: "error",
@@ -647,6 +932,7 @@ const DECLARATIVE_CONTRIBUTIONS: readonly ContributionEntry[] = [
     output: true,
     documentation:
       "the interpreter every rule with no code of its own names: reads a canonical parameter object of recipes and expectations from its conditions, requests the recipes as needs, and compares the selected items against the expectations",
+    runsOnTree: "when-its-recipes-do",
   },
 ];
 
@@ -657,9 +943,10 @@ const CLAIM_TYPE_CONTRIBUTIONS: readonly ContributionEntry[] = [
     kind: "claim-type",
     id: MODULE_NAME + "/check@1",
     version: "1",
-    input: { identityDimensions: ["subject", "statement"] },
+    input: { identityDimensions: ["statement"] },
     output: true,
-    documentation: "a sentence about a repository, named by its oldest root commit, checked by the command beside it",
+    documentation:
+      "a sentence about the repository it stands in, identified by its statement, checked by the command beside it",
   },
 ];
 
@@ -684,9 +971,6 @@ function slotContribution(
   };
 }
 
-const ISOLATION_POLICY_ID = MODULE_NAME + "/isolation-policy";
-const RESOLUTION_AGE_ID = MODULE_NAME + "/resolution-age";
-
 const ISOLATION_POLICY_SCHEMA = { type: "string", enum: ["refuse", "ask", "degrade"] };
 
 /** A rate or a bound, never near 2^53, so it stays a number. */
@@ -702,13 +986,11 @@ const INVOCATION_LIMITS_SCHEMA = {
   },
 };
 
-const SIGNING_LEVEL_SCHEMA = { type: "string", enum: ["off", "person", "all"] };
-
 const SLOT_CONTRIBUTIONS: readonly ContributionEntry[] = [
   slotContribution(
     "isolation-policy",
     ISOLATION_POLICY_SCHEMA,
-    ["project", "preset", "booking"],
+    ["project"],
     true,
     "refuse",
     "what a run does when its declared isolation level cannot be held: refuse before anything spawns, ask and record the person's answer beside the declared level, or degrade and record both the declared and the held level",
@@ -716,7 +998,7 @@ const SLOT_CONTRIBUTIONS: readonly ContributionEntry[] = [
   slotContribution(
     "resolution-age",
     NON_NEGATIVE_INTEGER_SCHEMA,
-    ["project", "preset", "booking"],
+    ["project"],
     true,
     0,
     "how old, in milliseconds, a resolution receipt may be before the resolution table redoes it rather than reusing it; zero means fresh per evaluation, still once per reference within it",
@@ -724,7 +1006,7 @@ const SLOT_CONTRIBUTIONS: readonly ContributionEntry[] = [
   slotContribution(
     "need-concurrency",
     { type: "integer", minimum: 1 },
-    ["project", "preset", "booking"],
+    ["project"],
     true,
     1,
     "how many needs the restart loop may perform at once within one round",
@@ -732,18 +1014,10 @@ const SLOT_CONTRIBUTIONS: readonly ContributionEntry[] = [
   slotContribution(
     "invocation-limits",
     INVOCATION_LIMITS_SCHEMA,
-    ["project", "preset", "booking"],
+    ["project"],
     true,
     { timeLimitMs: 2000, memoryLimitMb: 64 },
     "the time and memory limit every host bounds one invocation by",
-  ),
-  slotContribution(
-    "signing-level",
-    SIGNING_LEVEL_SCHEMA,
-    ["project"],
-    true,
-    "off",
-    "whether an attestation from a person, from anyone, or from nobody must be verified before anything advances — project-layer only, guarded by the authority action that already changes it",
   ),
   slotContribution(
     "pack-irreversible",
@@ -753,36 +1027,7 @@ const SLOT_CONTRIBUTIONS: readonly ContributionEntry[] = [
     false,
     "whether an operation a pack contributes may declare an irreversible effect — project-layer only, because a pack cannot grant itself the thing this decides",
   ),
-  slotContribution(
-    "brief-budget",
-    NON_NEGATIVE_INTEGER_SCHEMA,
-    ["project", "preset", "booking"],
-    true,
-    20000,
-    "how many UTF-8 bytes a rendered brief, its header and omission list included, may occupy before the trim starts removing the weakest evidence",
-  ),
 ];
-
-// No shipped preset degrades or assigns a project-only slot; a person or the project decides those.
-
-/** The interactive resolution age: a reference resolved yesterday is redone today. */
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Carries its assignments in the envelope's `output` half, since nothing invokes a preset. */
-function presetContribution(
-  name: string,
-  assignments: Readonly<Record<string, unknown>>,
-  documentation: string,
-): ContributionEntry {
-  return {
-    kind: "preset",
-    id: MODULE_NAME + "/" + name,
-    version: "1",
-    input: true,
-    output: { ...assignments },
-    documentation,
-  };
-}
 
 // Declared once, so the runner's authorisation lookup and `doctor` read one list.
 
@@ -828,76 +1073,18 @@ const REQUIREMENT_CONTRIBUTIONS: readonly ContributionEntry[] = [
     "a recipe declaring a container image substrate",
     "install Docker from docker.com, or your platform's own container engine package",
   ),
-];
-
-const PRESET_CONTRIBUTIONS: readonly ContributionEntry[] = [
-  presetContribution(
-    "bare",
-    {},
-    "the preset a booking that names no preset gets: it assigns no slot, so every slot resolves at the default its own declaration carries and a booking acquires no policy nobody chose",
+  requirementContribution(
+    "strace",
+    null,
+    "a trace of what a claim's run reads in its tree, the evidence a narrowing of its inputs rests on",
+    "install strace from your Linux distribution's own package manager",
   ),
-  presetContribution(
-    "interactive",
-    {
-      [ISOLATION_POLICY_ID]: "ask",
-      [RESOLUTION_AGE_ID]: ONE_DAY_MS,
-    },
-    "for a person at the terminal: a declared level that cannot be held becomes a question, recorded on the receipt as the declared level beside the level that held; a reference resolved yesterday is redone today",
+  requirementContribution(
+    "unshare",
+    null,
+    "a process namespace for a traced run, so the command cannot reach its tracer to forge the trace",
+    "install util-linux from your Linux distribution's own package manager",
   ),
-  presetContribution(
-    "ci",
-    {
-      [ISOLATION_POLICY_ID]: "refuse",
-      [RESOLUTION_AGE_ID]: 0,
-    },
-    "for a machine: a declared level that cannot be held refuses before anything spawns, since there is nobody to ask and a silent degrade in an automated run is a receipt nobody will read closely; every resolution is fresh per evaluation",
-  ),
-];
-
-// Status and recency are derivations, left to `view.run@1`; this projects what the records hold.
-
-const CASES_QUERY_ID = MODULE_NAME + "/cases";
-
-/** A case's kind is its booking's type, else its preset. The coalesce is spelled out twice so it
- * leans on no engine extension and the module's dependency scan can read it. */
-const CASES_STATEMENT = [
-  "SELECT cases.id AS id, cases.slug AS slug,",
-  "  coalesce(json_extract(cases.record_json, '$.type'), json_extract(cases.record_json, '$.preset.contribution')) AS kind",
-  "FROM cases",
-  "WHERE :kind IS NULL",
-  "  OR coalesce(json_extract(cases.record_json, '$.type'), json_extract(cases.record_json, '$.preset.contribution')) = :kind",
-  "ORDER BY cases.id",
-].join("\n");
-
-const QUERY_CONTRIBUTIONS: readonly ContributionEntry[] = [
-  {
-    kind: "query",
-    id: CASES_QUERY_ID,
-    version: "1",
-    input: {
-      type: "object",
-      additionalProperties: false,
-      properties: { kind: { type: ["string", "null"] } },
-      statement: CASES_STATEMENT,
-      tables: ["cases"],
-    },
-    output: {
-      type: "object",
-      required: ["rows"],
-      properties: {
-        rows: {
-          type: "array",
-          items: {
-            type: "object",
-            required: ["id", "slug", "kind"],
-            properties: { id: { type: "string" }, slug: { type: "string" }, kind: { type: "string" } },
-          },
-        },
-      },
-    },
-    documentation:
-      "every case the workspace holds, as its record id, its slug and its kind, narrowed to a single kind where a caller names one",
-  },
 ];
 
 export function invoke(requestBytes: Uint8Array): Uint8Array {
@@ -910,9 +1097,7 @@ export function invoke(requestBytes: Uint8Array): Uint8Array {
       ...DECLARATIVE_CONTRIBUTIONS,
       ...CLAIM_TYPE_CONTRIBUTIONS,
       ...SLOT_CONTRIBUTIONS,
-      ...PRESET_CONTRIBUTIONS,
       ...REQUIREMENT_CONTRIBUTIONS,
-      ...QUERY_CONTRIBUTIONS,
     ]);
   }
 

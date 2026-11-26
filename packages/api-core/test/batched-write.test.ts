@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { OperationPlan } from "@musai/modules";
 import { type ClaimRecord, type ClaimTypeDeclaration, CURRENT_SCHEMA_VERSIONS, slotFor } from "@musai/records";
 import { Store } from "@musai/store";
-import { type FixtureRepo, makeFixtureRepo } from "@musai/test-support";
+import { FIXTURE_CORE, type FixtureRepo, makeFixtureRepo } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, expect, test } from "vitest";
 import type { OperationContext } from "../src/context.js";
@@ -52,14 +52,19 @@ test(
   "a plan of ten thousand claims lands through perform in one commit, and the fold then holds every one",
   async () => {
     repo = await makeFixtureRepo("canon", [CLAIM_DECLARATION]);
-    using view = await openWorkspace({ workspace: repo.workspace, scope: "canon", now: repo.now });
+    using view = await openWorkspace({ core: FIXTURE_CORE, workspace: repo.workspace, scope: "canon", now: repo.now });
     const before = await commitCount(repo, "canon");
     const plan: OperationPlan = {
       put: claims("planned").map((value) => ({ kind: "claim", value })),
       attest: [],
       needs: [],
     };
-    const context = { workspace: repo.workspace, scope: "canon", now: repo.now } as OperationContext;
+    const context = {
+      core: FIXTURE_CORE,
+      workspace: repo.workspace,
+      scope: "canon",
+      now: repo.now,
+    } as OperationContext;
 
     const started = performance.now();
     await perform(await realisePlan(plan, view, context, "fixture.batch@1", undefined), [], view);
@@ -81,7 +86,9 @@ test(
       new Store({ ctx: repo!.ctx, scope, now: repo!.now, claimTypes: repo!.claimTypes });
     const canon = storeOf("canon");
     await canon.put("claim", claimAt("base"));
-    await repo.keep(await openWorkspace({ workspace: repo.workspace, scope: "canon", now: repo.now })).fork("fork");
+    await repo
+      .keep(await openWorkspace({ core: FIXTURE_CORE, workspace: repo.workspace, scope: "canon", now: repo.now }))
+      .fork("fork");
     await storeOf("fork").putMany(claims("forked").map((value) => ({ kind: "claim" as const, value })));
     const before = await commitCount(repo, "canon");
 

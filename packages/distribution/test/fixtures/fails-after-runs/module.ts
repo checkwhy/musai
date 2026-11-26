@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "fails-after-runs";
@@ -28,6 +29,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     output: true,
     documentation:
       "asks for two clean runs tagged by its condition, then either exhausts its host's memory or answers a request whose needs are no list, as its condition's first word says",
+    runsOnTree: "never",
   },
 ];
 

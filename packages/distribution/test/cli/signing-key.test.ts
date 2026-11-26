@@ -1,66 +1,84 @@
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { workspaceSignerTrust } from "@musai/api-core";
 import { LOCAL_DIR, MUSAI_DIR } from "@musai/store";
-import {
-  allowedSignersLine,
-  fixWorkspaceKey,
-  generateTestKey,
-  pseudonymOf,
-  type TestKey,
-  writeTrustFile,
-} from "@musai/test-support";
+import { allowedSignersLine, generateTestKey, type TestKey, writeTrustFile } from "@musai/test-support";
 import { type ExecaError, execa } from "execa";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const CLI_PATH = fileURLToPath(new URL("../../dist/bin/cli.js", import.meta.url));
 
-/** The name a call holding no key attests under, as its pseudonym. */
+/** The name a call holding no key of its own acts under. */
 const KEYLESS = "keyless-ruler";
 
 interface Workspace {
   readonly dir: string;
   readonly gitDir: string;
   readonly localDir: string;
+  /** The principal of the key the workspace minted for itself. */
+  readonly own: string;
 }
 
 describe("a verb that mints an attestation signs it, from whichever place names a key", () => {
   let key: TestKey;
 
-  async function freshWorkspace(name: string, signing: string): Promise<Workspace> {
+  async function freshWorkspace(name: string): Promise<Workspace> {
     const dir = await mkdtemp(join(tmpdir(), `musai-signs-${name}-`));
-    await execa("node", [CLI_PATH, "init", dir]);
-    await fixWorkspaceKey(dir);
+    await writeFile(join(dir, "fail.js"), "process.exit(1);\n");
+    await execa("git", ["init", "--quiet", dir]);
+    await execa("git", ["-C", dir, "add", "fail.js"]);
+    await execa("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "t"]);
+    await execa("node", [CLI_PATH, "--workspace", dir, "init"]);
     const gitDir = join(dir, MUSAI_DIR);
-    await writeTrustFile({ gitDir }, "allowed-signers", allowedSignersLine(key));
-    await writeTrustFile({ gitDir }, "roles", `${key.principal} owner any\n${pseudonymOf(KEYLESS)} owner any\n`);
-    await writeTrustFile({ gitDir }, "config.json", JSON.stringify({ signing }));
-    return { dir, gitDir, localDir: join(gitDir, LOCAL_DIR) };
+    const localDir = join(gitDir, LOCAL_DIR);
+    const own = (await workspaceSignerTrust(localDir))!;
+    await writeTrustFile({ gitDir }, "allowed-signers", `${own["allowed-signers"]}${allowedSignersLine(key)}`);
+    await writeTrustFile({ gitDir }, "roles", `${own.principal} owner any\n${key.principal} owner any\n`);
+    return { dir, gitDir, localDir, own: own.principal };
   }
 
-  /** Books a case and renders its brief; answers the claim record and the brief run. */
-  async function bookAndBrief(
+  /** Rules `claim` holds, adding `args` to the call; answers what the CLI printed. */
+  async function rule(
     workspace: Workspace,
-    slug: string,
-  ): Promise<{ claim: string; brief: string; slot: string }> {
-    const booked = await execa("node", [
-      CLI_PATH,
-      "--workspace",
-      workspace.dir,
-      "lab",
-      "book",
-      slug,
-      "--about",
-      "https://example.invalid/signed",
-      "--json",
-    ]);
-    const minted = (JSON.parse(booked.stdout) as { minted: Array<{ id: string; kind: string }> }).minted;
-    const claim = minted.find((item) => item.kind === "claim")!.id;
-    const rendered = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "lab", "brief", claim, "--json"]);
-    const checked = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "lab", "soundcheck", slug, "--json"]);
-    const slot = (JSON.parse(checked.stdout) as { claims: Array<{ slot: string }> }).claims[0]!.slot;
-    return { claim, brief: (JSON.parse(rendered.stdout) as { brief: string }).brief, slot };
+    claim: string,
+    args: readonly string[] = [],
+    env: Record<string, string> = {},
+  ): Promise<ExecaError> {
+    return (await execa(
+      "node",
+      [
+        CLI_PATH,
+        "--workspace",
+        workspace.dir,
+        "lab",
+        "rule",
+        claim,
+        "--verdict",
+        "holds",
+        "--reason",
+        "ruled here",
+        "--json",
+        ...args,
+      ],
+      { reject: false, env, cwd: workspace.dir },
+    )) as ExecaError;
+  }
+
+  async function tip(workspace: Workspace): Promise<string> {
+    const { stdout } = await execa("git", ["--git-dir", workspace.gitDir, "rev-parse", "refs/heads/scope/default"]);
+    return stdout;
+  }
+
+  /** Checks a sentence whose command fails; answers the claim record and its slot. */
+  async function failedCheck(workspace: Workspace): Promise<{ claim: string; slot: string }> {
+    const checked = await execa(
+      "node",
+      [CLI_PATH, "--workspace", workspace.dir, "check", "it passes", "--json", "--", "node", "fail.js"],
+      { cwd: workspace.dir, reject: false },
+    );
+    return JSON.parse(checked.stdout) as { claim: string; slot: string };
   }
 
   async function sidecarCount(workspace: Workspace): Promise<number> {
@@ -84,120 +102,74 @@ describe("a verb that mints an attestation signs it, from whichever place names 
   });
 
   test("a key named at the invocation signs the ruling's attestation, and the signature verifies on the next read", async () => {
-    const workspace = await freshWorkspace("named", "person");
-    const { claim, brief, slot } = await bookAndBrief(workspace, "named-key");
-    expect(await sidecarCount(workspace)).toBe(0);
+    const workspace = await freshWorkspace("named");
+    const { claim, slot } = await failedCheck(workspace);
+    const before = await sidecarCount(workspace);
 
-    await execa("node", [
-      CLI_PATH,
-      "--workspace",
-      workspace.dir,
-      "lab",
-      "rule",
-      claim,
-      "--verdict",
-      "holds",
-      "--reason",
-      "signed at the invocation",
-      "--brief",
-      brief,
-      "--key",
-      key.keyPath,
-    ]);
+    const ruled = await rule(workspace, claim, ["--key", key.keyPath]);
 
-    expect(await sidecarCount(workspace)).toBe(1);
-    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot]);
+    expect(ruled.exitCode, `${ruled.stdout}${ruled.stderr}`).toBe(0);
+    expect(ruled.stdout).toContain(key.principal);
+    expect(await sidecarCount(workspace)).toBe(before + 1);
+    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot], {
+      cwd: workspace.dir,
+    });
     expect(stdout).toContain("holds");
     await rm(workspace.dir, { recursive: true, force: true });
   }, 60_000);
 
-  test("a key this machine configured signs without the invocation naming one", async () => {
-    const workspace = await freshWorkspace("configured", "person");
-    await mkdir(workspace.localDir, { recursive: true });
-    const signerPath = join(workspace.localDir, "signer.json");
-    await writeFile(signerPath, JSON.stringify({ keyPath: key.keyPath }), { mode: 0o600 });
-    await chmod(signerPath, 0o600);
+  test("a call from a process signs with the workspace's own key, never the person's key this machine configured", async () => {
+    const workspace = await freshWorkspace("configured");
+    await writeFile(join(workspace.localDir, "signer.json"), JSON.stringify({ keyPath: key.keyPath }), { mode: 0o600 });
+    const { claim, slot } = await failedCheck(workspace);
+    const before = await sidecarCount(workspace);
 
-    const { claim, brief, slot } = await bookAndBrief(workspace, "configured-key");
-    await execa("node", [
-      CLI_PATH,
-      "--workspace",
-      workspace.dir,
-      "lab",
-      "rule",
-      claim,
-      "--verdict",
-      "holds",
-      "--reason",
-      "signed from the machine's own configuration",
-      "--brief",
-      brief,
-    ]);
+    const ruled = await rule(workspace, claim);
 
-    expect(await sidecarCount(workspace)).toBe(1);
-    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot]);
+    expect(ruled.exitCode, `${ruled.stdout}${ruled.stderr}`).toBe(0);
+    expect(ruled.stdout).toContain(workspace.own);
+    expect(ruled.stdout).not.toContain(key.principal);
+    expect(await sidecarCount(workspace)).toBe(before + 1);
+    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot], {
+      cwd: workspace.dir,
+    });
     expect(stdout).toContain("holds");
     await rm(workspace.dir, { recursive: true, force: true });
   }, 60_000);
 
-  test("with the level demanding a signature and no key anywhere, the ruling is refused before anything is written", async () => {
-    const workspace = await freshWorkspace("keyless", "all");
-    const { claim, brief } = await bookAndBrief(workspace, "keyless");
-    const before = await execa("git", ["--git-dir", workspace.gitDir, "rev-parse", "refs/heads/scope/default"]);
+  test("with no key named or configured, the workspace's own key signs the ruling", async () => {
+    const workspace = await freshWorkspace("own");
+    const { claim, slot } = await failedCheck(workspace);
+    const before = await sidecarCount(workspace);
 
-    const refused = (await execa(
-      "node",
-      [
-        CLI_PATH,
-        "--workspace",
-        workspace.dir,
-        "lab",
-        "rule",
-        claim,
-        "--verdict",
-        "holds",
-        "--reason",
-        "nothing signs this",
-        "--brief",
-        brief,
-      ],
-      { reject: false, env: { MUSAI_PRINCIPAL: KEYLESS } },
-    )) as ExecaError;
+    const ruled = await rule(workspace, claim, [], { MUSAI_PRINCIPAL: KEYLESS });
+
+    expect(ruled.exitCode, `${ruled.stdout}${ruled.stderr}`).toBe(0);
+    expect(ruled.stdout).toContain(workspace.own);
+    expect(await sidecarCount(workspace)).toBe(before + 1);
+    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot], {
+      cwd: workspace.dir,
+    });
+    expect(stdout).toContain("holds");
+    await rm(workspace.dir, { recursive: true, force: true });
+  }, 60_000);
+
+  test("a ruling signed by a key the trust does not list is refused before anything is written", async () => {
+    const stranger = await generateTestKey("stranger");
+    const workspace = await freshWorkspace("unlisted");
+    const { claim } = await failedCheck(workspace);
+    const before = await tip(workspace);
+
+    const refused = await rule(workspace, claim, ["--key", stranger.keyPath]);
 
     expect(refused.exitCode).not.toBe(0);
-    expect(`${refused.stdout}${refused.stderr}`).toContain("requires a signature");
-    const after = await execa("git", ["--git-dir", workspace.gitDir, "rev-parse", "refs/heads/scope/default"]);
-    expect(after.stdout).toBe(before.stdout);
+    expect(JSON.parse(String(refused.stderr))).toMatchObject({
+      reason: "not-authorised",
+      about: [stranger.principal],
+    });
+    expect(await tip(workspace)).toBe(before);
     await rm(workspace.dir, { recursive: true, force: true });
-  }, 60_000);
-
-  test("at level off with no key, a ruling still mints and lays no signature beside it", async () => {
-    const workspace = await freshWorkspace("off", "off");
-    const { claim, brief, slot } = await bookAndBrief(workspace, "unsigned");
-
-    await execa(
-      "node",
-      [
-        CLI_PATH,
-        "--workspace",
-        workspace.dir,
-        "lab",
-        "rule",
-        claim,
-        "--verdict",
-        "holds",
-        "--reason",
-        "nobody asked for a signature",
-        "--brief",
-        brief,
-      ],
-      { env: { MUSAI_PRINCIPAL: KEYLESS } },
-    );
-
-    expect(await sidecarCount(workspace)).toBe(0);
-    const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot]);
-    expect(stdout).toContain("holds");
-    await rm(workspace.dir, { recursive: true, force: true });
+    await rm(stranger.dir, { recursive: true, force: true });
   }, 60_000);
 
   describe("a key registered for the caller's name whose private half is not under ~/.ssh", () => {
@@ -216,84 +188,42 @@ describe("a verb that mints an attestation signs it, from whichever place names 
       await rm(home, { recursive: true, force: true });
     });
 
-    async function ruleAsKeyless(level: string, slug: string) {
-      const workspace = await freshWorkspace(slug, level);
+    test("leaves the ruling to the workspace's own key, never naming the key it cannot sign with", async () => {
+      const workspace = await freshWorkspace("halved");
+      const own = (await workspaceSignerTrust(workspace.localDir))!;
       await writeTrustFile(
         { gitDir: workspace.gitDir },
         "allowed-signers",
-        `${allowedSignersLine(key)}${allowedSignersLine(halved)}`,
+        `${own["allowed-signers"]}${allowedSignersLine(key)}${allowedSignersLine(halved)}`,
       );
-      const { claim, brief, slot } = await bookAndBrief(workspace, slug);
-      const ruled = (await execa(
-        "node",
-        [
-          CLI_PATH,
-          "--workspace",
-          workspace.dir,
-          "lab",
-          "rule",
-          claim,
-          "--verdict",
-          "holds",
-          "--reason",
-          "only the public half is here",
-          "--brief",
-          brief,
-          "--json",
-        ],
-        { reject: false, env: { HOME: home, MUSAI_PRINCIPAL: KEYLESS } },
-      )) as ExecaError;
-      return { workspace, slot, ruled };
-    }
+      const { claim, slot } = await failedCheck(workspace);
+      const before = await sidecarCount(workspace);
 
-    test("is refused where the level requires a signature, rather than failing inside the signer", async () => {
-      const { workspace, ruled } = await ruleAsKeyless("all", "halved-all");
-
-      expect(ruled.exitCode).not.toBe(0);
-      expect(`${ruled.stdout}${ruled.stderr}`).toContain("requires a signature");
-      expect(await sidecarCount(workspace)).toBe(0);
-      await rm(workspace.dir, { recursive: true, force: true });
-    }, 60_000);
-
-    test("attests under the caller's pseudonym, unsigned, where the level allows it", async () => {
-      const { workspace, slot, ruled } = await ruleAsKeyless("off", "halved-off");
+      const ruled = await rule(workspace, claim, [], { HOME: home, MUSAI_PRINCIPAL: KEYLESS });
 
       expect(ruled.exitCode, `${ruled.stdout}${ruled.stderr}`).toBe(0);
-      expect(ruled.stdout).toContain(pseudonymOf(KEYLESS));
+      expect(ruled.stdout).toContain(workspace.own);
       expect(ruled.stdout).not.toContain(halved.principal);
-      expect(await sidecarCount(workspace)).toBe(0);
-      const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot]);
+      expect(await sidecarCount(workspace)).toBe(before + 1);
+      const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace.dir, "status", slot], {
+        cwd: workspace.dir,
+      });
       expect(stdout).toContain("holds");
       await rm(workspace.dir, { recursive: true, force: true });
     }, 60_000);
   });
 
   test("a plan previews the same ruling without reaching for a key at all", async () => {
-    const workspace = await freshWorkspace("planned", "person");
-    const { claim, brief } = await bookAndBrief(workspace, "planned");
+    const workspace = await freshWorkspace("planned");
+    const { claim } = await failedCheck(workspace);
+    const before = await tip(workspace);
+    const signatures = await sidecarCount(workspace);
 
-    const planned = await execa(
-      "node",
-      [
-        CLI_PATH,
-        "--workspace",
-        workspace.dir,
-        "lab",
-        "rule",
-        claim,
-        "--verdict",
-        "holds",
-        "--reason",
-        "previewed",
-        "--brief",
-        brief,
-        "--plan",
-      ],
-      { env: { MUSAI_PRINCIPAL: KEYLESS } },
-    );
+    const planned = await rule(workspace, claim, ["--plan"], { MUSAI_PRINCIPAL: KEYLESS });
 
-    expect(planned.exitCode).toBe(0);
-    expect(await sidecarCount(workspace)).toBe(0);
+    expect(planned.exitCode, `${planned.stdout}${planned.stderr}`).toBe(0);
+    expect(await sidecarCount(workspace)).toBe(signatures);
+    expect(await tip(workspace)).toBe(before);
     await rm(workspace.dir, { recursive: true, force: true });
   }, 60_000);
 });

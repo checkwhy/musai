@@ -3,6 +3,7 @@ import type { RecordId } from "@musai/records";
 import { fixedClock, makeCheckout, splitByShell } from "@musai/test-support";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { type ClaimLookup, checkSpelling, claimSlotNamed } from "../src/claim-ref.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { checkRun } from "../src/ops/check.js";
 import { claimStatus } from "../src/ops/claim.js";
 import { claimWhy } from "../src/ops/why.js";
@@ -29,6 +30,7 @@ const twoSlots: ClaimLookup = {
       { slot: SLOT_B, id: CLAIM_B },
     ].filter((row) => row.slot.startsWith(`sha256:${hex}`) || row.id.startsWith(`sha256:${hex}`)),
   claimSlotsRendering: () => [],
+  claimSlotsOfType: () => [],
 };
 
 describe("naming a claim by less than its slot", () => {
@@ -56,7 +58,12 @@ describe("naming a claim by less than its slot", () => {
   test("status takes the short id check printed, and why takes the sentence", async () => {
     const checkout = await makeCheckout("hello");
     onTestFinished(() => checkout.cleanup());
-    const context = { workspace: checkout.dir, scope: "default", now: fixedClock("2026-10-01T00:00:00.000Z") };
+    const context = {
+      core: MUSAI_CORE,
+      workspace: checkout.dir,
+      scope: "default",
+      now: fixedClock("2026-10-01T00:00:00.000Z"),
+    };
     await runHandler(workspaceInit, { workspace: checkout.dir }, context);
     const checked = await runHandler(
       checkRun,

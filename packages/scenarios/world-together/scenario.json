@@ -1,0 +1,760 @@
+{
+  "replay": ["plot-merged", "why-merged", "laws-merged", "overview-merged", "branches"],
+  "holds": [],
+  "steps": [
+    {
+      "id": "init-keeper",
+      "args": ["init", "$WORKSPACE"],
+      "key": "keeper"
+    },
+    {
+      "id": "build-keeper",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "signers-keeper",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "roles-keeper",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-keeper",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "init-ana",
+      "args": ["init", "$WORKSPACE-ana", "--workspace", "$WORKSPACE-ana"],
+      "key": "ana"
+    },
+    {
+      "id": "build-ana",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "signers-ana",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-ana"
+      }
+    },
+    {
+      "id": "roles-ana",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-ana",
+        "workspace": "$WORKSPACE-ana"
+      }
+    },
+    {
+      "id": "firing",
+      "args": ["musai.world", "moment", "--name", "firing", "--on", "1702-04-10", "--world", "kiln"]
+    },
+    {
+      "id": "night",
+      "args": ["musai.world", "moment", "--name", "night", "--after", "firing", "--gap", "12h", "--world", "kiln"]
+    },
+    {
+      "id": "market",
+      "args": ["musai.world", "moment", "--name", "market", "--after", "night", "--on", "1702-04-12", "--world", "kiln"]
+    },
+    {
+      "id": "hearing",
+      "args": ["musai.world", "moment", "--name", "hearing", "--after", "market", "--gap", "2d", "--world", "kiln"]
+    },
+    {
+      "id": "born-fixed",
+      "args": ["musai.world", "predicate", "--name", "born", "--kind", "fixed", "--world", "kiln"]
+    },
+    {
+      "id": "odile-hollin",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "in",
+        "--value",
+        "Hollin",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-hollin",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bram",
+        "--predicate",
+        "in",
+        "--value",
+        "Hollin",
+        "--at",
+        "night",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-marrow",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bram",
+        "--predicate",
+        "in",
+        "--value",
+        "Marrow",
+        "--at",
+        "market",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "odile-marrow",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "in",
+        "--value",
+        "Marrow",
+        "--at",
+        "market",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-born",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bram",
+        "--predicate",
+        "born",
+        "--value",
+        "1684-02-01",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-age",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bram",
+        "--predicate",
+        "age",
+        "--value",
+        "18",
+        "--at",
+        "hearing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-debt",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "bram",
+        "--predicate",
+        "debt",
+        "--value",
+        "owing",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "vase-shelf",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--value",
+        "the kiln shelf",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "vase-gone",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--value",
+        "gone",
+        "--at",
+        "night",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "latch-broken",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "kiln",
+        "--predicate",
+        "latch",
+        "--value",
+        "broken",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "wren-suspects",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "wren",
+        "--predicate",
+        "suspects",
+        "--value",
+        "bram",
+        "--at",
+        "market",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "coin-wages",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "coin",
+        "--add",
+        "5",
+        "--note",
+        "wages",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "coin-fine",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "coin",
+        "--add",
+        "-3",
+        "--note",
+        "the fine",
+        "--at",
+        "hearing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "law-road",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "road",
+        "--form",
+        "travel",
+        "--predicate",
+        "in",
+        "--routes",
+        "{\"from\": \"Hollin\", \"to\": \"Marrow\", \"takes\": \"1d\"}",
+        "--means",
+        "the cart road",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "law-age",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "age",
+        "--form",
+        "elapsed",
+        "--predicate",
+        "age",
+        "--since",
+        "born",
+        "--unit",
+        "y",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "law-purse",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "purse",
+        "--form",
+        "bound",
+        "--predicate",
+        "coin",
+        "--least",
+        "0",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "laws-kept",
+      "args": ["musai.world", "laws", "--world", "kiln"]
+    },
+    {
+      "id": "odile-hurries",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "in",
+        "--value",
+        "Marrow",
+        "--at",
+        "night",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "laws-broken",
+      "args": ["musai.world", "laws", "--world", "kiln"]
+    },
+    {
+      "id": "check-night",
+      "args": [
+        "musai.world",
+        "check",
+        "--at",
+        "night",
+        "--states",
+        "{\"sentence\": \"Odile was in Marrow by nightfall.\", \"subject\": \"odile\", \"predicate\": \"in\", \"value\": \"Marrow\"}",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "bram-sees",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "bram",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--at",
+        "firing",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "odile-sees",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "odile",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--at",
+        "night",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "wren-told",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "wren",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--at",
+        "market",
+        "--from",
+        "odile",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "mind-wren",
+      "args": ["musai.world", "mind", "--knower", "wren", "--at", "market", "--world", "kiln"]
+    },
+    {
+      "id": "wall-wren",
+      "args": ["musai.world", "wall", "--knower", "wren", "--at", "market", "--world", "kiln"]
+    },
+    {
+      "id": "said-wren",
+      "args": [
+        "musai.world",
+        "said",
+        "--knower",
+        "wren",
+        "--at",
+        "market",
+        "--states",
+        "{\"sentence\": \"The vase is gone.\", \"subject\": \"vase\", \"predicate\": \"location\", \"value\": \"gone\"}",
+        "--states",
+        "{\"sentence\": \"Bram owes money.\", \"subject\": \"bram\", \"predicate\": \"debt\", \"value\": \"owing\"}",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "theft",
+      "args": [
+        "musai.world",
+        "cause",
+        "--subject",
+        "vase",
+        "--predicate",
+        "location",
+        "--at",
+        "night",
+        "--because",
+        "bram:vase/location=the kiln shelf",
+        "--because",
+        "bram/debt=owing",
+        "--note",
+        "bram takes the vase while odile sleeps",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "suspicion",
+      "args": [
+        "musai.world",
+        "cause",
+        "--subject",
+        "wren",
+        "--predicate",
+        "suspects",
+        "--at",
+        "market",
+        "--because",
+        "wren:bram/in=Marrow",
+        "--because",
+        "wren:vase/location=gone",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "latch-planted",
+      "args": [
+        "musai.world",
+        "setup",
+        "--subject",
+        "kiln",
+        "--predicate",
+        "latch",
+        "--at",
+        "firing",
+        "--note",
+        "the latch nobody mends",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "plot",
+      "args": ["musai.world", "plot", "--world", "kiln"]
+    },
+    {
+      "id": "why-suspicion",
+      "args": ["musai.world", "why", "--subject", "wren", "--predicate", "suspects", "--world", "kiln"]
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "kiln"]
+    },
+    {
+      "id": "odile-stays",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "odile",
+        "--predicate",
+        "in",
+        "--value",
+        "Hollin",
+        "--at",
+        "night",
+        "--correct",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "laws-mended",
+      "args": ["musai.world", "laws", "--world", "kiln"]
+    },
+    {
+      "id": "plot-mended",
+      "args": ["musai.world", "plot", "--world", "kiln"]
+    },
+    {
+      "id": "land-market",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "the-market",
+        "--at",
+        "market",
+        "--order",
+        "1/2",
+        "--reads",
+        "bram",
+        "--reads",
+        "vase",
+        "--states",
+        "{\"sentence\": \"Bram sold a blue vase in Marrow.\", \"subject\": \"bram\", \"predicate\": \"in\", \"value\": \"Marrow\"}",
+        "--world",
+        "kiln"
+      ]
+    },
+    {
+      "id": "check-market",
+      "args": ["musai.world", "check", "--scene", "the-market", "--world", "kiln"]
+    },
+    {
+      "id": "fork-latch",
+      "args": ["musai.world", "fork", "--base", "kiln", "--question", "what if the latch held", "--world", "kiln-latch"]
+    },
+    {
+      "id": "latch-sound",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "kiln",
+        "--predicate",
+        "latch",
+        "--value",
+        "sound",
+        "--at",
+        "firing",
+        "--correct",
+        "--world",
+        "kiln-latch"
+      ]
+    },
+    {
+      "id": "law-shelf",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "shelf",
+        "--form",
+        "bound",
+        "--predicate",
+        "coin",
+        "--most",
+        "4",
+        "--world",
+        "kiln-latch"
+      ]
+    },
+    {
+      "id": "compare-latch",
+      "args": ["musai.world", "compare", "--world", "kiln-latch"]
+    },
+    {
+      "id": "laws-latch",
+      "args": ["musai.world", "laws", "--world", "kiln-latch"]
+    },
+    {
+      "id": "drop-latch",
+      "args": ["musai.world", "drop", "--world", "kiln-latch"]
+    },
+    {
+      "id": "ana-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-ana"]
+    },
+    {
+      "id": "ana-forks",
+      "args": [
+        "musai.world",
+        "fork",
+        "--base",
+        "kiln",
+        "--question",
+        "wren sees bram on the cart road",
+        "--world",
+        "kiln-ana",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-wren-sees",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "wren",
+        "--subject",
+        "bram",
+        "--predicate",
+        "in",
+        "--at",
+        "market",
+        "--world",
+        "kiln-ana",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-cause",
+      "args": [
+        "musai.world",
+        "cause",
+        "--subject",
+        "bram",
+        "--predicate",
+        "in",
+        "--at",
+        "market",
+        "--because",
+        "bram/debt=owing",
+        "--note",
+        "bram carts the vase to market to pay his debt",
+        "--world",
+        "kiln-ana",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-plot",
+      "args": ["musai.world", "plot", "--world", "kiln-ana", "--workspace", "$WORKSPACE-ana"]
+    },
+    {
+      "id": "ana-merges",
+      "args": ["musai.world", "merge", "--branch", "kiln-ana", "--world", "kiln", "--workspace", "$WORKSPACE-ana"],
+      "exit": 5
+    },
+    {
+      "id": "keeper-fetches-ana",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ana/.musai"]
+    },
+    {
+      "id": "review-ana",
+      "args": ["musai.world", "review", "--world", "kiln-ana"]
+    },
+    {
+      "id": "merge-ana",
+      "args": ["musai.world", "merge", "--branch", "kiln-ana", "--world", "kiln"]
+    },
+    {
+      "id": "plot-merged",
+      "args": ["musai.world", "plot", "--world", "kiln"]
+    },
+    {
+      "id": "why-merged",
+      "args": ["musai.world", "why", "--subject", "wren", "--predicate", "suspects", "--world", "kiln"]
+    },
+    {
+      "id": "mind-merged",
+      "args": ["musai.world", "mind", "--knower", "wren", "--at", "market", "--world", "kiln"]
+    },
+    {
+      "id": "laws-merged",
+      "args": ["musai.world", "laws", "--world", "kiln"]
+    },
+    {
+      "id": "overview-merged",
+      "args": ["musai.world", "overview", "--world", "kiln"]
+    },
+    {
+      "id": "check-merged",
+      "args": ["musai.world", "check", "--scene", "the-market", "--world", "kiln"]
+    },
+    {
+      "id": "branches",
+      "args": ["musai.world", "branches"]
+    }
+  ]
+}

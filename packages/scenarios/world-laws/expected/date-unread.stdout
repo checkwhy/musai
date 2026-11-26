@@ -1,0 +1,1 @@
+{"about":["musai.world/moment"],"code":"invocation","detail":"musai.world/moment refused: --on takes a date such as 1872-10-02, 1872-10, 1872-10-02T20:45, --07-07 where no year is stated, or a range a..b, not \"the third of March\"","reason":"invalid-input"}

@@ -1,0 +1,26 @@
+world mill
+
+predicate acts  many    ; means what someone does that the story turns on
+predicate in    changes ; means where someone is
+
+moment market
+moment night   after market
+moment fair    after market
+
+@market
+  hob.acts = sells the grey mare
+  hob.acts = buys a lantern
+  hob.in = "Kettleby, by the mill"
+  hob.acts = "pays the smith; then the miller" ; because hob.in = "Kettleby, by the mill"
+
+@night
+  nell learns hob.acts = sells the grey mare
+  nell learns hob.in = "Kettleby, by the mill"
+
+event fire at night
+  with hob
+  hob.acts = beats the flames out
+  hob.acts = carries the miller's boy
+
+@fair
+  hob.in = Marlow

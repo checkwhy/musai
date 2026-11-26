@@ -1,0 +1,1 @@
+{"module":"fixture-ledger","ok":true,"results":[{"contribution":"fixture-ledger/note","fixture":"two-lines","host":"in-process","mismatches":[],"status":"pass"},{"contribution":"fixture-ledger/note","fixture":"two-lines","host":"replay","mismatches":[],"status":"pass"}]}

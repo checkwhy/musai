@@ -7,34 +7,44 @@ import type { OperationContext, Workspace } from "@musai/api-core";
 import {
   type AdmittedDeclaration,
   admitPlan,
-  isOperationError,
+  OperationError,
   openWorkspace,
   perform,
   realisePlan,
-  runHandler,
 } from "@musai/api-core";
 import { buildModule, type ModuleArtefacts } from "@musai/devkit";
 import { IndexDb } from "@musai/fold";
-import { INVOCATION_LIMITS_SLOT_ID, type OperationPlan } from "@musai/modules";
+import type { OperationPlan } from "@musai/modules";
 import {
   type AttestationRecord,
+  type ClaimRecord,
   type Clock,
+  CURRENT_SCHEMA_VERSIONS,
   type EffectClass,
-  PACK_IRREVERSIBLE_SLOT_ID,
   type PerformedRunRecord,
   type RecordKind,
   recordId,
+  slotFor,
   timestamp,
   versionString,
 } from "@musai/records";
-import { initWorkspace, LOCAL_DIR, SLOTS_CONFIG_KEY, Store } from "@musai/store";
-import { blobStoreOf, fixedClock, fixtureBrief, foldedIndex, writeTrustFile } from "@musai/test-support";
+import { initWorkspace, LOCAL_DIR, readTrustTip, SLOTS_CONFIG_KEY, Store } from "@musai/store";
+import {
+  blobStoreOf,
+  fixedClock,
+  foldedIndex,
+  placeWorkspaceKey,
+  type TestKey,
+  vouchInstall,
+  writeTrustFile,
+} from "@musai/test-support";
 import { mintAttestation } from "@musai/trust";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { CHECK_CLAIM_TYPE } from "../src/claim-ref.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { installDistributionModule, readDistributionArtefacts } from "../src/distribution.js";
 import { admitDrafts } from "../src/drafts.js";
-import { mintRuling } from "../src/gate/ruling-mint.js";
-import { caseBook } from "../src/ops/case.js";
+import { mintRuling } from "../src/ruling-mint.js";
 
 const BOOKED_AT = timestamp("2026-01-01T00:00:00.000Z");
 const ATTESTED_AT = timestamp("2026-03-04T05:06:07.000Z");
@@ -57,6 +67,8 @@ describe("a plan realised and performed", () => {
   let workspace: string;
   let artefacts: ModuleArtefacts;
   let held: DisposableStack;
+  /** The workspace's own key, which a performed plan's attestations are signed with. */
+  let own: TestKey;
 
   beforeAll(async () => {
     artefacts = await readDistributionArtefacts();
@@ -65,7 +77,8 @@ describe("a plan realised and performed", () => {
   beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-plan-"));
     held = new DisposableStack();
-    await initWorkspace(workspace, { now: fixedClock(BOOKED_AT) });
+    const { gitDir } = await initWorkspace(workspace, { now: fixedClock(BOOKED_AT) });
+    own = await placeWorkspaceKey(gitDir, fixedClock(BOOKED_AT));
     const store = storeAt();
     using index = new IndexDb(":memory:");
     await index.fold(store);
@@ -82,25 +95,37 @@ describe("a plan realised and performed", () => {
   }
 
   function contextFor(fields: Partial<OperationContext> = {}): OperationContext {
-    return { workspace, scope, now: fixedClock(ATTESTED_AT), ...fields };
+    return { core: MUSAI_CORE, workspace, scope, now: fixedClock(ATTESTED_AT), ...fields };
   }
 
   async function opened(): Promise<Workspace> {
-    return held.use(await openWorkspace({ workspace, scope, now: fixedClock(ATTESTED_AT) }));
+    return held.use(await openWorkspace({ core: MUSAI_CORE, workspace, scope, now: fixedClock(ATTESTED_AT) }));
   }
 
-  /** A real booking's records as drafts: a case with its claims, which any workspace can mint. */
-  async function draftsOfABooking(slug: string): Promise<OperationPlan["put"]> {
-    const planned = await runHandler(
-      caseBook,
-      { slug, about: ["https://example.test/a"] },
-      contextFor({ mode: "plan" }),
-    );
-    return planned.minted.map((item) => ({ kind: item.kind as "case" | "claim", value: item.record }));
+  /** Two claims of the check sentence type, drafted unwritten, which any workspace can mint. */
+  async function draftedClaims(slug: string): Promise<OperationPlan["put"]> {
+    const type = (await opened()).claimTypes.get(CHECK_CLAIM_TYPE)!;
+    return ["first", "second"].map((which) => {
+      const conditions = { statement: `${slug}: the ${which} sentence` };
+      const value: ClaimRecord = {
+        kind: "claim",
+        supersedes: [],
+        schemaVersion: CURRENT_SCHEMA_VERSIONS.claim,
+        type: CHECK_CLAIM_TYPE,
+        about: ["https://example.test/a"],
+        slot: slotFor(type, conditions),
+        conditions,
+        canonical: conditions,
+        rendering: conditions.statement,
+        evidence: [],
+        exclusiveGroup: null,
+      };
+      return { kind: "claim" as const, value };
+    });
   }
 
   async function attestedPlan(): Promise<OperationPlan> {
-    return { put: await draftsOfABooking("attested"), attest: [{ subject: { put: 0 }, purpose: "made" }], needs: [] };
+    return { put: await draftedClaims("attested"), attest: [{ subject: { put: 0 }, purpose: "made" }], needs: [] };
   }
 
   test("a plan realised twice at one head answers with the same ids", async () => {
@@ -133,12 +158,12 @@ describe("a plan realised and performed", () => {
     expect(record.via).toBe("model");
     expect(record.principalClass).toBe("agent");
     expect(record.at).toBe(ATTESTED_AT);
-    expect(record.subject).toBe(realised.minted[0]!.id);
+    expect(record).toMatchObject({ subject: realised.minted[0]!.id });
   });
 
   test("an attestation naming a put entry the plan does not hold is refused, naming the index", async () => {
     const plan: OperationPlan = {
-      put: await draftsOfABooking("short"),
+      put: await draftedClaims("short"),
       attest: [{ subject: { put: 7 }, purpose: "made" }],
       needs: [],
     };
@@ -146,27 +171,14 @@ describe("a plan realised and performed", () => {
       (error: unknown) => error,
     );
 
-    expect(isOperationError(refusal)).toBe(true);
+    expect(refusal instanceof OperationError).toBe(true);
     expect(refusal).toMatchObject({ reason: "invalid-input", about: ["7"] });
     expect((refusal as Error).message).toContain("put entry 7");
   });
 
-  test("a plan asking for an attestation is refused where the context establishes no principal", async () => {
-    const refusal = await realisePlan(
-      await attestedPlan(),
-      await opened(),
-      contextFor({ via: "tty" }),
-      REALISING,
-      undefined,
-    ).catch((error: unknown) => error);
-
-    expect(isOperationError(refusal)).toBe(true);
-    expect(refusal).toMatchObject({ reason: "invalid-input", about: ["principal"] });
-  });
-
   test("a draft of a kind no admission covers is refused by entry rather than admitted in silence", async () => {
     const view = await opened();
-    const [subject] = await view.put(await draftsOfABooking("uncovered"));
+    const [subject] = await view.put(await draftedClaims("uncovered"));
     const attestation = mintAttestation({
       subject: subject!,
       principal: SOMEONE,
@@ -174,24 +186,21 @@ describe("a plan realised and performed", () => {
       via: "tty",
       purpose: "made",
       at: ATTESTED_AT,
+      trust: await readTrustTip({ gitDir: join(workspace, ".musai") }),
     });
     const plan: OperationPlan = { put: [{ kind: "attestation", value: attestation.record }], attest: [], needs: [] };
     const realised = await realisePlan(plan, view, contextFor({ via: "tty" }), REALISING, SOMEONE);
 
     const refusal = await admitDrafts(plan, realised, REALISING, view).catch((error: unknown) => error);
 
-    expect(isOperationError(refusal)).toBe(true);
+    expect(refusal instanceof OperationError).toBe(true);
     expect(refusal).toMatchObject({ reason: "invalid-output", about: [REALISING, "put/0"] });
   });
 
-  test("a pack's case asking for a salt cites the salted ids of the claims it drafts beside it, and is admitted", async () => {
-    const drafts = await draftsOfABooking("salted-pack-case");
+  test("a pack's claims asking for a salt realise to the same ids twice, each carrying its salt, and are admitted", async () => {
+    const drafts = await draftedClaims("salted-pack-claims");
     const plan: OperationPlan = {
-      put: drafts.map((entry) => ({
-        ...entry,
-        salt: true as const,
-        ...(entry.kind === "case" ? { about: ["https://example.test/a"] } : {}),
-      })),
+      put: drafts.map((entry) => ({ ...entry, salt: true as const })),
       attest: [],
       needs: [],
     };
@@ -202,47 +211,14 @@ describe("a plan realised and performed", () => {
 
     const again = await realisePlan(plan, view, contextFor({ via: "tty" }), REALISING, SOMEONE);
     expect(again.minted.map((item) => item.id)).toEqual(realised.minted.map((item) => item.id));
-
-    const [booked, ...claims] = realised.minted;
-    expect(booked!.kind).toBe("case");
-    expect((booked!.record as { claims: string[] }).claims).toEqual(claims.map((item) => item.id));
-    for (const item of claims) {
+    for (const item of realised.minted) {
       expect(item.record).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{64}$/) });
     }
   });
 
-  test("a pack's case asking for no salt cites the salted ids of the claims it drafts salted, and plan and perform agree", async () => {
-    const drafts = await draftsOfABooking("unsalted-case-salted-claims");
-    const plan: OperationPlan = {
-      put: drafts.map((entry) =>
-        entry.kind === "case" ? { ...entry, about: ["https://example.test/a"] } : { ...entry, salt: true as const },
-      ),
-      attest: [],
-      needs: [],
-    };
-    const view = await opened();
-    const context = contextFor({ via: "tty" });
-
-    const realised = await realisePlan(plan, view, context, REALISING, SOMEONE);
-    await admitDrafts(plan, realised, REALISING, view);
-    const applied = await perform(realised, plan.needs, view);
-
-    const [booked, ...claims] = realised.minted;
-    expect(booked!.record).not.toHaveProperty("salt");
-    expect((booked!.record as { claims: string[] }).claims).toEqual(claims.map((item) => item.id));
-    for (const item of claims) {
-      expect(item.record).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    }
-    expect(applied.minted.map((item) => item.id)).toEqual(realised.minted.map((item) => item.id));
-  });
-
-  test("a pack's case over claims drafted unsalted mints as before and creates no workspace key", async () => {
-    const drafts = await draftsOfABooking("unsalted-case-unsalted-claims");
-    const plan: OperationPlan = {
-      put: drafts.map((entry) => (entry.kind === "case" ? { ...entry, about: ["https://example.test/a"] } : entry)),
-      attest: [],
-      needs: [],
-    };
+  test("a pack's claims drafted unsalted mint at the ids of their records and create no workspace key", async () => {
+    const drafts = await draftedClaims("unsalted-claims");
+    const plan: OperationPlan = { put: drafts, attest: [], needs: [] };
     const view = await opened();
 
     const realised = await realisePlan(plan, view, contextFor({ via: "tty" }), REALISING, SOMEONE);
@@ -251,53 +227,6 @@ describe("a plan realised and performed", () => {
     expect(realised.minted.map((item) => item.id)).toEqual(
       drafts.map((entry) => recordId(entry.value as Record<string, unknown>)),
     );
-    expect(await readdir(join(workspace, ".musai", LOCAL_DIR))).not.toContain("keys.json");
-  });
-
-  test("a pack's case asking for a salt may cite claims that ask for none, and a citation of neither derivation is refused", async () => {
-    const drafts = await draftsOfABooking("salted-case-unsalted-claims");
-    const plan: OperationPlan = {
-      put: drafts.map((entry) =>
-        entry.kind === "case" ? { ...entry, salt: true as const, about: ["https://example.test/a"] } : entry,
-      ),
-      attest: [],
-      needs: [],
-    };
-    const view = await opened();
-    const context = contextFor({ via: "tty" });
-    const realised = await realisePlan(plan, view, context, REALISING, SOMEONE);
-    await admitDrafts(plan, realised, REALISING, view);
-
-    const stray = {
-      ...plan.put[0]!,
-      value: { ...(plan.put[0]!.value as object), claims: [`sha256:${"0".repeat(64)}`] },
-    };
-    const strayPlan = { ...plan, put: [stray, ...plan.put.slice(1)] };
-    const strayRealised = await realisePlan(strayPlan, view, context, REALISING, SOMEONE);
-    const cited = await admitDrafts(strayPlan, strayRealised, REALISING, view).catch((error: unknown) => error);
-
-    expect(cited).toMatchObject({ reason: "invalid-output", about: [REALISING, "put/0"] });
-    expect((cited as Error).message).toContain("its booking derives");
-  });
-
-  test("a pack's unsalted case citing an id its booking does not derive is refused, and creates no workspace key", async () => {
-    const drafts = await draftsOfABooking("unsalted-stray-case");
-    const stray = drafts.map((entry) =>
-      entry.kind === "case"
-        ? {
-            ...entry,
-            about: ["https://example.test/a"],
-            value: { ...(entry.value as object), claims: [`sha256:${"0".repeat(64)}`] },
-          }
-        : entry,
-    );
-    const plan: OperationPlan = { put: stray, attest: [], needs: [] };
-    const view = await opened();
-    const realised = await realisePlan(plan, view, contextFor({ via: "tty" }), REALISING, SOMEONE);
-
-    const cited = await admitDrafts(plan, realised, REALISING, view).catch((error: unknown) => error);
-
-    expect(cited).toMatchObject({ reason: "invalid-output", about: [REALISING, "put/0"] });
     expect(await readdir(join(workspace, ".musai", LOCAL_DIR))).not.toContain("keys.json");
   });
 
@@ -312,8 +241,8 @@ describe("a plan realised and performed", () => {
     ]);
   });
 
-  test("a booking's claims drafted with no slot realise to the ids the booking shows", async () => {
-    const drafts = await draftsOfABooking("unslotted");
+  test("claims drafted with no slot realise to the ids their drafted slots give", async () => {
+    const drafts = await draftedClaims("unslotted");
     const unslotted = drafts.map((entry) => {
       if (entry.kind !== "claim") {
         return entry;
@@ -337,7 +266,7 @@ describe("a plan realised and performed", () => {
   });
 
   test("a claim drafted with no slot and conditions that are not an object is refused by entry, naming the conditions", async () => {
-    const drafts = await draftsOfABooking("unconditioned");
+    const drafts = await draftedClaims("unconditioned");
     const index = drafts.findIndex((entry) => entry.kind === "claim");
     const { slot: _slot, ...value } = drafts[index]!.value as Record<string, unknown>;
     const put = drafts.map((entry, at) =>
@@ -352,7 +281,7 @@ describe("a plan realised and performed", () => {
       SOMEONE,
     ).catch((error: unknown) => error);
 
-    expect(isOperationError(refusal)).toBe(true);
+    expect(refusal instanceof OperationError).toBe(true);
     expect(refusal).toMatchObject({ reason: "invalid-output", about: [REALISING, `put/${index}`] });
     expect((refusal as Error).message).toContain("conditions");
     expect((refusal as Error).message).not.toContain("slot must be");
@@ -362,7 +291,7 @@ describe("a plan realised and performed", () => {
     const plan = await attestedPlan();
     const context = contextFor({ via: "tty" });
     const view = await opened();
-    const realised = await realisePlan(plan, view, context, REALISING, SOMEONE);
+    const realised = await realisePlan(plan, view, context, REALISING, own.principal);
     const before = await storeAt().tip();
 
     const applied = await perform(realised, plan.needs, view);
@@ -400,17 +329,18 @@ describe("a plan realised and performed", () => {
 
     const unknown: OperationPlan["needs"] = [{ kind: "invoke", contribution: "musai.core/no-such", input: {} }];
     const refusal = await perform(realised, unknown, view).catch((error: unknown) => error);
-    expect(isOperationError(refusal)).toBe(true);
+    expect(refusal instanceof OperationError).toBe(true);
     expect((refusal as Error).message).toContain("holds no contribution of that id");
   });
 
   test("a plan's invoke need runs under the invocation limits the workspace's configuration assigns at the project layer", async () => {
     using folded = await foldedIndex(storeAt());
-    await buildModule(ALLOCATES_MODULE_DIR, storeAt(), {
+    const { moduleRecordId } = await buildModule(ALLOCATES_MODULE_DIR, storeAt(), {
       blobs: blobStoreOf(workspace),
       index: folded,
       now: fixedClock(BOOKED_AT),
     });
+    await vouchInstall(storeAt(), moduleRecordId);
     const needs: OperationPlan["needs"] = [
       {
         kind: "invoke",
@@ -435,13 +365,15 @@ describe("a plan realised and performed", () => {
     await writeTrustFile(
       { gitDir: join(workspace, ".musai") },
       "config.json",
-      JSON.stringify({ [SLOTS_CONFIG_KEY]: { [INVOCATION_LIMITS_SLOT_ID]: { timeLimitMs: 2000, memoryLimitMb: 8 } } }),
+      JSON.stringify({
+        [SLOTS_CONFIG_KEY]: { [MUSAI_CORE.slots.invocationLimits]: { timeLimitMs: 2000, memoryLimitMb: 8 } },
+      }),
     );
     const boundedView = await opened();
     const bounded = await realisePlan({ put: [], attest: [], needs }, boundedView, contextFor(), REALISING, SOMEONE);
     const refusal = await perform(bounded, needs, boundedView).catch((error: unknown) => error);
 
-    expect(isOperationError(refusal)).toBe(true);
+    expect(refusal instanceof OperationError).toBe(true);
     expect((refusal as Error).message).toContain("memory-limit");
   }, 60_000);
 
@@ -492,14 +424,14 @@ describe("a plan realised and performed", () => {
     test.each([
       [
         "puts a record",
-        async (): Promise<OperationPlan> => ({ put: await draftsOfABooking("read"), attest: [], needs: [] }),
+        async (): Promise<OperationPlan> => ({ put: await draftedClaims("read"), attest: [], needs: [] }),
       ],
       ["attests", async (): Promise<OperationPlan> => ({ ...(await attestedPlan()), put: [] })],
       ["carries a need", async (): Promise<OperationPlan> => ({ put: [], attest: [], needs: [runNeed] })],
     ])("a read whose plan %s is refused invalid-output, naming the operation", async (_label, planOf) => {
       const plan = await planOf();
       const view = await opened();
-      expect(() => admitPlan(plan, declaring(null, "read"), view, contextFor(), SOMEONE)).toThrow(
+      expect(() => admitPlan(plan, declaring(null, "read"), view, SOMEONE)).toThrow(
         expect.objectContaining({ reason: "invalid-output", about: ["fixture.write@1"] }),
       );
     });
@@ -507,20 +439,17 @@ describe("a plan realised and performed", () => {
     test("a write whose plan carries a need is refused invalid-output, naming the operation", async () => {
       const view = await opened();
       expect(() =>
-        admitPlan({ put: [], attest: [], needs: [runNeed] }, declaring(null, "write"), view, contextFor(), SOMEONE),
+        admitPlan({ put: [], attest: [], needs: [runNeed] }, declaring(null, "write"), view, SOMEONE),
       ).toThrow(expect.objectContaining({ reason: "invalid-output", about: ["fixture.write@1"] }));
     });
 
     test("a read with an empty plan, a write that puts and a performing plan with a need are admitted", async () => {
       const view = await opened();
-      const context = contextFor({ via: "tty" });
-      expect(() =>
-        admitPlan({ put: [], attest: [], needs: [] }, declaring(null, "read"), view, context, SOMEONE),
-      ).not.toThrow();
+      expect(() => admitPlan({ put: [], attest: [], needs: [] }, declaring(null, "read"), view, SOMEONE)).not.toThrow();
       const attested = await attestedPlan();
-      expect(() => admitPlan(attested, declaring(null, "write"), view, context, SOMEONE)).not.toThrow();
+      expect(() => admitPlan(attested, declaring(null, "write"), view, SOMEONE)).not.toThrow();
       expect(() =>
-        admitPlan({ put: [], attest: [], needs: [runNeed] }, declaring(null, "performs"), view, context, SOMEONE),
+        admitPlan({ put: [], attest: [], needs: [runNeed] }, declaring(null, "performs"), view, SOMEONE),
       ).not.toThrow();
     });
   });
@@ -536,21 +465,21 @@ describe("a plan realised and performed", () => {
 
     test("is refused where the project's configuration says nothing, naming the operation and the slot", async () => {
       const view = await opened();
-      const plan: OperationPlan = { put: await draftsOfABooking("refused"), attest: [], needs: [] };
+      const plan: OperationPlan = { put: await draftedClaims("refused"), attest: [], needs: [] };
 
       const refusal = (() => {
         try {
-          admitPlan(plan, irreversible, view, contextFor(), SOMEONE);
+          admitPlan(plan, irreversible, view, SOMEONE);
           return undefined;
         } catch (error) {
           return error;
         }
       })();
 
-      expect(isOperationError(refusal)).toBe(true);
+      expect(refusal instanceof OperationError).toBe(true);
       expect(refusal).toMatchObject({
         reason: "not-authorised",
-        about: ["fixture.pack/erase@1", PACK_IRREVERSIBLE_SLOT_ID],
+        about: ["fixture.pack/erase@1", MUSAI_CORE.slots.packIrreversible],
       });
       expect((refusal as Error).message).toContain("fixture.pack");
       expect((refusal as Error).message).toContain('"slots"');
@@ -560,12 +489,12 @@ describe("a plan realised and performed", () => {
       await writeTrustFile(
         { gitDir: join(workspace, ".musai") },
         "config.json",
-        JSON.stringify({ slots: { [PACK_IRREVERSIBLE_SLOT_ID]: true } }),
+        JSON.stringify({ slots: { [MUSAI_CORE.slots.packIrreversible]: true } }),
       );
       const view = await opened();
-      const plan: OperationPlan = { put: await draftsOfABooking("allowed"), attest: [], needs: [] };
+      const plan: OperationPlan = { put: await draftedClaims("allowed"), attest: [], needs: [] };
 
-      expect(() => admitPlan(plan, irreversible, view, contextFor(), SOMEONE)).not.toThrow();
+      expect(() => admitPlan(plan, irreversible, view, SOMEONE)).not.toThrow();
     });
   });
 
@@ -578,16 +507,16 @@ describe("a plan realised and performed", () => {
       const plan = await attestedPlan();
       const view = await opened();
 
-      expect(() => admitPlan(plan, declaring("rule"), view, contextFor({ via: "tty" }), SOMEONE_ELSE)).toThrow(
+      expect(() => admitPlan(plan, declaring("rule"), view, SOMEONE_ELSE)).toThrow(
         expect.objectContaining({ reason: "not-authorised", about: [SOMEONE_ELSE, "rule"] }),
       );
     });
 
     test("an operation declaring an authority is refused where the context establishes no principal", async () => {
       const view = await opened();
-      const plan: OperationPlan = { put: await draftsOfABooking("nobody"), attest: [], needs: [] };
+      const plan: OperationPlan = { put: await draftedClaims("nobody"), attest: [], needs: [] };
 
-      expect(() => admitPlan(plan, declaring("rule"), view, contextFor(), undefined)).toThrow(
+      expect(() => admitPlan(plan, declaring("rule"), view, undefined)).toThrow(
         expect.objectContaining({ reason: "not-authorised", about: ["fixture.write@1", "rule"] }),
       );
     });
@@ -596,7 +525,7 @@ describe("a plan realised and performed", () => {
       const plan = await attestedPlan();
       const view = await opened();
 
-      expect(() => admitPlan(plan, declaring("rule"), view, contextFor({ via: "tty" }), ARBITER)).not.toThrow();
+      expect(() => admitPlan(plan, declaring("rule"), view, ARBITER)).not.toThrow();
     });
   });
 
@@ -612,10 +541,10 @@ describe("a plan realised and performed", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
 
-    test("records only: a case.book plan realised once and performed writes exactly the ids it showed", async () => {
-      using view = await openWorkspace({ workspace, scope, now: liveClock() });
+    test("records only: a plan of claims realised once and performed writes exactly the ids it showed", async () => {
+      using view = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now: liveClock() });
       const context = contextFor({ via: "tty" });
-      const plan: OperationPlan = { put: await draftsOfABooking("live-clock-records-only"), attest: [], needs: [] };
+      const plan: OperationPlan = { put: await draftedClaims("live-clock-records-only"), attest: [], needs: [] };
 
       const realised = await realisePlan(plan, view, context, REALISING, SOMEONE);
       await letTheClockMove();
@@ -627,31 +556,23 @@ describe("a plan realised and performed", () => {
       }
     });
 
-    test("records and an attestation: a ruling.make plan realised once and performed writes exactly the ids and the instant it showed", async () => {
-      using view = await openWorkspace({ workspace, scope, now: liveClock() });
+    test("records and an attestation: a ruling plan realised once and performed writes exactly the ids and the instant it showed", async () => {
+      using view = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now: liveClock() });
       const context = contextFor({ via: "tty" });
-      const drafted = await draftsOfABooking("live-clock-ruling-claim");
-      const written = await view.put(drafted);
-      const claimIndex = drafted.findIndex((entry) => entry.kind === "claim");
-      const claimId = written[claimIndex]!;
-      const [briefId] = await view.put([{ kind: "run", value: fixtureBrief("brief for the structural ruling") }]);
+      const drafted = await draftedClaims("live-clock-ruling-claim");
+      const [claimId] = await view.put(drafted);
 
-      const rulingPlan = await mintRuling(
-        view,
-        {
-          claim: claimId,
-          verdict: "holds",
-          reason: "the structural invariant, not the clock, decides this",
-          brief: briefId!,
-          supersedes: [],
-          via: "tty",
-          principal: SOMEONE,
-        },
-        context,
-      );
+      const rulingPlan = await mintRuling(view, {
+        claim: claimId!,
+        verdict: "holds",
+        reason: "the structural invariant, not the clock, decides this",
+        supersedes: [],
+        via: "tty",
+        principal: own.principal,
+      });
       const plan: OperationPlan = { put: rulingPlan.put, attest: rulingPlan.attest, needs: [] };
 
-      const realised = await realisePlan(plan, view, context, REALISING, SOMEONE);
+      const realised = await realisePlan(plan, view, context, REALISING, own.principal);
       await letTheClockMove();
       const applied = await perform(realised, plan.needs, view);
 
@@ -662,11 +583,11 @@ describe("a plan realised and performed", () => {
     });
 
     test("a plan whose need names a binary no installed module declares is refused undeclared-binary, naming the binary, and writes nothing", async () => {
-      using view = await openWorkspace({ workspace, scope, now: liveClock() });
+      using view = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now: liveClock() });
       const context = contextFor({ via: "tty" });
       const undeclared = "definitely-not-a-real-binary-musai-test";
       const plan: OperationPlan = {
-        put: await draftsOfABooking("live-clock-undeclared"),
+        put: await draftedClaims("live-clock-undeclared"),
         attest: [],
         needs: [
           {
@@ -687,16 +608,16 @@ describe("a plan realised and performed", () => {
 
       const refusal = await perform(realised, plan.needs, view).catch((error: unknown) => error);
 
-      expect(isOperationError(refusal)).toBe(true);
+      expect(refusal instanceof OperationError).toBe(true);
       expect(refusal).toMatchObject({ reason: "undeclared-binary", detail: expect.stringContaining(undeclared) });
       expect(await storeAt().tip()).toBe(tip);
     });
 
     test("a plan carrying a need: the ids realise showed still equal what perform wrote, with the need's receipt performed in between", async () => {
-      using view = await openWorkspace({ workspace, scope, now: liveClock() });
+      using view = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now: liveClock() });
       const context = contextFor({ via: "tty" });
       const plan: OperationPlan = {
-        put: await draftsOfABooking("live-clock-needs"),
+        put: await draftedClaims("live-clock-needs"),
         attest: [],
         needs: [
           {

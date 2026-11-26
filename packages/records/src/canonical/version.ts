@@ -1,5 +1,5 @@
 import { versionString } from "./numbers.js";
 
-/** Bumped when a change to status, authority or staleness would relabel a claim. A case whose pin
- * differs goes stale rather than being refused. */
-export const EVALUATOR_VERSION = versionString("1");
+/** The runner's version as every receipt's performer names it, so it enters the receipt's id:
+ * bumped only when a change to how the runner performs a recipe would change what it observes. */
+export const RUNNER_VERSION = versionString("1");

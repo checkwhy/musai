@@ -14,6 +14,14 @@ function ownConfigArgs(gitDir: string, args: readonly string[]): string[] {
   return ["config", "--file", join(gitDir, "config"), ...args];
 }
 
+/** Pinned to sha1 like the store's own repository, so a tree measured in it is named as its are. */
+export async function gitInitWorkTree(dir: string): Promise<void> {
+  await execa("git", ["init", "--quiet", "--object-format=sha1", "--initial-branch", "main", dir], {
+    env: withoutGitVariables(),
+    extendEnv: false,
+  });
+}
+
 /** A test's oracle for what a repository is, read without the shell's environment. */
 export async function ownGit(gitDir: string, args: readonly string[]): Promise<string> {
   const { stdout } = await execa("git", ["--git-dir", gitDir, ...args], {

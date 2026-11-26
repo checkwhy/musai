@@ -1,0 +1,1 @@
+[{"type":"text","text":"{\"about\":[\"sha256:<id-4>\",\"docs/README.md\",\"docs/check.js\"],\"detail\":\"refusing to narrow <id-5:12>: its trace read docs/README.md, docs/check.js, which none of musai.core/subtree({\\\"path\\\":\\\"src\\\"})#git-tree covers; check it with --input naming what it reads, and narrow it again\",\"reason\":\"undeclared-read\"}"}]

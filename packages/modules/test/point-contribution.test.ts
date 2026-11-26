@@ -15,11 +15,11 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { installModule, UnknownContributionPointError } from "../src/module/install.js";
 import { PointRefusedError, pointFor, readPointDeclarations } from "../src/module/point-registry.js";
-import { SubprocessHost } from "../src/module/subprocess-host.js";
 import {
   type ContributionPoint,
   ENVELOPE_PROTOCOL,
   type EnvelopeRequest,
+  type EnvelopeResponse,
   type InvokedContribution,
   kernelPoint,
 } from "../src/rule/envelope.js";
@@ -324,7 +324,7 @@ describe("a contribution is installed after its point", () => {
   });
 });
 
-describe("both hosts check an exchange against the point they are handed, byte-identically", () => {
+describe("the host checks an exchange against the point it is handed", () => {
   let scratchDir: string;
   let modulePath: string;
 
@@ -359,27 +359,19 @@ describe("both hosts check an exchange against the point they are handed, byte-i
     };
   }
 
-  async function bothResponses(request: EnvelopeRequest, contribution: InvokedContribution) {
-    const inProcess = new InProcessHost();
-    const subprocess = new SubprocessHost();
+  async function responseTo(request: EnvelopeRequest, contribution: InvokedContribution): Promise<EnvelopeResponse> {
+    const host = new InProcessHost();
     try {
-      const inProcessLoaded = await inProcess.load(modulePath, "invoke");
-      const subprocessLoaded = await subprocess.load(modulePath, "invoke");
-      const { response: inProcessResponse } = await inProcess.invoke(inProcessLoaded, request, contribution);
-      const { response: subprocessResponse } = await subprocess.invoke(subprocessLoaded, request, contribution);
-      return { inProcessResponse, subprocessResponse };
+      const loaded = await host.load(modulePath, "invoke");
+      return (await host.invoke(loaded, request, contribution)).response;
     } finally {
-      await inProcess.close();
+      await host.close();
     }
   }
 
   it("refuses a data-role point with the unknown-contribution code, never running the module", async () => {
-    const { inProcessResponse, subprocessResponse } = await bothResponses(
-      requestAt("slot"),
-      contributionAt("slot", kernelPoint("slot")!),
-    );
+    const inProcessResponse = await responseTo(requestAt("slot"), contributionAt("slot", kernelPoint("slot")!));
 
-    expect(subprocessResponse).toEqual(inProcessResponse);
     expect(inProcessResponse.ok).toBe(false);
     if (!inProcessResponse.ok) {
       expect(inProcessResponse.error.code).toBe("unknown-contribution");
@@ -389,12 +381,11 @@ describe("both hosts check an exchange against the point they are handed, byte-i
 
   it("refuses a contributed data-role point exactly as it refuses a kernel one", async () => {
     const contributed: ContributionPoint = { name: "fixture/listing", input: true, output: true, role: "data" };
-    const { inProcessResponse, subprocessResponse } = await bothResponses(
+    const inProcessResponse = await responseTo(
       requestAt("fixture/listing"),
       contributionAt("fixture/listing", contributed),
     );
 
-    expect(subprocessResponse).toEqual(inProcessResponse);
     expect(inProcessResponse.ok).toBe(false);
     if (!inProcessResponse.ok) {
       expect(inProcessResponse.error.code).toBe("unknown-contribution");
@@ -402,12 +393,8 @@ describe("both hosts check an exchange against the point they are handed, byte-i
   });
 
   it("refuses a handed point that does not answer for the entry's own kind", async () => {
-    const { inProcessResponse, subprocessResponse } = await bothResponses(
-      requestAt("rule"),
-      contributionAt("rule", kernelPoint("parser")!),
-    );
+    const inProcessResponse = await responseTo(requestAt("rule"), contributionAt("rule", kernelPoint("parser")!));
 
-    expect(subprocessResponse).toEqual(inProcessResponse);
     expect(inProcessResponse.ok).toBe(false);
     if (!inProcessResponse.ok) {
       expect(inProcessResponse.error.code).toBe("unknown-contribution");
@@ -438,15 +425,8 @@ describe("both hosts check an exchange against the point they are handed, byte-i
     const answered = { ok: true, output: { kind: "verdict", label: "holds", reason: "ran" }, diagnostics: [] };
 
     for (let round = 0; round < 2; round++) {
-      const { inProcessResponse, subprocessResponse } = await bothResponses(
-        requestAt("fixture/decides"),
-        declaredWithIds(),
-      );
-      expect({ round, inProcessResponse, subprocessResponse }).toEqual({
-        round,
-        inProcessResponse: answered,
-        subprocessResponse: answered,
-      });
+      const inProcessResponse = await responseTo(requestAt("fixture/decides"), declaredWithIds());
+      expect({ round, inProcessResponse }).toEqual({ round, inProcessResponse: answered });
     }
   });
 
@@ -457,12 +437,11 @@ describe("both hosts check an exchange against the point they are handed, byte-i
       output: { type: "object", required: ["label"] },
       role: "invoke",
     };
-    const { inProcessResponse, subprocessResponse } = await bothResponses(
+    const inProcessResponse = await responseTo(
       requestAt("fixture/decides"),
       contributionAt("fixture/decides", contributed),
     );
 
-    expect(subprocessResponse).toEqual(inProcessResponse);
     expect(inProcessResponse).toEqual({
       ok: true,
       output: { kind: "verdict", label: "holds", reason: "ran" },

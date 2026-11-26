@@ -1,0 +1,49 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "fails",
+    "reason": "r's exit code is 2, not 0"
+  },
+  "reads": [
+    "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0,\"failsWith\":[1,2]}]}",
+    "evidence:sha256:d45b6707f9490e01b391d2afca05c1505e8111496a79f9ec8323da4165d03cdf"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "request",
+        "needs": [
+          {
+            "kind": "run",
+            "recipe": {
+              "command": [
+                "node",
+                "-e",
+                "process.exit(2)"
+              ],
+              "workingDirectory": "/",
+              "environment": {},
+              "declared": [],
+              "substrates": [],
+              "isolation": "hygiene"
+            }
+          }
+        ]
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0,\"failsWith\":[1,2]}]}"
+      ]
+    },
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "fails",
+        "reason": "r's exit code is 2, not 0"
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0,\"failsWith\":[1,2]}]}",
+        "evidence:sha256:d45b6707f9490e01b391d2afca05c1505e8111496a79f9ec8323da4165d03cdf"
+      ]
+    }
+  ]
+}

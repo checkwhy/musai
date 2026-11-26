@@ -1,21 +1,17 @@
 import { IndexDb } from "@musai/fold";
 import { installModule, readClaimTypeDeclarations } from "@musai/modules";
 import type { ClaimRecord, ContributionEntry, ModuleManifest, ModuleRecord } from "@musai/records";
-import {
-  type ClaimTypeDeclaration,
-  CURRENT_SCHEMA_VERSIONS,
-  recordId,
-  slotFor,
-  TRIPLE_CLAIM_TYPE,
-  versionString,
-} from "@musai/records";
+import { type ClaimTypeDeclaration, CURRENT_SCHEMA_VERSIONS, recordId, slotFor, versionString } from "@musai/records";
 import { Store } from "@musai/store";
 import {
   blobStoreOf,
+  FIXTURE_CORE,
   type FixtureRepo,
   fixedClock,
   makeFixtureRepo,
   manifestWithContributions,
+  TRIPLE_CLAIM_TYPE,
+  vouchInstall,
 } from "@musai/test-support";
 import { afterEach, describe, expect, it } from "vitest";
 import { Workspace } from "../src/workspace.js";
@@ -57,7 +53,7 @@ async function install(repo: FixtureRepo, name: string, manifest: ModuleManifest
   const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
   using index = new IndexDb(":memory:");
   await index.fold(store);
-  await installModule(
+  const { moduleRecordId } = await installModule(
     name,
     versionString("1.0.0"),
     manifest,
@@ -67,6 +63,7 @@ async function install(repo: FixtureRepo, name: string, manifest: ModuleManifest
     blobStoreOf(repo.workspace),
     index,
   );
+  await vouchInstall(store, moduleRecordId);
 }
 
 async function foldedDeclarations(repo: FixtureRepo): Promise<ReturnType<typeof readClaimTypeDeclarations>> {
@@ -76,7 +73,14 @@ async function foldedDeclarations(repo: FixtureRepo): Promise<ReturnType<typeof 
 }
 
 async function openOver(repo: FixtureRepo): Promise<Workspace> {
-  return repo.keep(await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: fixedClock(FIXED_INSTANT) }));
+  return repo.keep(
+    await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: fixedClock(FIXED_INSTANT),
+    }),
+  );
 }
 
 function claimOf(declaration: ClaimTypeDeclaration, subject: string): ClaimRecord {
@@ -208,6 +212,26 @@ describe("a claim type declared by an installed module", () => {
     expect(opened.claimTypes.get(`${MODULE_NAME}/sound@1`)?.canonical).toEqual({ type: "object" });
   });
 
+  it("is refused by name when it declares the repository the kernel adds, and the workspace opens", async () => {
+    const repo = await trackedRepo();
+    await install(
+      repo,
+      MODULE_NAME,
+      manifestWithContributions([
+        claimTypeEntry(MODULE_NAME, "forge-issue@1", { identityDimensions: ["repository", "issue"] }),
+        claimTypeEntry(MODULE_NAME, "sound@1", { identityDimensions: ["case"] }),
+      ]),
+    );
+
+    const opened = await openOver(repo);
+
+    const refused = opened.foldRefusals.filter((refusal) => refusal.contributionId === `${MODULE_NAME}/forge-issue@1`);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]!.reason).toContain("declares repository as an identity dimension");
+    expect(opened.claimTypes.has(`${MODULE_NAME}/forge-issue@1`)).toBe(false);
+    expect(opened.claimTypes.has(`${MODULE_NAME}/sound@1`)).toBe(true);
+  });
+
   it("stands beside another type whose canonical schema names the same $id", async () => {
     const repo = await trackedRepo();
     const shared = { $id: "https://example.test/shared-payload", type: "object" };
@@ -288,7 +312,8 @@ describe("a claim type declared by an installed module", () => {
       bundle: recordId({ marker: `bundle-for-${inner}` }),
       build: recordId({ marker: `build-for-${inner}` }),
     };
-    await new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }).put("module", innerRecord);
+    const landing = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await vouchInstall(landing, await landing.put("module", innerRecord));
 
     const opened = await openOver(repo);
     const read = await foldedDeclarations(repo);

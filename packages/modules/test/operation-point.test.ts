@@ -5,20 +5,26 @@ import type { ContributionEntry, RecordKind } from "@musai/records";
 import { KIND_CONTRACTS, RECORD_KINDS, versionString } from "@musai/records";
 import { gatewaySource } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { HOSTS } from "../src/module/hosts.js";
 import { ENVELOPE_PROTOCOL, type EnvelopeResponse, kernelPoint, type PlannedRecord } from "../src/rule/envelope.js";
+import { InProcessHost } from "../src/rule/host.js";
 
 /** A pack's operation answering whatever plan its `answer` argument names; its arguments are
- * the ones its own entry declares. */
+ * the ones its own entry declares, wrapped beside the answers to any queries it asked. */
 const ANSWERS_A_PLAN_BODY = [
-  "      if (input.answer === 'puts') {",
-  "        return { put: input.puts, attest: [], needs: [] };",
+  "      const args = input.arguments;",
+  "      if (args.answer === 'puts') {",
+  "        return { put: args.puts, attest: [], needs: [] };",
   "      }",
-  "      if (input.answer === 'fourth-field') {",
+  "      if (args.answer === 'asks') {",
+  "        return input.answers.length === 0",
+  "          ? { kind: 'request', queries: [{ id: 'fixture-operation-point/rows', input: {} }] }",
+  "          : { put: [{ kind: 'claim', value: { rows: input.answers[0].rows } }], attest: [], needs: [] };",
+  "      }",
+  "      if (args.answer === 'fourth-field') {",
   "        return { put: [], attest: [], needs: [], principal: 'someone' };",
   "      }",
   "      return {",
-  "        put: [{ kind: 'artifact', value: { echoed: input.subject } }],",
+  "        put: [{ kind: 'claim', value: { echoed: args.subject } }],",
   "        attest: [{ subject: { put: 0 }, purpose: 'made' }],",
   "        needs: [],",
   "      };",
@@ -34,7 +40,7 @@ const ENTRY: ContributionEntry = {
     required: ["subject", "answer"],
     properties: {
       subject: { type: "string" },
-      answer: { enum: ["well-formed", "puts", "fourth-field"] },
+      answer: { enum: ["well-formed", "puts", "asks", "fourth-field"] },
       puts: { type: "array" },
     },
   },
@@ -46,9 +52,9 @@ const ENTRY: ContributionEntry = {
 
 const CONTRIBUTION = { entry: ENTRY, point: kernelPoint("operation")! };
 
-/** A `put` entry the boundary admits by shape; only a case carries `about`. */
+/** A `put` entry the boundary admits by shape. */
 function wellFormedPut(kind: RecordKind): PlannedRecord {
-  return kind === "case" ? { kind, value: {}, about: [] } : { kind, value: {} };
+  return { kind, value: {} };
 }
 
 describe("a contributed operation is invoked with its own arguments and answers a plan the kernel checks at the boundary", () => {
@@ -65,13 +71,14 @@ describe("a contributed operation is invoked with its own arguments and answers 
     await rm(scratchDir, { recursive: true, force: true });
   });
 
-  async function throughEveryHost(input: Record<string, unknown>): Promise<Map<string, EnvelopeResponse>> {
+  async function throughTheHost(
+    args: Record<string, unknown>,
+    answers: readonly unknown[] = [],
+  ): Promise<Map<string, EnvelopeResponse>> {
+    const input = { arguments: args, answers };
     const responses = new Map<string, EnvelopeResponse>();
-    for (const descriptor of HOSTS) {
-      if (!(await descriptor.available())) {
-        continue;
-      }
-      const host = descriptor.create();
+    {
+      const host = new InProcessHost();
       try {
         const loaded = await host.load(modulePath, "invoke");
         const { response } = await host.invoke(
@@ -79,23 +86,22 @@ describe("a contributed operation is invoked with its own arguments and answers 
           { protocol: ENVELOPE_PROTOCOL, contribution: ENTRY.kind, id: ENTRY.id, version: ENTRY.version, input },
           CONTRIBUTION,
         );
-        responses.set(descriptor.name, response);
+        responses.set("in-process", response);
       } finally {
         await host.close?.();
       }
     }
-    expect([...responses.keys()]).toEqual(expect.arrayContaining(["in-process", "subprocess-node"]));
     return responses;
   }
 
   test("arguments its own entry accepts reach the pack, and a well-formed plan crosses back", async () => {
-    const responses = await throughEveryHost({ subject: "the thing asked about", answer: "well-formed" });
+    const responses = await throughTheHost({ subject: "the thing asked about", answer: "well-formed" });
 
     for (const [host, response] of responses) {
       expect(response, host).toMatchObject({
         ok: true,
         output: {
-          put: [{ kind: "artifact", value: { echoed: "the thing asked about" } }],
+          put: [{ kind: "claim", value: { echoed: "the thing asked about" } }],
           attest: [{ subject: { put: 0 }, purpose: "made" }],
           needs: [],
         },
@@ -103,9 +109,34 @@ describe("a contributed operation is invoked with its own arguments and answers 
     }
   });
 
+  test("an operation may ask its module's queries before it plans, and plans from the rows answered", async () => {
+    const asking = await throughTheHost({ subject: "x", answer: "asks" });
+    for (const [host, response] of asking) {
+      expect(response, host).toMatchObject({
+        ok: true,
+        output: { kind: "request", queries: [{ id: "fixture-operation-point/rows", input: {} }] },
+      });
+    }
+
+    const rows = [{ name: "a row the fold holds" }];
+    const answered = await throughTheHost({ subject: "x", answer: "asks" }, [
+      { id: "fixture-operation-point/rows", input: {}, rows },
+    ]);
+    for (const [host, response] of answered) {
+      expect(response, host).toMatchObject({ ok: true, output: { put: [{ kind: "claim", value: { rows } }] } });
+    }
+  });
+
+  test("arguments its entry does not accept are refused as invalid input, though the call wraps them", async () => {
+    const responses = await throughTheHost({ subject: "x", answer: "no such answer" });
+    for (const [host, response] of responses) {
+      expect(response, host).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    }
+  });
+
   test("a plan putting one record of each kind a pack may draft crosses back whole", async () => {
     const puts = RECORD_KINDS.filter((kind) => KIND_CONTRACTS[kind].packMayDraft).map(wellFormedPut);
-    const responses = await throughEveryHost({ subject: "x", answer: "puts", puts });
+    const responses = await throughTheHost({ subject: "x", answer: "puts", puts });
 
     for (const [host, response] of responses) {
       expect(response, host).toMatchObject({ ok: true, output: { put: puts } });
@@ -117,7 +148,7 @@ describe("a contributed operation is invoked with its own arguments and answers 
       ...wellFormedPut(kind),
       salt: true,
     }));
-    const responses = await throughEveryHost({ subject: "x", answer: "puts", puts });
+    const responses = await throughTheHost({ subject: "x", answer: "puts", puts });
 
     for (const [host, response] of responses) {
       expect(response, host).toMatchObject({ ok: true, output: { put: puts } });
@@ -126,7 +157,7 @@ describe("a contributed operation is invoked with its own arguments and answers 
 
   test("a plan naming anything but true for a salt is refused as invalid output, naming the entry's salt", async () => {
     const puts = [{ ...wellFormedPut("claim"), salt: "5a".repeat(32) }];
-    const responses = await throughEveryHost({ subject: "x", answer: "puts", puts });
+    const responses = await throughTheHost({ subject: "x", answer: "puts", puts });
 
     for (const [host, response] of responses) {
       expect(response.ok, host).toBe(false);
@@ -141,7 +172,7 @@ describe("a contributed operation is invoked with its own arguments and answers 
 
   test("a plan putting a ruling, a run or any kind whose contract lets no pack draft one is refused as invalid output, naming each such entry's kind and no other entry", async () => {
     const puts = RECORD_KINDS.map(wellFormedPut);
-    const responses = await throughEveryHost({ subject: "x", answer: "puts", puts });
+    const responses = await throughTheHost({ subject: "x", answer: "puts", puts });
 
     for (const [host, response] of responses) {
       expect(response.ok, host).toBe(false);
@@ -153,7 +184,7 @@ describe("a contributed operation is invoked with its own arguments and answers 
         for (const [index, { kind }] of puts.entries()) {
           if (KIND_CONTRACTS[kind].packMayDraft) {
             expect(
-              paths.filter((path) => path.startsWith(`/put/${index}`)),
+              paths.filter((path) => path === `/put/${index}` || path.startsWith(`/put/${index}/`)),
               `${host}: ${kind}`,
             ).toEqual([]);
           } else {
@@ -168,7 +199,7 @@ describe("a contributed operation is invoked with its own arguments and answers 
   });
 
   test("a plan carrying a field beyond put, attest and needs is refused as invalid output, naming the field", async () => {
-    const responses = await throughEveryHost({ subject: "x", answer: "fourth-field" });
+    const responses = await throughTheHost({ subject: "x", answer: "fourth-field" });
 
     for (const [host, response] of responses) {
       expect(response.ok, host).toBe(false);

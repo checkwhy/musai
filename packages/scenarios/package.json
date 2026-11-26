@@ -1,5 +1,6 @@
 {
   "name": "@musai/scenarios",
+  "description": "End-to-end scenarios, each a recorded session against the built distribution.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

@@ -1,8 +1,9 @@
 {
   "response": {
     "kind": "verdict",
-    "label": "fails",
-    "reason": "f's exit code is -1, not 200"
+    "label": "open",
+    "reason": "f got no answer from where it fetches, so it decided nothing; its last lines:\n  fetch failed",
+    "undecided": true
   },
   "reads": [
     "dim:musai.core/declarative={\"recipes\":[{\"name\":\"f\",\"kind\":\"fetch\",\"recipe\":{\"locator\":\"http://127.0.0.1:18351/\",\"headers\":[],\"names\":[]}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"f\",\"value\":200},{\"kind\":\"equals\",\"selector\":{\"recipe\":\"f\",\"field\":\"output\"},\"value\":\"ok\"}]}",
@@ -30,8 +31,9 @@
     {
       "output": {
         "kind": "verdict",
-        "label": "fails",
-        "reason": "f's exit code is -1, not 200"
+        "label": "open",
+        "reason": "f got no answer from where it fetches, so it decided nothing; its last lines:\n  fetch failed",
+        "undecided": true
       },
       "reads": [
         "dim:musai.core/declarative={\"recipes\":[{\"name\":\"f\",\"kind\":\"fetch\",\"recipe\":{\"locator\":\"http://127.0.0.1:18351/\",\"headers\":[],\"names\":[]}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"f\",\"value\":200},{\"kind\":\"equals\",\"selector\":{\"recipe\":\"f\",\"field\":\"output\"},\"value\":\"ok\"}]}",

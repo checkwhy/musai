@@ -1,18 +1,14 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { RunRecipe, VersionString } from "@musai/records";
-import { performRecipe, resolveBinaries } from "@musai/run";
+import { type ContributionEntry, recipeStandsOnTree, ruleRunsOnTree, type VersionString } from "@musai/records";
 import type { RuleInput, RuleOutput } from "../rule/contract.js";
 import {
   ENVELOPE_PROTOCOL,
+  type EnvelopeError,
   type EnvelopeRequest,
   type EnvelopeResponse,
   type InvokedContribution,
 } from "../rule/envelope.js";
 import type { HostInvocation, InvocationLimits, Invoker } from "../rule/host.js";
 import { InProcessHost } from "../rule/host.js";
-import { SubprocessHost } from "./subprocess-host.js";
 
 /** A module host. `load` answers an opaque handle, never a callable that could reach around the
  * envelope. */
@@ -33,6 +29,27 @@ export interface ModuleHost<Loaded = unknown> {
 export interface HostContribution extends InvokedContribution {
   readonly id: string;
   readonly version: VersionString;
+}
+
+/** Why a rule's request for a run on the working tree breaks its declaration, or `undefined`:
+ * the claim's repository names that tree, so the kernel runs it only where the rule said. */
+function undeclaredTreeRun(entry: ContributionEntry, input: RuleInput, output: RuleOutput): EnvelopeError | undefined {
+  if (output.kind !== "request" || ruleRunsOnTree(entry.runsOnTree, input.conditions)) {
+    return undefined;
+  }
+  if (!output.needs.some((need) => need.kind === "run" && recipeStandsOnTree(need.recipe))) {
+    return undefined;
+  }
+  const declared = JSON.stringify(entry.runsOnTree ?? null);
+  const why =
+    entry.runsOnTree === "when-its-recipes-do"
+      ? "and no recipe in the claim's conditions stands on one"
+      : 'where a rule whose runs stand on the caller\'s working tree declares "always"';
+  return {
+    code: "invalid-output",
+    data: { entry: entry.id, runsOnTree: entry.runsOnTree ?? null },
+    message: `${entry.id} requested a run on the working tree and declares runsOnTree ${declared}, ${why}`,
+  };
 }
 
 /** Adapts a host bound to one loaded module into a rule invoker; an envelope failure becomes an
@@ -56,104 +73,27 @@ export function invokerFromModuleHost<Loaded>(
       if (!response.ok) {
         return { output: { kind: "error", error: response.error }, readLog };
       }
-      return { output: response.output as RuleOutput, readLog };
+      const output = response.output as RuleOutput;
+      const undeclared = undeclaredTreeRun(contribution.entry, input, output);
+      return { output: undeclared === undefined ? output : { kind: "error", error: undeclared }, readLog };
     },
   };
 }
 
-export interface HostDescriptor {
-  readonly name: string;
-  readonly available: () => boolean | Promise<boolean>;
-  readonly create: () => ModuleHost;
-}
+/** The host a caller invokes through: a test hands in a fake, any other caller the default. */
+export type HostFactory = () => ModuleHost;
 
-/** Exits non-zero where the runtime's `node:vm` lacks the export the child's context needs. */
-const VM_SUPPORT_PROBE_SCRIPT = [
-  "import { constants } from 'node:vm';",
-  "if (constants === undefined || constants.DONT_CONTEXTIFY === undefined) {",
-  "  process.exit(1);",
-  "}",
-].join("\n");
+export const inProcessHost: HostFactory = () => new InProcessHost();
 
-let vmSupportProbePath: Promise<string> | undefined;
-
-function vmSupportProbeScriptPath(): Promise<string> {
-  vmSupportProbePath ??= (async () => {
-    const scratchDir = await mkdtemp(join(tmpdir(), "musai-runtime-probe-"));
-    const scriptPath = join(scratchDir, "vm-support-probe.mjs");
-    await writeFile(scriptPath, VM_SUPPORT_PROBE_SCRIPT);
-    return scriptPath;
-  })();
-  return vmSupportProbePath;
-}
-
-/** Being on `PATH` is not enough: a runtime whose `node:vm` cannot build the child's context
- * would fail deep in a child rather than at the probe. */
-async function alternativeRuntimeAvailable(name: string): Promise<boolean> {
-  try {
-    await resolveBinaries([name]);
-  } catch {
-    return false;
-  }
-  const scriptPath = await vmSupportProbeScriptPath();
-  const probe: RunRecipe = {
-    command: [name, scriptPath],
-    workingDirectory: process.cwd(),
-    environment: {},
-    declared: [],
-    substrates: [],
-    isolation: "hygiene",
-  };
-  try {
-    const result = await performRecipe(probe, { timeoutMs: 5000 });
-    return result.observation.exitCode === 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Every host a caller compares or chooses from, in order; no caller names a host class. */
-export const HOSTS: readonly HostDescriptor[] = [
-  {
-    name: "in-process",
-    available: () => true,
-    create: () => new InProcessHost(),
-  },
-  {
-    name: "subprocess-node",
-    available: () => true,
-    create: () => new SubprocessHost({ runtime: "node" }),
-  },
-  // Optional, since its platform support is partial; the two rows above are the minimum compared.
-  {
-    name: "subprocess-bun",
-    available: () => alternativeRuntimeAvailable("bun"),
-    create: () => new SubprocessHost({ runtime: "bun" }),
-  },
-];
-
-export async function firstAvailableHost(hosts: readonly HostDescriptor[]): Promise<HostDescriptor | undefined> {
-  for (const candidate of hosts) {
-    if (await candidate.available()) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
-/** Chooses a host, invokes the bundle through it and always closes it; `undefined` where this
- * machine offers no host. */
+/** Invokes the bundle through a host made for the call, always closed after. */
 export async function invokeThroughHost(
+  makeHost: HostFactory,
   modulePath: string,
   request: EnvelopeRequest,
   contribution: InvokedContribution,
   limits?: InvocationLimits,
-): Promise<EnvelopeResponse | undefined> {
-  const descriptor = await firstAvailableHost(HOSTS);
-  if (descriptor === undefined) {
-    return undefined;
-  }
-  const host = descriptor.create();
+): Promise<EnvelopeResponse> {
+  const host = makeHost();
   try {
     const loaded = await host.load(modulePath, "invoke");
     const { response } = await host.invoke(loaded, request, contribution, limits);

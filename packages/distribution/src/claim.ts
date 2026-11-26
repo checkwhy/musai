@@ -1,25 +1,18 @@
 import { dirname } from "node:path";
 import type { Workspace } from "@musai/api-core";
 import {
-  buildAdmissionWorkspace,
-  checkRecipesOf,
-  DECLARATIVE_RULE,
-  givesPrincipalClass,
-  installedModules,
-  isOperationError,
-  makerFirst,
-  OperationError,
-  readDeclarativeParameters,
-  rulesNamedBy,
-  verifiedAttestationFor,
-  weighedRulingsFor,
-} from "@musai/api-core";
-import {
   type Argument,
   type AttackEdge,
+  answeringExitsOf,
+  buildAdmissionWorkspace,
   type CheckedAuthority,
   type ClaimStatus,
+  citedReadingMoves,
+  citedReadings,
+  type Defence,
+  defendMoves,
   deriveSiblingVerdicts,
+  dropsTree,
   EVIDENCE_ORDER,
   type EvaluateClaim,
   type EvaluateRuling,
@@ -28,67 +21,84 @@ import {
   evaluate,
   evidenceKindOf,
   type FloorRuling,
+  givesPrincipalClass,
+  type HeldReading,
   holdingSibling,
+  installedModules,
   type Labelling,
+  makerFirst,
+  namesAmong,
+  OperationError,
+  type ReadingMove,
   type RuleVerdict,
   type RulingAuthority,
+  readDeclarativeParameters,
+  readingMoves,
+  readsClock,
+  rulesNamedBy,
   runRestartLoop,
   type SiblingClaim,
   type SiblingRuling,
+  tooWide,
   type Validity,
   validity,
+  verifiedAttestationFor,
   weakestLink,
-} from "@musai/evaluate";
+  weighedRulingsFor,
+} from "@musai/api-core";
 import type { IndexDb, IndexedClaim, IndexedContribution, IndexedRuling } from "@musai/fold";
-import {
-  firstAvailableHost,
-  HOSTS,
-  invocationLimitsFromSlots,
-  invokerFromModuleHost,
-  pointFor,
-  readPresetDeclarations,
-  readSlotDeclarations,
-} from "@musai/modules";
+import { invocationLimitsFromSlots, invokerFromModuleHost, pointFor, readSlotDeclarations } from "@musai/modules";
 import {
   ANY_SCOPE,
-  type Audience,
+  type AttestationRecord,
   type ClaimRecord,
-  type ComputedRunRecord,
   type EvidenceEdge,
   exactDecimal,
-  type MadeAttestationRecord,
+  type NextCall,
+  namesFolder,
   type PerformedRunRecord,
+  parseInvariance,
   performedRun,
-  type ReadEntry,
+  READS_ANNOTATION,
   type RecordId,
   type ResourceDescriptor,
   type RulingRecord,
   type RunRecord,
   recipeOfReadKey,
   renderSelector,
-  type SlotLayers,
-  type SlotRegistry,
+  repositoryNamedBy,
   slotOfReadKey,
   type Timestamp,
+  TREE_SUBJECT,
 } from "@musai/records";
 import {
   BindingError,
   checkoutBindingsFor,
   movedSecretReads,
   namesTree,
+  probeSubject,
   RunRefusedError,
   readBindings,
+  readingsOfResolved,
+  readsCheckoutOnly,
+  rereadInput,
   resolveSubstrates,
-  STATION_IMAGE_CONFIG_KEY,
-  StationRefusedError,
   secretReadId,
-  stationRecipe,
+  subjectText,
 } from "@musai/run";
 import { listKeys, readKeyFile } from "@musai/store";
-import { briefClearanceOf } from "./brief/recipe.js";
-import { type BriefLine, briefLines, lineReadIds, packedCheck } from "./brief/render.js";
-import { cited, citedEvidence, type FoundCase, findCaseForClaim, standingCase } from "./cases.js";
-import { CHECK_CLAIM_TYPE, claimSlotNamed, forkRemedy, shortIdOf, statusAdvice } from "./claim-ref.js";
+import { type Narrowing, narrowingOf, standingAdoptions } from "./adoptions.js";
+import { isReadClaim, type ReadFreshness, readFreshness } from "./cite.js";
+import {
+  CHECK_CLAIM_TYPE,
+  checkProgramsOf,
+  claimSlotNamed,
+  elsewhereText,
+  forkRemedy,
+  namesHere,
+  shortIdOf,
+} from "./claim-ref.js";
+import { DECLARATIVE_RULE } from "./core.js";
 import {
   type ConcludedCheck,
   checkEvaluation,
@@ -99,62 +109,41 @@ import {
   movedReads,
   recordedEvaluation,
 } from "./evaluation.js";
-
-/** The content ids a brief read, which stand as its ruling's evidence snapshot. */
-export function contentIdsOf(reads: readonly ReadEntry[]): string[] {
-  return reads
-    .map((entry) => (entry.consumed.sha256 !== undefined ? `sha256:${entry.consumed.sha256}` : null))
-    .filter((id): id is string => id !== null);
-}
-
-/** What a brief over this claim resting on `check` reads besides its case, with each attestation
- * of a testimony maker's class, so one landing later stales a ruling only if the kind moves. */
-function briefReadsOf(opened: Workspace, claim: IndexedClaim, check: ConcludedCheck | null): string[] {
-  const { direct, failing, attacking, withheld } = briefLines(
-    opened,
-    claim.id,
-    claim.record as ClaimRecord,
-    (target) => opened.index.argumentsAgainst(target),
-    check,
-  );
-  return [
-    claim.id,
-    ...[...direct, ...failing, ...attacking].flatMap((line) => [
-      ...lineReadIds(line),
-      ...kindReads(opened, line, check),
-    ]),
-    ...withheld.map((attack) => attack.argument),
-  ];
-}
+import { missedProgramOf, missingProgramHere, programHolderOf } from "./missing-program.js";
+import { nearClaims } from "./near-claims.js";
+import { CLAIM_STATUS_OPERATION, RENDER_MARKDOWN_OPERATION } from "./operation-ids.js";
 
 /** The checks one call performed, by claim, which the fold it reads does not hold yet. */
 type PerformedChecks = ReadonlyMap<RecordId, ConcludedCheck | null>;
 
-/** What `brief`, over `covered`, would read now under its clearance, its case included. */
-function briefsReadNow(
+/** What a ruling over `covered` rests on now: each claim, the runs its status reads, and each
+ * attestation of a testimony maker's class, so a later landing stales it only where those move. */
+export function rulingReads(
   opened: Workspace,
   covered: readonly IndexedClaim[],
-  briefCase: string | null,
-  brief: ComputedRunRecord,
-  performed: PerformedChecks,
-): string[] {
-  const clearance = briefClearanceOf(brief.recipe);
-  const checkOf = (claim: IndexedClaim) => {
-    const own = clearance === opened.clearance ? performed.get(claim.id) : undefined;
-    return own === undefined ? concludedCheck(opened.index, claim.record as ClaimRecord, () => true, clearance) : own;
-  };
-  return [
-    ...(briefCase === null ? [] : [briefCase]),
-    ...covered.flatMap((claim) => briefReadsOf(opened, claim, checkOf(claim))),
-  ];
+  performed: PerformedChecks = new Map(),
+): RecordId[] {
+  const reads = covered.flatMap((claim) => {
+    const record = claim.record as ClaimRecord;
+    const own = performed.get(claim.id);
+    const check = own === undefined ? concludedCheck(opened.index, record, () => true) : own;
+    const runs = [...record.evidence.map((edge) => edge.run), ...(check?.receipts ?? [])];
+    return [claim.id, ...runs.flatMap((run) => [run, ...makerAttestations(opened, run, check)])];
+  });
+  return [...new Set(reads)].sort();
 }
 
-function kindReads(opened: Workspace, line: BriefLine, check: ConcludedCheck | null): RecordId[] {
+/** A claim and the other members of its menu, each a ruling on one of them rests on. */
+export function coveredByMenu(opened: Workspace, claim: IndexedClaim, group: string): IndexedClaim[] {
+  return [claim, ...opened.index.claimsInGroup(group).filter(({ id }) => id !== claim.id)];
+}
+
+function makerAttestations(opened: Workspace, run: RecordId, check: ConcludedCheck | null): RecordId[] {
   // A check's receipt may be one this call performed, unfolded yet, and is never a testimony.
-  if (check?.receipts.includes(line.run) || (opened.read(line.run) as RunRecord).runKind !== "testimony") {
+  if (check?.receipts.includes(run) || (opened.read(run) as RunRecord).runKind !== "testimony") {
     return [];
   }
-  const giving = opened.index.attestationsBySubject(line.run).filter(({ record }) => givesPrincipalClass(record));
+  const giving = opened.index.attestationsBySubject(run).filter(({ record }) => givesPrincipalClass(record));
   const makerClass = makerFirst(giving)?.record.principalClass;
   return giving.filter(({ record }) => record.principalClass === makerClass).map(({ id }) => id);
 }
@@ -172,23 +161,35 @@ export interface LabelledClaim {
   readonly runs: ReadonlyMap<RecordId, PerformedRunRecord>;
   readonly rulingsById: ReadonlyMap<string, RulingRecord>;
   /** Every attestation behind each ruling; two principals agreeing on one ruling both appear. */
-  readonly attestationsByRulingId: ReadonlyMap<string, readonly MadeAttestationRecord[]>;
+  readonly attestationsByRulingId: ReadonlyMap<string, readonly AttestationRecord[]>;
   /** The rule that concluded the claim and the runs its conclusion rests on, the first deciding. */
   readonly concluded?: { readonly rule: IndexedContribution; readonly runs: readonly RecordId[] };
   /** Why the claim reads open, when its gate or its own check said why, or which sibling's
    * unrun check the ruling deciding it waits on. */
   readonly detail?: string;
+  /** The program the deciding run seems to have missed, where its exit and output say so. */
+  readonly hint?: string;
+  /** The first receipt of an open check, whose output may say why it decided nothing. */
+  readonly unsettledBy?: { readonly id: RecordId; readonly record: PerformedRunRecord };
+  /** Every receipt the concluding rule read, in the order its recipes are declared. */
+  readonly ruleRuns?: readonly { readonly id: RecordId; readonly record: PerformedRunRecord }[];
   /** Read open without performing, its check judged by no evaluation here. */
   readonly unchecked?: true;
   /** Read without performing, the applicable check no evaluation by this installed rule judged. */
   readonly unevaluated?: { readonly rule: string };
-  /** Read open on a contest this view withholds the grounds of, so no ruling on it decided. */
-  readonly groundsWithheld?: true;
+  /** Holds, defended: the invariance claims that covered what moved under it, in id order. */
+  readonly defendedBy?: readonly RecordId[];
+  /** What moved, lapsed or was not read again under a stale, expired, unmeasured or defended
+   * claim, per subject. */
+  readonly moves?: readonly StatusMove[];
+  /** The narrowing a person adopted for it, under which its freshness leaves the tree out, or
+   * the one they withdrew, returning it to the whole tree. */
+  readonly narrowing?: Narrowing;
 }
 
-/** `perform` runs a claim's check; `recorded` reads it from the evaluation its brief packs,
- * invoking no rule; `none` leaves the check out and reports what is settled. */
-export type Evaluation = "perform" | "recorded" | "none";
+/** `perform` runs a claim's check; `recorded` reads its packed evaluation, and `reread` so too with
+ * inputs outside the tree read again, neither invoking a rule; `none` reports what is settled. */
+export type Evaluation = "perform" | "recorded" | "reread" | "none";
 
 /** A ruling an attestation vouches for, with its checked authority and when it was made. */
 export interface VouchedRuling extends IndexedRuling {
@@ -196,55 +197,51 @@ export interface VouchedRuling extends IndexedRuling {
   readonly decidedAt: Timestamp;
 }
 
-/** The rulings on a slot an attestation vouches for within the matrix, each marked by whether this
- * view holds the brief it rests on. */
-async function rulingsVouchedOn(
-  opened: Workspace,
-  slot: string,
-): Promise<readonly { readonly ruling: VouchedRuling; readonly briefHeld: boolean }[]> {
-  const vouched: { ruling: VouchedRuling; briefHeld: boolean }[] = [];
+/** The rulings on a slot an attestation vouches for. */
+export async function vouchedRulingsFor(opened: Workspace, slot: string): Promise<readonly VouchedRuling[]> {
+  const vouched: VouchedRuling[] = [];
   for (const ruling of await weighedRulingsFor(opened, slot)) {
     if (ruling.retiredBy === null && ruling.tier !== null) {
-      vouched.push({
-        ruling: { id: ruling.id, record: ruling.record, authority: ruling.tier, decidedAt: ruling.decidedAt! },
-        briefHeld: cited(opened, ruling.record.brief),
-      });
+      vouched.push({ id: ruling.id, record: ruling.record, authority: ruling.tier, decidedAt: ruling.decidedAt! });
     }
   }
   return vouched;
 }
 
-/** The rulings on a slot an attestation vouches for within the matrix, on a brief this view
- * holds. */
-export async function vouchedRulingsFor(opened: Workspace, slot: string): Promise<readonly VouchedRuling[]> {
-  return (await rulingsVouchedOn(opened, slot)).filter(({ briefHeld }) => briefHeld).map(({ ruling }) => ruling);
-}
-
 /** The members of `group` that apply here; only these are on the menu. */
-export function applyingMembers(opened: Workspace, group: string): readonly IndexedClaim[] {
+export async function applyingMembers(opened: Workspace, group: string): Promise<readonly IndexedClaim[]> {
   const knownClaimTypes = declaredClaimTypes(opened);
-  return opened.index.claimsInGroup(group).filter((member) => {
+  const applying: IndexedClaim[] = [];
+  for (const member of opened.index.claimsInGroup(group)) {
     const record = member.record as ClaimRecord;
-    return (
-      applicabilityOf(opened, record, ruleNamedBy(opened, member.slot, record), knownClaimTypes).outcome === "valid"
-    );
-  });
+    const named = ruleNamedBy(opened, member.slot, record);
+    if ((await applicabilityOf(opened, record, named, knownClaimTypes)).outcome === "valid") {
+      applying.push(member);
+    }
+  }
+  return applying;
 }
 
-/** A menu's members and the vouched rulings on those that apply, `held` being those on a brief
- * this view holds. */
+/** A menu's members and the vouched rulings on those that apply. */
 interface GroupRulings {
   readonly group: string;
   readonly siblings: readonly SiblingClaim[];
   readonly every: readonly SiblingRuling[];
-  readonly held: readonly SiblingRuling[];
+}
+
+/** A ruling on one claim counts for a group only where that claim names it, so a contributor at a
+ * member's slot naming none rules nothing on the menu. */
+function rulesInGroup(opened: Workspace, ruling: RulingRecord, group: string): boolean {
+  return !("claim" in ruling.over) || (opened.read(ruling.over.claim) as ClaimRecord).exclusiveGroup === group;
 }
 
 async function groupRulings(opened: Workspace, group: string): Promise<GroupRulings> {
   const every: SiblingRuling[] = [];
-  const held: SiblingRuling[] = [];
-  for (const member of applyingMembers(opened, group)) {
-    for (const { ruling, briefHeld } of await rulingsVouchedOn(opened, member.slot)) {
+  for (const member of await applyingMembers(opened, group)) {
+    for (const ruling of await vouchedRulingsFor(opened, member.slot)) {
+      if (!rulesInGroup(opened, ruling.record, group)) {
+        continue;
+      }
       const sibling: SiblingRuling = {
         id: ruling.id,
         claim: member.slot,
@@ -253,55 +250,71 @@ async function groupRulings(opened: Workspace, group: string): Promise<GroupRuli
         verdict: ruling.record.verdict,
       };
       every.push(sibling);
-      if (briefHeld) {
-        held.push(sibling);
-      }
     }
   }
   const siblings = opened.index.claimsInGroup(group).map((member) => ({ id: member.slot, exclusiveGroup: group }));
-  return { group, siblings, every, held };
+  return { group, siblings, every };
 }
 
-function restsOnWithheldGrounds(rulings: GroupRulings): boolean {
-  return rulings.held.length < rulings.every.length;
-}
-
-/** The member of `group` its vouched rulings make hold, or `null`, weighed whether or not this view
- * holds their briefs, so no view can rule a second member into holding. */
-export async function groupHolder(
-  opened: Workspace,
-  group: string,
-): Promise<{ readonly slot: string; readonly groundsWithheld: boolean } | null> {
+/** The member of `group` its vouched rulings make hold, or `null`. */
+export async function groupHolder(opened: Workspace, group: string): Promise<{ readonly slot: string } | null> {
   const rulings = await groupRulings(opened, group);
   const holder = holdingSibling(group, rulings.siblings, rulings.every, opened.floor);
-  return holder === null ? null : { slot: holder.member, groundsWithheld: restsOnWithheldGrounds(rulings) };
+  return holder === null ? null : { slot: holder.member };
 }
 
-/** Whether a sibling of `ownSlot` holds as this view reads the menu: a ruling on grounds it does
- * not hold leaves none holding. */
+/** Whether a sibling of `ownSlot` holds as this view reads the menu. */
 function siblingHoldsElsewhere(menu: GroupRulings, ownSlot: string, floor: FloorRuling | null): boolean {
-  return (
-    !restsOnWithheldGrounds(menu) &&
-    deriveSiblingVerdicts(menu.group, menu.siblings, menu.held, floor).some((entry) => entry.claim === ownSlot)
-  );
+  return deriveSiblingVerdicts(menu.group, menu.siblings, menu.every, floor).some((entry) => entry.claim === ownSlot);
 }
 
-/** Why nothing answers for a name; a superseded record id names its successors. */
-export async function missingClaimDetail(opened: Workspace, named: string): Promise<string> {
+/** Why nothing answers for a name: the claims it nearly names, each with its state and named as
+ * the next call, or that none does; a superseded id names its successors. */
+export async function missingClaimRefusal(opened: Workspace, named: string): Promise<OperationError> {
+  const refusal = (detail: string, next: readonly NextCall[]) =>
+    new OperationError({ reason: "no-such-record", about: [named], detail, next });
   const successors = opened.index.successorsOf(named as RecordId);
-  if (successors.length === 0) {
-    return `no claim at slot: ${named}`;
+  if (successors.length > 0) {
+    const replacements = await Promise.all(
+      successors.map(async ({ successor, kind }) => {
+        if (kind !== "claim") {
+          return { text: `${successor}`, next: [] };
+        }
+        const record = opened.read(successor) as ClaimRecord;
+        const short = shortIdOf(record.slot);
+        return {
+          text: `${successor} at slot ${record.slot}, short id ${short}`,
+          next: [{ operation: CLAIM_STATUS_OPERATION, input: { claim: short } }],
+        };
+      }),
+    );
+    return refusal(
+      `${named} names a claim that was replaced, superseded by ${replacements.map(({ text }) => text).join(", ")}: ask for that instead`,
+      replacements.flatMap(({ next }) => next),
+    );
   }
-  const replacements = await Promise.all(
-    successors.map(async ({ successor, kind }) => {
-      if (kind !== "claim") {
-        return `${successor}`;
-      }
-      const record = opened.read(successor) as ClaimRecord;
-      return `${successor} at slot ${record.slot}`;
-    }),
+  const near = nearClaims(opened.index, named, await namesHere(opened));
+  if (near.length > 0) {
+    const offered: string[] = [];
+    for (const { slot, short, statement, elsewhere } of near) {
+      const { status } = await labelledClaim(opened, slot, "recorded");
+      const state = status.label === "open" ? `open, ${status.reason}` : status.label;
+      const over = elsewhere === undefined ? "" : `, ${elsewhereText(elsewhere)}`;
+      offered.push(`  ${short} (${state})${over}: ${JSON.stringify(statement)}`);
+    }
+    return refusal(
+      [
+        `no claim here has exactly the sentence ${JSON.stringify(named)}, and none was put in its place; did you mean:`,
+        ...offered,
+        "ask again by one of these short ids, or by its sentence exactly",
+      ].join("\n"),
+      near.map(({ short }) => ({ operation: CLAIM_STATUS_OPERATION, input: { claim: short } })),
+    );
+  }
+  return refusal(
+    `no claim here answers to ${JSON.stringify(named)}: no check in this workspace was made with that sentence or id, among the claims over every folder it serves, so nothing is known about it yet; check_run makes the first claim for it (check "<sentence>" -- <command> on the CLI), and render_markdown with a directory lists the claims there are`,
+    [{ operation: RENDER_MARKDOWN_OPERATION, input: {} }],
   );
-  return `no claim at slot: ${named} — that record was superseded by ${replacements.join(", ")}`;
 }
 
 /** Whether a secret the runs read no longer resolves to its value. Only literal bindings resolve,
@@ -343,12 +356,16 @@ export interface TreeMovement {
   readonly measured: string | undefined;
 }
 
-/** The tree a substrate names as it stands now; `undefined` where it cannot be measured here. */
-export async function measureTreeNow(opened: Workspace, declared: ResourceDescriptor): Promise<string | undefined> {
+/** `declared` resolved now as a run of `substrates` would; `undefined` where it cannot be here. */
+async function resolvedNow(
+  opened: Workspace,
+  substrates: readonly ResourceDescriptor[],
+  declared: ResourceDescriptor,
+): Promise<ResourceDescriptor | undefined> {
   try {
-    const checkouts = await checkoutBindingsFor([declared], opened.localDir);
+    const checkouts = await checkoutBindingsFor(substrates, opened.localDir, (await opened.repository())?.top);
     const [resolved] = await resolveSubstrates([declared], checkouts, [dirname(opened.localDir)]);
-    return resolved?.digest?.gitTree;
+    return resolved;
   } catch (error) {
     if (!(error instanceof RunRefusedError || error instanceof BindingError)) {
       throw error;
@@ -357,21 +374,30 @@ export async function measureTreeNow(opened: Workspace, declared: ResourceDescri
   }
 }
 
-/** A tree's measurement for each opened workspace a read without performing serves, which writes
- * nothing into the tree, so every claim it labels is read against one moment. */
-const measuredForReads = new WeakMap<Workspace, Map<string, Promise<string | undefined>>>();
+/** The tree a substrate names as it stands now; `undefined` where it cannot be measured here. */
+export async function measureTreeNow(opened: Workspace, declared: ResourceDescriptor): Promise<string | undefined> {
+  return (await resolvedNow(opened, [declared], declared))?.digest?.gitTree;
+}
 
-export function measureTreeOnce(opened: Workspace, declared: ResourceDescriptor): Promise<string | undefined> {
-  const measured = measuredForReads.get(opened) ?? new Map<string, Promise<string | undefined>>();
+/** Each measurement a read without performing takes, per opened workspace, which writes nothing
+ * into the tree, so every claim it labels is read against one moment. */
+const measuredForReads = new WeakMap<Workspace, Map<string, Promise<unknown>>>();
+
+function measuredOnce<T>(opened: Workspace, key: string, measure: () => Promise<T>): Promise<T> {
+  const measured = measuredForReads.get(opened) ?? new Map<string, Promise<unknown>>();
   measuredForReads.set(opened, measured);
-  const key = declared.name!;
-  const measurement = measured.get(key) ?? measureTreeNow(opened, declared);
+  const measurement = (measured.get(key) as Promise<T> | undefined) ?? measure();
   measured.set(key, measurement);
   return measurement;
 }
 
-/** The first working tree under the runs that moved, as `measure` reads it; `null` when every one
- * measures what its receipt recorded. */
+export function measureTreeOnce(opened: Workspace, declared: ResourceDescriptor): Promise<string | undefined> {
+  const reads = declared.annotations?.[READS_ANNOTATION] ?? "";
+  return measuredOnce(opened, `tree:${declared.name!}:${reads}`, () => measureTreeNow(opened, declared));
+}
+
+/** The first working tree under the runs that moved, as `measure` reads it and the kernel compares
+ * it; `null` when every one reads what its receipt recorded. */
 export async function treeMovement(
   opened: Workspace,
   runs: readonly PerformedRunRecord[],
@@ -384,7 +410,9 @@ export async function treeMovement(
       }
       const recorded = run.observation.resolved[position]?.digest?.gitTree;
       const measured = await measure(opened, declared);
-      if (measured !== recorded) {
+      const cited: HeldReading = { subject: TREE_SUBJECT, value: recorded ?? null };
+      const latest: HeldReading = { subject: TREE_SUBJECT, value: measured ?? null };
+      if (readingMoves([cited], () => latest, opened.now()).length > 0) {
         return { name: declared.name!, recorded, measured };
       }
     }
@@ -394,6 +422,213 @@ export async function treeMovement(
 
 function describeMovement({ name, recorded, measured }: TreeMovement): string {
   return `the working tree \`${name}\` moved: its receipt recorded ${recorded}, and it measures ${measured ?? "as nothing this machine can read"}`;
+}
+
+function describeReadingMove(move: ReadingMove): string {
+  if (move.cause === "expired") {
+    return `the reading of ${move.cited.subject} expired at ${move.cited.validUntil}`;
+  }
+  return `the reading of ${move.cited.subject} moved: its receipt cited ${move.cited.id}, and it reads ${move.latest.id ?? "as nothing this machine can measure"}`;
+}
+
+/** A tree-only input's reading now, no value where it cannot be measured here. */
+function inputNow(
+  opened: Workspace,
+  substrates: readonly ResourceDescriptor[],
+  declared: ResourceDescriptor,
+): Promise<HeldReading> {
+  const subject = probeSubject(declared)!;
+  const unmeasured: HeldReading = { subject, value: null };
+  return measuredOnce(opened, `input:${subject}`, async () => {
+    const resolved = await resolvedNow(opened, substrates, declared);
+    const [read] = resolved === undefined ? [] : readingsOfResolved([declared], [resolved]);
+    return read === undefined ? unmeasured : { id: read.id, subject, value: read.reading.value };
+  });
+}
+
+/** How long a read that runs nothing spends on all the inputs outside the tree it reads again. */
+const REREAD_BUDGET_MS = 10_000;
+
+const rereadSignals = new WeakMap<Workspace, AbortSignal>();
+
+function rereadSignal(opened: Workspace): AbortSignal {
+  const signal = rereadSignals.get(opened) ?? AbortSignal.timeout(REREAD_BUDGET_MS);
+  rereadSignals.set(opened, signal);
+  return signal;
+}
+
+/** An input outside the tree read again, asking after what the receipt read where its template can;
+ * `undefined` where it cannot be read here or in the time left. */
+function outsideNow(
+  opened: Workspace,
+  run: PerformedRunRecord,
+  declared: ResourceDescriptor,
+  held: HeldReading | undefined,
+): Promise<HeldReading | undefined> {
+  const subject = probeSubject(declared)!;
+  const readAt = run.observation.startedAt;
+  return measuredOnce(opened, `outside:${subject}`, async () => {
+    try {
+      const resolved = await rereadInput(
+        run.recipe.substrates,
+        declared,
+        opened.localDir,
+        (await opened.repository())?.top,
+        {
+          ...(held === undefined ? {} : { held: { value: held.value, ...(readAt === undefined ? {} : { readAt }) } }),
+          signal: rereadSignal(opened),
+        },
+      );
+      const [read] = readingsOfResolved([declared], [resolved]);
+      return read === undefined ? undefined : { id: read.id, subject, value: read.reading.value };
+    } catch (error) {
+      if (!(error instanceof RunRefusedError || error instanceof BindingError)) {
+        throw error;
+      }
+      return undefined;
+    }
+  });
+}
+
+/** What each input of a receipt reads now, by subject: the tree-only ones always, the rest where
+ * `rereading` and they can be read; an input left out stays unmeasured. */
+async function inputsNow(
+  opened: Workspace,
+  run: PerformedRunRecord,
+  rereading: boolean,
+): Promise<ReadonlyMap<string, HeldReading>> {
+  const now = new Map<string, HeldReading>();
+  const cited = new Map(citedReadings(opened.index, run).map((reading) => [reading.subject, reading]));
+  for (const declared of run.recipe.substrates) {
+    const subject = probeSubject(declared);
+    if (subject === undefined) {
+      continue;
+    }
+    const read = readsCheckoutOnly(declared)
+      ? await inputNow(opened, run.recipe.substrates, declared)
+      : rereading
+        ? await outsideNow(opened, run, declared, cited.get(subject))
+        : undefined;
+    if (read !== undefined) {
+      now.set(subject, read);
+    }
+  }
+  return now;
+}
+
+/** Each input reading under a receipt that moved or expired: one read again against what it reads
+ * now, from now on, any other against the latest on record. */
+async function inputMoves(opened: Workspace, run: PerformedRunRecord, rereading: boolean): Promise<ReadingMove[]> {
+  const now = await inputsNow(opened, run, rereading);
+  const cited = citedReadings(opened.index, run)
+    .filter((reading) => now.has(reading.subject))
+    .map(({ validUntil: _lapsed, ...reading }) => reading);
+  return [
+    ...readingMoves(cited, (subject) => now.get(subject)!, opened.now()),
+    ...citedReadingMoves(opened.index, run, opened.now()).filter((move) => !now.has(move.cited.subject)),
+  ];
+}
+
+/** Each reading under a receipt that moved or expired, with how `why` says so; under an adopted
+ * narrowing the tree drops out and only its inputs are compared. */
+async function receiptMoves(
+  opened: Workspace,
+  run: PerformedRunRecord,
+  adopted: ReadonlySet<string> | undefined,
+  rereading: boolean,
+): Promise<{ readonly move: ReadingMove; readonly text: string }[]> {
+  const readMoves = (await inputMoves(opened, run, rereading)).map((move) => ({
+    move,
+    text: describeReadingMove(move),
+  }));
+  if (dropsTree(run.recipe.substrates, adopted)) {
+    return readMoves;
+  }
+  const tree = await treeMovement(opened, [run], measureTreeOnce);
+  const treeMoves =
+    tree === null
+      ? []
+      : [
+          {
+            move: {
+              cause: "moved" as const,
+              cited: { subject: TREE_SUBJECT, value: tree.recorded ?? null },
+              latest: { subject: TREE_SUBJECT, value: tree.measured ?? null },
+            },
+            text: describeMovement(tree),
+          },
+        ];
+  return [...treeMoves, ...readMoves];
+}
+
+/** The claim at `slot` labelled as recorded, `null` where the labelling asking already passes
+ * through it, so two defences of each other end; `within` is that labelling's own path. */
+async function defendersAt(
+  opened: Workspace,
+  slot: string,
+  within: ReadonlySet<string>,
+): Promise<LabelledClaim | null> {
+  if (within.has(slot)) {
+    return null;
+  }
+  return labelChecked(opened, await checkedClaim(opened, slot, "recorded", {}, within), new Map());
+}
+
+/** The invariance claims defending `receipt`, each with whether it holds as recorded. */
+async function defencesOf(opened: Workspace, receipt: RecordId, within: ReadonlySet<string>): Promise<Defence[]> {
+  const defences: Defence[] = [];
+  for (const defending of opened.index.claimsDefending(receipt)) {
+    const parsed = parseInvariance((defending.record as ClaimRecord).conditions);
+    const labelled = parsed?.ok === true ? await defendersAt(opened, defending.slot, within) : null;
+    if (parsed?.ok === true && labelled !== null) {
+      defences.push({
+        claim: defending.id,
+        covers: parsed.invariance.covers,
+        holds: labelled.status.label === "holds",
+      });
+    }
+  }
+  return defences;
+}
+
+/** What moved under a check's receipts, and the invariance claims that defended what did. */
+interface CheckMove {
+  readonly moved: string | null;
+  /** What moved is a reading that outlived its window, not one that changed. */
+  readonly expired: boolean;
+  /** The inputs this read rests on and did not re-read, where nothing moved on record. */
+  readonly unmeasured: string | null;
+  readonly defendedBy: readonly RecordId[];
+  readonly moves: readonly StatusMove[];
+}
+
+/** One subject under a claim's receipts that moved, lapsed or was not read again, as a consumer
+ * reads it: a minted reading by its id, the whole tree by its git digest. */
+export interface StatusMove {
+  readonly subject: string;
+  readonly cause: "moved" | "expired" | "unmeasured";
+  readonly cited: string | null;
+  /** What reads now; `null` where nothing was measured, as for an expired or unmeasured input. */
+  readonly now: string | null;
+  /** The holding invariance claims covering this move, in id order, where any does. */
+  readonly defendedBy?: readonly RecordId[];
+}
+
+/** The open reasons a subject under the claim's receipts gives, so `moves` names them. */
+const MOVED_REASONS: ReadonlySet<string> = new Set(["stale", "expired", "unmeasured"]);
+
+function namedReading(reading: HeldReading | null): string | null {
+  return reading?.id ?? (typeof reading?.value === "string" ? reading.value : null);
+}
+
+function statusMoveOf(move: ReadingMove, by: readonly RecordId[]): StatusMove {
+  return {
+    subject: move.cited.subject,
+    cause: move.cause,
+    cited: namedReading(move.cited),
+    now: namedReading(move.latest),
+    ...(by.length === 0 ? {} : { defendedBy: by }),
+  };
 }
 
 /** What moved under the reads of the evaluation judging `slot`, or `null` where nothing did. */
@@ -411,7 +646,7 @@ function describeReadMove(index: IndexDb, evaluation: IndexedEvaluation, slot: s
 }
 
 /** Answers a need from the latest receipt whose working trees measure what it recorded, else the
- * latest, never spawning: what a rerun's verdict over recorded receipts rests on. */
+ * latest, never spawning: what a verdict read without performing rests on. */
 function recordedReceipt(opened: Workspace): (recipe: unknown, recipeId: RecordId) => Promise<RecordId> {
   return async (_recipe, recipeId) => {
     const receipts = opened.index.receiptsByRecipe(recipeId);
@@ -427,9 +662,47 @@ function recordedReceipt(opened: Workspace): (recipe: unknown, recipeId: RecordI
   };
 }
 
-/** Whether a claim applies here: its type declared, its conditions inside its rule's scope. A
- * claim-type declaration carries no signing field, so none requires a signature. */
-function applicabilityOf(
+/** Whether a claim applies here: its type declared, its conditions inside its rule's scope, and a
+ * repository it names the one its runs would stand in. */
+async function applicabilityOf(
+  opened: Workspace,
+  record: ClaimRecord,
+  named: IndexedContribution | null,
+  knownClaimTypes: ReadonlySet<string>,
+): Promise<Validity> {
+  const declared = declaredApplicability(opened, record, named, knownClaimTypes);
+  return declared.outcome === "valid" ? repositoryApplicability(opened, record) : declared;
+}
+
+/** A claim over another repository or folder than the caller's is left alone, since its runs would
+ * read the wrong tree. */
+async function repositoryApplicability(opened: Workspace, record: ClaimRecord): Promise<Validity> {
+  const subject = repositoryNamedBy(record.conditions);
+  if (subject === undefined) {
+    return { outcome: "valid" };
+  }
+  const standing = await opened.repository();
+  if (standing !== null && (await namesAmong(standing, [subject])).length > 0) {
+    return { outcome: "valid" };
+  }
+  const where = standing === null ? opened.checkout : standing.top;
+  if (namesFolder(subject)) {
+    return {
+      outcome: "inapplicable",
+      reason: `it is a claim made in another folder than ${where}; check it again here, or run it from the folder it was made in`,
+    };
+  }
+  const here =
+    standing === null ? `${where} is ${tooWide(where)}` : `${where} is ${standing.root ?? "a folder with no commit"}`;
+  return {
+    outcome: "inapplicable",
+    reason: `it is a claim over the repository ${subject}, and ${here}; run it from a checkout of that repository`,
+  };
+}
+
+/** Whether a claim's type is declared and its conditions inside its rule's scope; a claim-type
+ * declaration carries no signing field, so none requires a signature. */
+function declaredApplicability(
   opened: Workspace,
   record: ClaimRecord,
   named: IndexedContribution | null,
@@ -454,7 +727,7 @@ function declaredClaimTypes(opened: Workspace): ReadonlySet<string> {
 }
 
 /** Whether the claim at `slot` applies here, decided as `labelledClaim` decides it. */
-export function applicabilityAt(opened: Workspace, slot: string, record: ClaimRecord): Validity {
+export function applicabilityAt(opened: Workspace, slot: string, record: ClaimRecord): Promise<Validity> {
   return applicabilityOf(opened, record, ruleNamedBy(opened, slot, record), declaredClaimTypes(opened));
 }
 
@@ -492,18 +765,6 @@ interface CheckOutcome {
   readonly runs: readonly IndexedRun[];
 }
 
-/** A check's slot layering: its case's preset and booking overrides, or none without a case. */
-function layersFor(opened: Workspace, slotRegistry: SlotRegistry, owningCase: FoundCase | null): SlotLayers {
-  if (owningCase === null) {
-    return {};
-  }
-  const presetRegistry = readPresetDeclarations(opened.index, slotRegistry);
-  return {
-    preset: presetRegistry.get(owningCase.record.preset.contribution)?.assignments,
-    booking: owningCase.record.overrides,
-  };
-}
-
 /** Drives a check's rule through the restart loop with one host loaded for every round, minting a
  * performed evaluation. Only run and fetch receipts return, since only those rank as evidence. */
 async function performCheck(
@@ -511,9 +772,9 @@ async function performCheck(
   claim: IndexedClaim,
   record: ClaimRecord,
   contribution: IndexedContribution,
-  owningCase: FoundCase | null,
   perform: boolean,
-  runTimeoutMs?: number,
+  narrowing: Narrowing | null,
+  bounds: PerformBounds = {},
 ): Promise<CheckOutcome> {
   const point = pointFor(contribution.entry.kind, opened.index);
   if (point === undefined) {
@@ -523,28 +784,19 @@ async function performCheck(
       detail: `the workspace holds no point named ${contribution.entry.kind}, the kind contribution ${contribution.entry.id} names`,
     });
   }
-  const hostDescriptor = await firstAvailableHost(HOSTS);
-  if (hostDescriptor === undefined) {
-    throw new OperationError({
-      reason: "no-such-record",
-      about: [contribution.entry.id],
-      detail: "this machine provides no host this kernel can invoke a contribution through",
-    });
-  }
   const installed = await installedModules(opened);
   const admission = await buildAdmissionWorkspace(opened, installed);
-  const slotRegistry = readSlotDeclarations(opened.index);
-  // The workspace's tools widen what a check's own recipe may spawn, never what a pack's rule may.
+  const slotRegistry = readSlotDeclarations(opened.index, opened.core);
+  // A check's recipe declares what it spawns; a pack's rule spawns only what its module declares.
   const requirementRegistry =
     record.type === CHECK_CLAIM_TYPE && contribution.entry.id === DECLARATIVE_RULE
-      ? opened.checkRequirements()
+      ? opened.checkRequirements(checkProgramsOf(record.conditions))
       : opened.requirements();
-  const host = hostDescriptor.create();
+  const host = opened.moduleHost();
   const performed = opened.store.held();
   try {
-    const slotLayers = layersFor(opened, slotRegistry, owningCase);
-    // The one slot a check resolves with the project layer too: the bound on every invocation.
-    const invocationLimits = invocationLimitsFromSlots(slotRegistry, { ...slotLayers, project: opened.projectSlots });
+    const slotLayers = { project: opened.projectSlots };
+    const invocationLimits = invocationLimitsFromSlots(slotRegistry, slotLayers);
     const loaded = await host.load(admission.modulePath(contribution.moduleName), "invoke");
     const result = await runRestartLoop({
       invoker: invokerFromModuleHost(
@@ -563,22 +815,27 @@ async function performCheck(
       store: performed,
       index: opened.index,
       modulePath: admission.modulePath,
+      moduleHost: admission.moduleHost,
       localDir: opened.localDir,
+      treeRoot: (await opened.repository())?.top,
       layerDeclarations: opened.layerDeclarations,
       fetchStore: opened.fetchStore,
       slotRegistry,
-      requirementRegistry,
       slotLayers,
+      requirementRegistry,
       invocationLimits,
-      runTimeoutMs,
+      runTimeoutMs: bounds.runTimeoutMs,
+      ...(bounds.heldRuns === undefined ? {} : { heldRuns: bounds.heldRuns }),
+      ...(record.type === CHECK_CLAIM_TYPE && contribution.entry.id === DECLARATIVE_RULE
+        ? { answeringExits: answeringExitsOf(readDeclarativeParameters(DECLARATIVE_RULE, record.conditions)) }
+        : {}),
       now: opened.now,
-      station: opened.station,
+      ...(narrowing === null ? {} : { adoptedInputs: new Set(narrowing.subjects) }),
       ...(perform
         ? {}
         : {
             performRun: recordedReceipt(opened),
             performFetchNeed: recordedReceipt(opened),
-            stationRefusalsAnswer: true,
           }),
     }).catch(async (error: unknown) => {
       // What the loop paid for lands where it can; the loop's own failure is the one reported.
@@ -589,9 +846,10 @@ async function performCheck(
       await mintEvaluation(
         opened,
         performed,
-        evaluationRecipe(contribution, claim.slot, opened.clearance),
+        evaluationRecipe(contribution, claim.slot),
         result.readSet,
         result.verdict,
+        readsClock([...result.runs.values()].flatMap((run) => citedReadings(opened.index, run))) ? opened.now() : null,
       );
     }
     // As the loop read them from the store: it mints its receipts below the layer that folds.
@@ -604,10 +862,6 @@ async function performCheck(
   }
 }
 
-function recordsOf(runs: readonly IndexedRun[]): PerformedRunRecord[] {
-  return runs.map((run) => run.record);
-}
-
 /** A check an evaluation decided, its receipts read back with no rule invoked. */
 async function checkFromEvaluation(opened: Workspace, evaluation: IndexedEvaluation): Promise<CheckOutcome> {
   const { verdict, receipts } = recordedEvaluation(evaluation);
@@ -618,62 +872,16 @@ async function checkFromEvaluation(opened: Workspace, evaluation: IndexedEvaluat
   return { verdict, runs };
 }
 
-/** A check no evaluation under this view's clearance has judged, read with no rule invoked. */
-function unevaluatedCheck(opened: Workspace, record: ClaimRecord): CheckOutcome {
+/** A check no evaluation has judged, read with no rule invoked. */
+function unevaluatedCheck(): CheckOutcome {
   return {
-    verdict: { kind: "verdict", label: "open", reason: unevaluatedReason(opened, record) },
+    verdict: {
+      kind: "verdict",
+      label: "open",
+      reason: "nothing has evaluated this check here yet; `status` evaluates it",
+    },
     runs: [],
   };
-}
-
-/** Where a station would refuse a recipe the check names, its refusal, which names the fix. */
-function unevaluatedReason(opened: Workspace, record: ClaimRecord): string {
-  const { station } = opened;
-  if (station === undefined) {
-    return "nothing has evaluated this check here yet; `status` evaluates it";
-  }
-  if (station.image === undefined) {
-    const recipes = checkRecipesOf(readDeclarativeParameters(record.conditions));
-    for (const recipe of recipes) {
-      try {
-        stationRecipe(recipe, station);
-      } catch (error) {
-        if (error instanceof StationRefusedError) {
-          return error.message;
-        }
-        throw error;
-      }
-    }
-    if (recipes.length === 0) {
-      return `nothing has evaluated this check under the clearance ${station.clearance} yet, and the trust branch's configuration names no ${STATION_IMAGE_CONFIG_KEY}, so \`status\` under it runs only a recipe declaring its own image`;
-    }
-  }
-  return `nothing has evaluated this check here yet; \`status\` under the clearance ${station.clearance} evaluates it`;
-}
-
-/** The case citing a claim, or `null` where none does, cases under two slugs do, or two cases of
- * a forked slug do, since nothing says whose booking a check layers. */
-async function owningCaseOf(opened: Workspace, claim: RecordId): Promise<FoundCase | null> {
-  try {
-    return await findCaseForClaim(opened, claim);
-  } catch (error) {
-    if (!isOperationError(error)) {
-      throw error;
-    }
-    return null;
-  }
-}
-
-/** What the rule judging the check at `slot` concludes over the receipts held here, spawning
- * nothing, with the runs it rested on. */
-export async function recordedRuleVerdict(
-  opened: Workspace,
-  slot: string,
-): Promise<{ readonly verdict: RuleVerdict; readonly runs: readonly IndexedRun[] }> {
-  const indexed = opened.index.claimAtSlot(slot)!;
-  const record = indexed.record as ClaimRecord;
-  const rule = ruleNamedBy(opened, slot, record)!;
-  return performCheck(opened, indexed, record, rule, await owningCaseOf(opened, indexed.id), false);
 }
 
 /** A claim's check as `labelledClaim` reads it. */
@@ -682,8 +890,18 @@ interface ReadCheck {
   readonly outcome: CheckOutcome;
   /** What moved under the evaluation a read without performing answers from. */
   readonly moved: string | null;
+  /** What moved under it is a reading that outlived its window. */
+  readonly expired: boolean;
+  readonly unmeasured: string | null;
+  /** The invariance claims that defended what moved under it, in id order. */
+  readonly defendedBy: readonly RecordId[];
+  readonly moves: readonly StatusMove[];
   readonly unevaluated: boolean;
   readonly performed: boolean;
+  /** The narrowing adopted for it, which its freshness reads. */
+  readonly narrowing: Narrowing | null;
+  /** The narrowing as it stands for the receipts the check rests on, in whatever state. */
+  readonly standing: Narrowing | null;
 }
 
 /** A claim found by name, whether it applies here, and its check where one is read. */
@@ -692,24 +910,34 @@ interface CheckedClaim {
   readonly indexed: LabelledClaim["indexed"];
   readonly gate: Validity;
   readonly check: ReadCheck | null;
+  /** Whether a read claim's sources still read as they were read; `null` for any other claim. */
+  readonly cited: ReadFreshness | null;
   /** The slot's live contributors where they are judged differently, so no check is read. */
   readonly fork: readonly IndexedClaim[];
+}
+
+/** The folder a claim's reads are measured in: the caller's, where the claim stands there. */
+async function folderHere(opened: Workspace, record: ClaimRecord): Promise<string | null> {
+  const repository = await opened.repository();
+  const standing = repositoryNamedBy(record.conditions);
+  if (repository === null) {
+    return null;
+  }
+  // A pack's claim names no repository: its sources are read in the folder the call stands in.
+  return standing === undefined || (await namesHere(opened)).includes(standing) ? repository.top : null;
 }
 
 async function checkedClaim(
   opened: Workspace,
   claimName: string,
   evaluation: Evaluation,
-  runTimeoutMs: number | undefined,
+  bounds: PerformBounds,
+  within: ReadonlySet<string> = new Set(),
 ): Promise<CheckedClaim> {
-  const slot = claimSlotNamed(opened.index, claimName);
+  const slot = claimSlotNamed(opened.index, claimName, await namesHere(opened));
   const indexed = opened.index.claimAtSlot(slot);
   if (!indexed) {
-    throw new OperationError({
-      reason: "no-such-record",
-      about: [slot],
-      detail: await missingClaimDetail(opened, slot),
-    });
+    throw await missingClaimRefusal(opened, slot);
   }
   if (indexed.record.kind !== "claim") {
     throw new OperationError({
@@ -719,120 +947,213 @@ async function checkedClaim(
     });
   }
 
-  // A check's run layers through the case.
-  const owningCase = await owningCaseOf(opened, indexed.id);
-
   // Applicability comes first; an inapplicable claim runs no check but still gets its graph.
   const named = ruleNamedBy(opened, slot, indexed.record);
-  const gate = applicabilityOf(opened, indexed.record, named, declaredClaimTypes(opened));
+  const gate = await applicabilityOf(opened, indexed.record, named, declaredClaimTypes(opened));
   const fork = opened.index.forkAtSlot(slot);
-  const found = { slot, indexed, gate, fork };
+  const readBacked =
+    evaluation !== "none" && gate.outcome === "valid" && fork.length === 0 && isReadClaim(indexed.record)
+      ? await readFreshness(opened, indexed.record, await folderHere(opened, indexed.record), evaluation === "perform")
+      : null;
+  const found = { slot, indexed, gate, fork, cited: readBacked };
   const rule = evaluation !== "none" && gate.outcome === "valid" && fork.length === 0 ? named : null;
   if (rule === null) {
     return { ...found, check: null };
   }
-  const read = { rule, moved: null, unevaluated: false, performed: false };
+  const evaluated = checkEvaluation(opened.index, indexed.record, () => true)?.evaluation;
+  const recorded =
+    evaluated === undefined
+      ? undefined
+      : { evaluation: evaluated, outcome: await checkFromEvaluation(opened, evaluated) };
+  const adoptions = await standingAdoptions(opened);
+  const standing = narrowingOf(
+    opened,
+    adoptions,
+    indexed.id,
+    (recorded?.outcome.runs ?? []).map(({ record }) => record),
+  );
+  // A performed check runs under the adoption its recorded receipts stand on.
+  const narrowing = standing?.state === "adopted" ? standing : null;
+  const read = {
+    rule,
+    moved: null,
+    expired: false,
+    unmeasured: null,
+    defendedBy: [],
+    moves: [],
+    unevaluated: false,
+    performed: false,
+    narrowing,
+    standing,
+  };
   if (evaluation === "perform") {
-    const outcome = await performCheck(opened, indexed, indexed.record, rule, owningCase, true, runTimeoutMs);
-    return { ...found, check: { ...read, outcome, performed: true } };
+    const outcome = await performCheck(opened, indexed, indexed.record, rule, true, narrowing, bounds);
+    const after = narrowingOf(
+      opened,
+      adoptions,
+      indexed.id,
+      outcome.runs.map(({ record }) => record),
+    );
+    return { ...found, check: { ...read, standing: after, outcome, performed: true } };
   }
-  const recorded = checkEvaluation(opened.index, indexed.record, () => true, opened.clearance)?.evaluation;
   if (recorded === undefined) {
-    return { ...found, check: { ...read, outcome: unevaluatedCheck(opened, indexed.record), unevaluated: true } };
+    return { ...found, check: { ...read, outcome: unevaluatedCheck(), unevaluated: true } };
   }
-  const outcome = await checkFromEvaluation(opened, recorded);
-  return { ...found, check: { ...read, outcome, moved: await evaluationMove(opened, recorded, outcome, slot) } };
+  const { evaluation: recordedEvaluation, outcome } = recorded;
+  return {
+    ...found,
+    check: {
+      ...read,
+      outcome,
+      ...(await evaluationMove(opened, recordedEvaluation, outcome, slot, new Set([...within, slot]), narrowing, {
+        rereading: evaluation === "reread",
+      })),
+    },
+  };
 }
 
-/** What moved under an evaluation's reads or the trees under its receipts, or `null`. */
+/** What moved under an evaluation's reads or the readings under its receipts, a move an invariance
+ * claim covers defended rather than stale. */
 async function evaluationMove(
   opened: Workspace,
   evaluation: IndexedEvaluation,
   outcome: CheckOutcome,
   slot: string,
-): Promise<string | null> {
-  const movement = await treeMovement(opened, recordsOf(outcome.runs), measureTreeOnce);
-  return movement === null ? describeReadMove(opened.index, evaluation, slot) : describeMovement(movement);
+  within: ReadonlySet<string>,
+  narrowing: Narrowing | null,
+  { rereading }: { readonly rereading: boolean } = { rereading: false },
+): Promise<CheckMove> {
+  const defendedBy = new Set<RecordId>();
+  const adopted = narrowing === null ? undefined : new Set(narrowing.subjects);
+  const statusMoves: StatusMove[] = [];
+  let first: { readonly move: ReadingMove; readonly text: string } | undefined;
+  for (const { id, record } of outcome.runs) {
+    const moves = await receiptMoves(opened, record, adopted, rereading);
+    if (moves.length === 0) {
+      continue;
+    }
+    const { standing, covered } = defendMoves(
+      moves.map(({ move }) => move),
+      await defencesOf(opened, id, within),
+    );
+    first ??= moves.find(({ move }) => standing.includes(move));
+    for (const { move } of moves) {
+      statusMoves.push(statusMoveOf(move, covered.find((entry) => entry.move === move)?.by ?? []));
+    }
+    for (const defender of covered.flatMap(({ by }) => by)) {
+      defendedBy.add(defender);
+    }
+  }
+  if (first !== undefined) {
+    return {
+      moved: first.text,
+      expired: first.move.cause === "expired",
+      unmeasured: null,
+      defendedBy: [],
+      moves: statusMoves,
+    };
+  }
+  const moved = describeReadMove(opened.index, evaluation, slot);
+  if (moved !== null) {
+    return { moved, expired: false, unmeasured: null, defendedBy: [], moves: statusMoves };
+  }
+  const unreadReadings: (HeldReading & { readonly readAt: string | undefined })[] = [];
+  for (const { record } of outcome.runs) {
+    const now = await inputsNow(opened, record, rereading);
+    for (const reading of citedReadings(opened.index, record)) {
+      if (!now.has(reading.subject)) {
+        unreadReadings.push({ ...reading, readAt: record.observation.startedAt });
+      }
+    }
+  }
+  const unread = new Set(
+    unreadReadings.map(
+      ({ subject, value, readAt }) =>
+        `${subjectText(subject)}, last read ${readAt === undefined ? "" : `at ${readAt} `}as ${JSON.stringify(value)}`,
+    ),
+  );
+  for (const reading of unreadReadings) {
+    statusMoves.push({ subject: reading.subject, cause: "unmeasured", cited: reading.id ?? null, now: null });
+  }
+  // A claim resting on a defended or an unmeasured claim is so too, by weakest link.
+  for (const read of evaluation.run.observation.reads) {
+    const restsOn = slotOfReadKey(read.key);
+    const labelled = restsOn === undefined ? null : await defendersAt(opened, restsOn, within);
+    for (const defender of labelled?.defendedBy ?? []) {
+      defendedBy.add(defender);
+    }
+    if (labelled?.status.label === "open" && labelled.status.reason === "unmeasured") {
+      unread.add(`the claim ${shortIdOf(restsOn!)}'s inputs`);
+    }
+  }
+  const then =
+    outcome.verdict.kind === "verdict" && outcome.verdict.label !== "open"
+      ? `, when its command last ran and it ${outcome.verdict.label === "holds" ? "held" : "failed"}`
+      : "";
+  const unmeasured =
+    unread.size === 0
+      ? null
+      : `rests on ${[...unread].sort().join("; ")}${then}; ${rereading ? "reading it again here failed or ran out of time" : "a read that may run nothing (plan) does not read it again"}, so whether it moved since is unknown here: a plain \`status\` (claim_status without plan) reads it again, which runs nothing where it has not moved, and runs the command only where it has`;
+  return { moved: null, expired: false, unmeasured, defendedBy: [...defendedBy].sort(), moves: statusMoves };
 }
 
-/** What moved under the evaluation a brief over `claim` under `clearance` packs now, or `null`
- * where nothing did or the claim does not apply here, so `status` runs no check of it. */
-export async function briefedEvaluationMove(
+/** What moved under the claim's recorded evaluation, or `null` where nothing did or the claim does
+ * not apply here, so `status` runs no check of it. */
+export async function recordedEvaluationMove(
   opened: Workspace,
-  claim: ClaimRecord,
-  clearance: Audience | undefined,
+  ruled: { readonly id: RecordId; readonly record: ClaimRecord },
 ): Promise<string | null> {
-  if (applicabilityAt(opened, claim.slot, claim).outcome !== "valid") {
+  const claim = ruled.record;
+  if ((await applicabilityAt(opened, claim.slot, claim)).outcome !== "valid") {
     return null;
   }
-  const recorded = checkEvaluation(opened.index, claim, () => true, clearance)?.evaluation;
-  return recorded === undefined
-    ? null
-    : evaluationMove(opened, recorded, await checkFromEvaluation(opened, recorded), claim.slot);
+  const recorded = checkEvaluation(opened.index, claim, () => true)?.evaluation;
+  if (recorded === undefined) {
+    return null;
+  }
+  const within = new Set([claim.slot]);
+  const outcome = await checkFromEvaluation(opened, recorded);
+  const standing = narrowingOf(
+    opened,
+    await standingAdoptions(opened),
+    ruled.id,
+    outcome.runs.map(({ record }) => record),
+  );
+  const narrowing = standing?.state === "adopted" ? standing : null;
+  return (await evaluationMove(opened, recorded, outcome, claim.slot, within, narrowing)).moved;
 }
 
-/** The claim a brief was rendered for, where this view holds it. */
-export function briefedClaim(opened: Workspace, brief: ComputedRunRecord): ClaimRecord | undefined {
-  const asked = brief.recipe.command[1];
-  const record = asked === undefined ? undefined : opened.index.recordById(asked as RecordId)?.record;
-  return record?.kind === "claim" ? record : undefined;
+/** How a performed check's runs are bounded and what this call already ran for them. */
+export interface PerformBounds {
+  /** A run outliving it ends the call. */
+  readonly runTimeoutMs?: number;
+  /** Receipts this call already performed, by the id of the recipe each ran, taken whatever
+   * they answered, so the command is not run again. */
+  readonly heldRuns?: ReadonlyMap<RecordId, RecordId>;
 }
 
-/** The menu sibling a brief was rendered for, packing its concluded check, whose check, applying
- * here, no evaluation by its rule's installed build has judged since, nor this call performed. */
-async function unevaluatedSibling(
-  opened: Workspace,
-  slot: string,
-  covered: readonly IndexedClaim[],
-  brief: ComputedRunRecord,
-  performed: PerformedChecks,
-): Promise<IndexedClaim | null> {
-  const briefed = briefedClaim(opened, brief);
-  if (briefed === undefined) {
-    return null;
-  }
-  const sibling = covered.find((member) => member.slot !== slot && member.slot === briefed.slot);
-  if (sibling === undefined) {
-    return null;
-  }
-  const record = sibling.record as ClaimRecord;
-  const clearance = briefClearanceOf(brief.recipe);
-  if (
-    (clearance === opened.clearance && performed.has(sibling.id)) ||
-    ruleNamedBy(opened, sibling.slot, record) === null ||
-    applicabilityAt(opened, sibling.slot, record).outcome !== "valid"
-  ) {
-    return null;
-  }
-  if (checkEvaluation(opened.index, record, () => true, clearance) !== null) {
-    return null;
-  }
-  return (await packedCheck(opened, brief, briefed)) === null ? null : sibling;
-}
-
-/** A claim's status as `evaluate` computes it, and the graph behind it; a run outliving
- * `runTimeoutMs` ends the call. */
+/** A claim's status as `evaluate` computes it, and the graph behind it. */
 export async function labelledClaim(
   opened: Workspace,
   claimName: string,
   evaluation: Evaluation,
-  runTimeoutMs?: number,
+  bounds: PerformBounds = {},
 ): Promise<LabelledClaim> {
-  const [labelled] = await labelledClaims(opened, [claimName], evaluation, runTimeoutMs);
+  const [labelled] = await labelledClaims(opened, [claimName], evaluation, bounds);
   return labelled!;
 }
 
 /** Each claim's status as `labelledClaim` computes it, every check read before any is labelled,
- * so a ruling over a sibling's brief reads what that sibling's check performed in this call. */
+ * so a ruling over a sibling reads what that sibling's check performed in this call. */
 export async function labelledClaims(
   opened: Workspace,
   claimNames: readonly string[],
   evaluation: Evaluation,
-  runTimeoutMs?: number,
+  bounds: PerformBounds = {},
 ): Promise<LabelledClaim[]> {
   const checked: CheckedClaim[] = [];
   for (const name of claimNames) {
-    checked.push(await checkedClaim(opened, name, evaluation, runTimeoutMs));
+    checked.push(await checkedClaim(opened, name, evaluation, bounds));
   }
   const performed = new Map<RecordId, ConcludedCheck | null>();
   for (const { indexed, check } of checked) {
@@ -851,11 +1172,12 @@ export async function labelledClaims(
 
 async function labelChecked(
   opened: Workspace,
-  { slot, indexed, gate, check: read, fork }: CheckedClaim,
+  { slot, indexed, gate, check: read, fork, cited: readBacked }: CheckedClaim,
   performed: PerformedChecks,
 ): Promise<LabelledClaim> {
   const applicable = gate.outcome === "valid";
   const moved = read?.moved ?? null;
+  const record = indexed.record as ClaimRecord;
 
   // Supporting nodes are kept apart: an attacker counted as support would vouch for its target.
   const argumentsById = new Map<string, Argument>();
@@ -863,17 +1185,12 @@ async function labelChecked(
   const supportingIds: string[] = [];
   const runIdByArgumentId = new Map<string, RecordId>();
   const runs = new Map<RecordId, PerformedRunRecord>();
-  // The nodes each run grounds, a support or a failing check's attack, and a challenge to it hits.
-  const groundedByRun = new Map<RecordId, string[]>();
-
   const supportingRuns: PerformedRunRecord[] = [];
 
   /** Registers an edge as a node, or `null` where its run has no kind the ladder ranks. */
-  async function nodeForEdge(edge: EvidenceEdge, supporting: boolean): Promise<string | null> {
+  async function nodeForEdge(edge: EvidenceEdge): Promise<string | null> {
     const run = performedRun(edge.run, opened.read(edge.run) as RunRecord);
-    if (supporting) {
-      supportingRuns.push(run);
-    }
+    supportingRuns.push(run);
     const attestation = await verifiedAttestationFor(opened, edge.run);
     let evidenceKind: Argument["evidenceKind"];
     try {
@@ -894,29 +1211,38 @@ async function labelChecked(
   }
 
   let openCheckReason: string | undefined;
+  let unsettledBy: LabelledClaim["unsettledBy"];
+  let ruleRuns: LabelledClaim["ruleRuns"];
   let concluded: LabelledClaim["concluded"];
   // A rule concludes once, so its verdict is one node that falls with any receipt under it.
+  let missedProgram: string | undefined;
   if (read !== null) {
     const { rule, outcome: check } = read;
-    if (check.verdict.label === "open") {
-      openCheckReason = check.verdict.reason;
+    ruleRuns = check.runs;
+    const first = check.runs[0]?.record;
+    missedProgram =
+      check.verdict.label === "fails" && rule.entry.id === DECLARATIVE_RULE && first !== undefined
+        ? await missedProgramOf(first)
+        : undefined;
+    if (check.verdict.label === "open" || missedProgram !== undefined) {
+      openCheckReason = missedProgram ?? (check.verdict.label === "open" ? check.verdict.reason : undefined);
+      unsettledBy = check.runs[0];
     }
     const holds = check.verdict.label === "holds";
-    if (holds || check.verdict.label === "fails") {
+    if (holds || (check.verdict.label === "fails" && missedProgram === undefined)) {
       // A shape no selector renders, so this node never merges with a stored edge's node.
       const node = `${indexed.id}#rule:${rule.entry.id}`;
       const grounds: EvidenceHop[] = [];
       for (const { id: runId, record: run } of check.runs) {
         const attestation = await verifiedAttestationFor(opened, runId);
         try {
-          grounds.push({ id: runId, kind: evidenceKindOf(run, attestation) });
+          grounds.push({ id: runId, kind: evidenceKindOf(run, attestation, true) });
         } catch {
           continue;
         }
         if (holds) {
           supportingRuns.push(run);
         }
-        groundedByRun.set(runId, [...(groundedByRun.get(runId) ?? []), node]);
       }
       const decidedBy = check.runs[0];
       if (grounds.length > 0 && decidedBy !== undefined) {
@@ -939,8 +1265,8 @@ async function labelChecked(
     }
   }
 
-  for (const edge of citedEvidence(opened, opened.index.evidenceEdgesOf(slot))) {
-    const argumentId = await nodeForEdge(edge, true);
+  for (const edge of opened.index.evidenceEdgesOf(slot)) {
+    const argumentId = await nodeForEdge(edge);
     if (argumentId === null) {
       // A claim's own unrankable evidence is an error, not something to pass over.
       const run = opened.read(edge.run) as RunRecord;
@@ -954,40 +1280,6 @@ async function labelChecked(
       continue;
     }
     supportingIds.push(argumentId);
-    groundedByRun.set(edge.run, [...(groundedByRun.get(edge.run) ?? []), argumentId]);
-  }
-
-  // An argument or a ruling resting on a record withheld here contests the claim unseen.
-  let groundsWithheld = false;
-
-  /** The nodes an argument's held edges attack with; a withheld edge contests unseen. */
-  async function attackersOf(evidence: readonly EvidenceEdge[]): Promise<string[]> {
-    const held = citedEvidence(opened, evidence);
-    groundsWithheld ||= held.length < evidence.length;
-    const attackers: string[] = [];
-    for (const edge of held) {
-      const attacker = await nodeForEdge(edge, false);
-      if (attacker !== null) {
-        attackers.push(attacker);
-      }
-    }
-    return attackers;
-  }
-
-  // An attack on the claim fails it; one on a run only removes what that run grounds.
-  for (const argument of opened.index.argumentsAgainst(indexed.id)) {
-    for (const attacker of await attackersOf(argument.record.evidence)) {
-      attacks.push({ attacker, target: slot });
-    }
-  }
-  for (const [runId, grounded] of groundedByRun) {
-    for (const argument of opened.index.argumentsAgainst(runId)) {
-      for (const attacker of await attackersOf(argument.record.evidence)) {
-        for (const target of grounded) {
-          attacks.push({ attacker, target });
-        }
-      }
-    }
   }
 
   // The claim stands as its best evidence, read off the evidence and never declared by the claim.
@@ -998,21 +1290,14 @@ async function labelChecked(
     declaredWeight: EVIDENCE_ARGUMENT_WEIGHT,
   });
 
-  // A menu's brief covers every member, so each member's ruling pins what that brief read.
-  const group = (indexed.record as ClaimRecord).exclusiveGroup;
+  // A forked slot is on no menu; a ruling on a menu's member rests on every member's evidence.
+  const group = fork.length > 0 ? null : record.exclusiveGroup;
   const menu = group === null ? null : await groupRulings(opened, group);
-  if (menu !== null) {
-    groundsWithheld ||= restsOnWithheldGrounds(menu);
-  }
-  const covered =
-    menu === null
-      ? [indexed]
-      : [indexed, ...opened.index.claimsInGroup(menu.group).filter(({ id }) => id !== indexed.id)];
+  const covered = menu === null ? [indexed] : coveredByMenu(opened, indexed, menu.group);
 
   const rulingsById = new Map<string, RulingRecord>();
-  const attestationsByRulingId = new Map<string, readonly MadeAttestationRecord[]>();
+  const attestationsByRulingId = new Map<string, readonly AttestationRecord[]>();
   const rulings: EvaluateRuling[] = [];
-  const unrunSiblings = new Map<string, string>();
   let hasUnvouchedRuling = false;
   for (const indexedRuling of await weighedRulingsFor(opened, slot)) {
     if (indexedRuling.retiredBy !== null) {
@@ -1023,41 +1308,25 @@ async function labelChecked(
     // A ruling names no principal; who, when and through which channel live on its attestation.
     const attestations = indexedRuling.attestations;
     attestationsByRulingId.set(indexedRuling.id, attestations);
-    const primary = attestations[0] ?? null;
-    if (indexedRuling.tier === null) {
+    const vouching = indexedRuling.vouchedBy;
+    if (vouching === null || indexedRuling.tier === null) {
       // Nothing within the matrix vouches for it, so it decides nothing and the claim is contested.
       hasUnvouchedRuling = true;
       continue;
     }
-    if (!cited(opened, indexedRuling.record.brief)) {
-      groundsWithheld = true;
-      continue;
-    }
-
-    const briefRun = opened.read(indexedRuling.record.brief) as ComputedRunRecord;
-    const unrun = await unevaluatedSibling(opened, slot, covered, briefRun, performed);
-    if (unrun !== null) {
-      const short = shortIdOf(unrun.slot);
-      const advice = statusAdvice(unrun.slot, briefClearanceOf(briefRun.recipe), opened.clearance);
-      unrunSiblings.set(
-        indexedRuling.id,
-        `decided on a brief over ${short}, whose check has not run since its rule was rebuilt; ${advice} evaluates it`,
-      );
-    }
-    const briefReads = contentIdsOf(briefRun.observation.reads);
     rulings.push({
       id: indexedRuling.id,
       claim: slot,
-      principal: primary!.principal,
-      principalClass: primary!.principalClass,
+      principal: vouching.principal,
+      principalClass: vouching.principalClass,
       scope: ANY_SCOPE,
       // An attestation yields person or delegate only, never the floor's tier.
       authority: indexedRuling.tier as RulingAuthority,
-      decidedAt: primary!.at,
+      decidedAt: vouching.at,
       verdict: indexedRuling.record.verdict,
-      briefReads,
-      // A station and its author each evaluate under their own recipe, so each brief pins its own.
-      currentIds: briefsReadNow(opened, covered, standingCase(opened, indexed.id, briefReads), briefRun, performed),
+      reads: indexedRuling.record.reads,
+      currentIds: rulingReads(opened, covered, performed),
+      matrix: indexedRuling.matrix ?? opened.matrix,
     });
   }
 
@@ -1065,7 +1334,15 @@ async function labelChecked(
     id: slot,
     applicable,
     overBudget: false,
-    stale: moved !== null || (await boundSecretsMoved(opened, supportingRuns)),
+    stale:
+      (moved !== null && read?.expired !== true) ||
+      (readBacked?.moved ?? null) !== null ||
+      (await boundSecretsMoved(opened, supportingRuns)),
+    expired: read?.expired === true,
+    unmeasured: (read?.unmeasured ?? readBacked?.unmeasured ?? null) !== null,
+    undecided:
+      missedProgram !== undefined ||
+      (read?.outcome.verdict.label === "open" && read.outcome.verdict.undecided === true),
     forked: fork.length > 0,
     supportingArgumentIds: supportingIds,
   };
@@ -1074,13 +1351,12 @@ async function labelChecked(
     arguments: argumentsById,
     attacks,
     rulings,
-    matrix: opened.matrix,
     floor: opened.floor,
   });
 
-  // An unvouched ruling or a contest on withheld grounds leaves the claim open, whatever it cites.
+  // An unvouched ruling leaves the claim open, whatever it cites.
   let status: ClaimStatus =
-    (hasUnvouchedRuling || groundsWithheld) && applicable && fork.length === 0
+    hasUnvouchedRuling && applicable && fork.length === 0
       ? { label: "open", reason: "contested-authority", comparison: statuses[0]!.status.comparison }
       : statuses[0]!.status;
 
@@ -1088,19 +1364,27 @@ async function labelChecked(
   if (status.label === "open" && applicable && menu !== null && siblingHoldsElsewhere(menu, slot, opened.floor)) {
     status = { label: "fails", comparison: status.comparison };
   }
-  const withheldDetail = groundsWithheld
-    ? `contested on grounds withheld under the clearance ${opened.clearance}`
-    : undefined;
   const forkDetail =
     fork.length > 0
-      ? `its live claims ${opened.index
-          .inLandingOrder(fork)
+      ? `its live claims ${fork
           .map(({ id }) => shortIdOf(id))
           .join(", ")} are judged differently; ${forkRemedy(fork[0]!.type)}`
       : undefined;
-  const detail = forkDetail ?? (gate.outcome === "valid" ? (withheldDetail ?? moved ?? openCheckReason) : gate.reason);
-  const staleDetail =
-    status.label !== "open" && status.decidedOnStaleEvidence ? unrunSiblings.get(status.comparison.winner) : undefined;
+  const detail =
+    forkDetail ??
+    (gate.outcome === "valid"
+      ? (moved ?? readBacked?.moved ?? read?.unmeasured ?? readBacked?.unmeasured ?? openCheckReason)
+      : gate.reason);
+  const deciding = read?.rule.entry.id === DECLARATIVE_RULE ? read.outcome.runs[0]?.record : undefined;
+  const hint =
+    typeof deciding?.observation.output === "string"
+      ? await missingProgramHere(deciding.observation.exitCode, deciding.observation.output, programHolderOf(deciding))
+      : null;
+  const defended = status.label === "holds" ? (read?.defendedBy ?? []) : [];
+  const narrowing = read?.standing ?? null;
+  const allMoves: readonly StatusMove[] = [...(read?.moves ?? []), ...(readBacked?.moves ?? [])];
+  const movesShown =
+    allMoves.length > 0 && (defended.length > 0 || (status.label === "open" && MOVED_REASONS.has(status.reason)));
 
   return {
     indexed,
@@ -1112,12 +1396,20 @@ async function labelChecked(
     rulingsById,
     attestationsByRulingId,
     ...(concluded === undefined ? {} : { concluded }),
+    ...(ruleRuns === undefined ? {} : { ruleRuns }),
+    ...(hint === null ? {} : { hint }),
     ...(status.label === "open" && detail !== undefined ? { detail } : {}),
-    ...(staleDetail === undefined ? {} : { detail: staleDetail }),
+    ...(status.label === "open" && unsettledBy !== undefined ? { unsettledBy } : {}),
     ...(status.label === "open" && read?.unevaluated ? { unchecked: true } : {}),
     ...(read?.unevaluated ? { unevaluated: { rule: read.rule.entry.id } } : {}),
-    ...(status.label === "open" && groundsWithheld && applicable ? { groundsWithheld: true } : {}),
+    ...(defended.length > 0 ? { defendedBy: defended, detail: defendedDetail(defended) } : {}),
+    ...(movesShown ? { moves: allMoves } : {}),
+    ...(narrowing === null ? {} : { narrowing }),
   };
+}
+
+function defendedDetail(defendedBy: readonly RecordId[]): string {
+  return `holds, defended: what moved under its receipts is covered by ${defendedBy.map(shortIdOf).join(", ")}`;
 }
 
 /** The run a claim's status rests on, or `null` where a ruling, the floor or nothing decided it. */

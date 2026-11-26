@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import {
-  type Audience,
   type ClaimRecord,
   type ClaimTypeDeclaration,
   type Conditions,
@@ -38,9 +37,6 @@ function atom(): ClaimRecord {
     exclusiveGroup: null,
   };
 }
-
-const WRITER = "writer" as Audience;
-const CREW = "crew" as Audience;
 
 function storeOptions(repo: FixtureRepo): StoreOptions {
   return { ctx: repo.ctx, scope: repo.scope, now: repo.now, claimTypes: repo.claimTypes };
@@ -101,25 +97,6 @@ describe("a record put with salt asked for carries the salt the workspace key gi
       const guessedKey = new Uint8Array(32).fill(1);
       expect(recordId(atom())).not.toBe(id);
       expect(recordId({ ...atom(), salt: saltFor(guessedKey, atom()) })).not.toBe(id);
-    });
-  });
-
-  it("gives a station's salted guess at the atom another id than the author's, one its clearance agrees on", async () => {
-    await withRepo("salt-station", async (repo) => {
-      const [authors] = await storeOver(repo).putMany([{ kind: "claim", value: atom(), salt: true }]);
-      const station = () => new Store({ ...storeOptions(repo), clearance: WRITER });
-      const [guess] = await station().putMany([{ kind: "claim", value: atom(), salt: true }]);
-      const [again] = await station().putMany([{ kind: "claim", value: atom(), salt: true }]);
-      const [crew] = await new Store({ ...storeOptions(repo), clearance: CREW }).putMany([
-        { kind: "claim", value: atom(), salt: true },
-      ]);
-      expect(guess).not.toBe(authors);
-      expect(again).toBe(guess);
-      expect(crew).not.toBe(guess);
-      expect(crew).not.toBe(authors);
-      expect(await station().salted(atom())).toEqual(
-        readStoredRecord(await station().readBytes(guess!, "claim"), guess!, "claim"),
-      );
     });
   });
 

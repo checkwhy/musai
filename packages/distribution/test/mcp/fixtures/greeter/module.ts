@@ -13,12 +13,13 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly public?: true;
 }
 
 const MODULE_NAME = "greeter";
 
 const GREETS_CONTRIBUTION_ID = MODULE_NAME + "/greets";
-const NOTE_TEMPLATE_ID = MODULE_NAME + "/note";
+const WAVES_CONTRIBUTION_ID = MODULE_NAME + "/waves";
 
 const GREETS_INPUT_SCHEMA = {
   type: "object",
@@ -34,21 +35,7 @@ const GREETS_OUTPUT_SCHEMA = {
   properties: { greeting: { type: "string" } },
 };
 
-const NOTE_INPUT_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["who"],
-  properties: { who: { type: "string" } },
-};
-
-const NOTE_OUTPUT_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["format", "content"],
-  properties: { format: { type: "string" }, content: { type: "string" } },
-};
-
-/** A `parser`, projected as a tool from its own schema, and a `template`, projected as a prompt. */
+/** Two `parser`s, each projected as a tool from its own schema. */
 const CONTRIBUTIONS: readonly ContributionEntry[] = [
   {
     kind: "parser",
@@ -59,12 +46,13 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     documentation: "greets the name its own input names",
   },
   {
-    kind: "template",
-    id: NOTE_TEMPLATE_ID,
+    kind: "parser",
+    id: WAVES_CONTRIBUTION_ID,
     version: "1",
-    input: NOTE_INPUT_SCHEMA,
-    output: NOTE_OUTPUT_SCHEMA,
-    documentation: "a short note addressed to the name its own input names",
+    input: GREETS_INPUT_SCHEMA,
+    output: GREETS_OUTPUT_SCHEMA,
+    documentation: "waves at the name its own input names, listed outside lab",
+    public: true,
   },
 ];
 
@@ -88,9 +76,9 @@ export function invoke(requestBytes: Uint8Array): Uint8Array {
     const input = request.input as { readonly name: string };
     return respond({ greeting: "hello, " + input.name });
   }
-  if (request.contribution === "template" && request.id === NOTE_TEMPLATE_ID) {
-    const input = request.input as { readonly who: string };
-    return respond({ format: "text", content: "a note for " + input.who });
+  if (request.contribution === "parser" && request.id === WAVES_CONTRIBUTION_ID) {
+    const input = request.input as { readonly name: string };
+    return respond({ greeting: "waves at " + input.name });
   }
   return respondError(
     "unknown-contribution",

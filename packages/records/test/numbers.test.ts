@@ -10,6 +10,7 @@ import {
   isTimestamp,
   isVersionString,
   timestamp,
+  timestampFrom,
   versionString,
 } from "../src/canonical/numbers.js";
 
@@ -28,10 +29,18 @@ describe("exact narrowing constructors", () => {
     expect(isExactInteger("12.5")).toBe(false);
   });
 
-  it("accepts a well-formed RFC 3339 timestamp and rejects a bare date", () => {
-    expect(isTimestamp("2026-08-27T19:28:13.038Z")).toBe(true);
-    expect(isTimestamp("2026-08-27")).toBe(false);
-    expect(timestamp("2026-08-27T19:28:13+02:00")).toBe("2026-08-27T19:28:13+02:00");
+  it("accepts a UTC instant to the millisecond and refuses every other spelling of one", () => {
+    expect(timestamp("2026-08-27T19:28:13.038Z")).toBe("2026-08-27T19:28:13.038Z");
+    for (const other of [
+      "2026-08-27",
+      "2026-08-27T19:28:13Z",
+      "2026-08-27T19:28:13.0Z",
+      "2026-08-27T19:28:13.0380Z",
+      "2026-08-27T21:28:13.038+02:00",
+      "2026-02-30T00:00:00.000Z",
+    ]) {
+      expect(isTimestamp(other), other).toBe(false);
+    }
   });
 
   it("accepts a non-empty, whitespace-free version string", () => {
@@ -41,18 +50,26 @@ describe("exact narrowing constructors", () => {
   });
 });
 
-describe("instantOf", () => {
-  it("agrees on the instant named by a Z spelling and an equivalent offset spelling", () => {
-    const zSpelling = timestamp("2026-01-01T00:00:00.000Z");
-    const offsetSpelling = timestamp("2026-01-01T01:00:00.000+01:00");
-    expect(instantOf(zSpelling)).toBe(instantOf(offsetSpelling));
+describe("one timestamp form", () => {
+  it("sorts every timestamp it admits by its bytes exactly as by the instant it names", () => {
+    const admitted = [
+      "2026-01-01T00:00:00.500Z",
+      "2026-01-01T00:00:00.000Z",
+      "1999-12-31T23:59:59.999Z",
+      "2026-01-01T13:00:00.000Z",
+      "2026-01-01T00:00:01.000Z",
+    ].map(timestamp);
+    const byBytes = [...admitted].sort();
+    const byInstant = [...admitted].sort((a, b) => instantOf(a) - instantOf(b));
+    expect(byBytes).toEqual(byInstant);
   });
 
-  it("orders an offset spelling and a Z spelling by the instant each names, even where their characters sort the other way", () => {
-    const earlier = timestamp("2026-01-01T23:00:00.000+10:00");
-    const later = timestamp("2026-01-01T14:00:00.000Z");
-    expect(earlier > later).toBe(true);
-    expect(instantOf(later)).toBeGreaterThan(instantOf(earlier));
+  it("writes any RFC 3339 instant handed in as the one form, so an offset never reaches a record", () => {
+    expect(timestampFrom("2026-01-01T01:00:00+01:00")).toBe("2026-01-01T00:00:00.000Z");
+    expect(timestampFrom("2026-01-01T23:00:00.000+10:00")).toBe("2026-01-01T13:00:00.000Z");
+    expect(timestampFrom("2026-01-01T00:00:00.5Z")).toBe("2026-01-01T00:00:00.500Z");
+    expect(timestampFrom("2026-01-01")).toBeNull();
+    expect(timestampFrom("2026-13-01T00:00:00Z")).toBeNull();
   });
 });
 

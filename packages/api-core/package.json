@@ -1,5 +1,6 @@
 {
   "name": "@musai/api-core",
+  "description": "The workspace object, the operation registry, the reader and operation calls into modules, and the one perform that applies a plan.",
   "private": true,
   "type": "module",
   "version": "0.0.0",
@@ -18,11 +19,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@musai/evaluate": "workspace:*",
     "@musai/fold": "workspace:*",
     "@musai/modules": "workspace:*",
     "@musai/records": "workspace:*",
     "@musai/run": "workspace:*",
+    "@musai/stave": "workspace:*",
     "@musai/store": "workspace:*",
     "@musai/trust": "workspace:*"
   },

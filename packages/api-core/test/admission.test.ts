@@ -8,7 +8,14 @@ import {
   recordId,
   versionString,
 } from "@musai/records";
-import { blobStoreOf, cachedBlobPath, installEmptyModule, rewriteBlob } from "@musai/test-support";
+import {
+  blobStoreOf,
+  cachedBlobPath,
+  FIXTURE_CORE,
+  installEmptyModule,
+  rewriteBlob,
+  vouchInstall,
+} from "@musai/test-support";
 import { describe, expect, test } from "vitest";
 import { buildAdmissionWorkspace } from "../src/admission.js";
 import { installedModules } from "../src/events.js";
@@ -38,13 +45,15 @@ async function installBundledModule(workspace: FixtureWorkspace): Promise<Record
     bundle,
     build: recordId({ marker: "the build record a fixture module names, never read here" }),
   };
-  await workspace.store().putMany([{ kind: "module", value: moduleRecord }]);
+  const store = workspace.store();
+  const [id] = await store.putMany([{ kind: "module", value: moduleRecord }]);
+  await vouchInstall(store, id!);
   return bundle;
 }
 
 async function admission(workspace: FixtureWorkspace): Promise<Awaited<ReturnType<typeof buildAdmissionWorkspace>>> {
   const opened = workspace.keep(
-    await openWorkspace({ workspace: workspace.dir, scope: workspace.scope, now: FIXTURE_CLOCK }),
+    await openWorkspace({ core: FIXTURE_CORE, workspace: workspace.dir, scope: workspace.scope, now: FIXTURE_CLOCK }),
   );
   return buildAdmissionWorkspace(opened, await installedModules(opened));
 }
@@ -81,7 +90,12 @@ describe("buildAdmissionWorkspace, the admission a module is loaded through", ()
   test("refuses a bundle whose bytes in the store no longer digest to its id, record-corrupted", async () => {
     const workspace = await fixtureWorkspace();
     const bundle = await installBundledModule(workspace);
-    using opened = await openWorkspace({ workspace: workspace.dir, scope: workspace.scope, now: FIXTURE_CLOCK });
+    using opened = await openWorkspace({
+      core: FIXTURE_CORE,
+      workspace: workspace.dir,
+      scope: workspace.scope,
+      now: FIXTURE_CLOCK,
+    });
     const installed = await installedModules(opened);
     await rewriteBlob(workspace.dir, bundle, new TextEncoder().encode(BUNDLE_SOURCE.replace("invoke", "swapped")));
 

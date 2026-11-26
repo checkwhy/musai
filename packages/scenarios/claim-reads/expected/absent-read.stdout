@@ -1,0 +1,1 @@
+{"about":["canon.jsn"],"code":"invocation","detail":"refusing to check: --reads names canon.jsn, and <workspace>/folder holds no such file or directory; name paths relative to where the check stands","reason":"invalid-input"}

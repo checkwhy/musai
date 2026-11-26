@@ -1,0 +1,213 @@
+{
+  "steps": [
+    {
+      "id": "book-1",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/book",
+        "message": "the first draft"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "chapter-1",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "chapter-1"]
+    },
+    {
+      "id": "quoted",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "north",
+        "--at",
+        "chapter-1",
+        "--read-from",
+        "harbour.txt#:~:text=The%20ferry%20left%20the%20north%20berth",
+        "--json"
+      ]
+    },
+    {
+      "id": "misquoted",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "cargo",
+        "--value",
+        "oranges",
+        "--at",
+        "chapter-1",
+        "--read-from",
+        "harbour.txt#:~:text=two%20crates%20of%20oranges"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "previewed",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "cook",
+        "--predicate",
+        "aboard",
+        "--at",
+        "chapter-1",
+        "--read-from",
+        "harbour.txt#:~:text=the%20cook%20had%20come%20aboard",
+        "--plan"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "over-mcp",
+      "mcp": {
+        "tool": "musai_world_fact",
+        "arguments": {
+          "subject": "cook",
+          "predicate": "cargo",
+          "value": "two crates of lemons",
+          "at": "chapter-1",
+          "readFrom": ["harbour.txt#:~:text=two%20crates%20of%20lemons"],
+          "world": "harbour"
+        }
+      }
+    },
+    {
+      "id": "imported",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "harbour",
+        "--moments",
+        "{\"name\": \"chapter-2\", \"after\": [\"chapter-1\"]}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"departs\", \"value\": \"six\", \"at\": \"chapter-2\", \"source\": \"harbour/1/1\", \"voice\": \"narrator\", \"readFrom\": [\"harbour.txt#:~:text=at%20six%2C%20as%20it%20did%20every%20morning\"]}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"punctual\", \"value\": \"never a minute late\", \"at\": \"chapter-2\", \"source\": \"harbour/1/2\", \"voice\": \"harbourmaster\", \"readFrom\": [\"harbour.txt#:~:text=never%20a%20minute%20late\"]}",
+        "--json"
+      ]
+    },
+    {
+      "id": "import-misquoted",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "harbour",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"leaves\", \"value\": \"six\", \"at\": \"chapter-2\", \"source\": \"harbour/1/1\", \"voice\": \"narrator\", \"readFrom\": [\"harbour.txt#:~:text=at%20six%2C%20as%20it%20did%20every%20morning\"]}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"punctual\", \"value\": \"never a minute late\", \"at\": \"chapter-2\", \"source\": \"harbour/1/2\", \"voice\": \"harbourmaster\", \"readFrom\": [\"harbour.txt#:~:text=always%20a%20minute%20late\"]}"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "import-refused",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "harbour",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"departs\", \"value\": \"six\", \"at\": \"chapter-2\", \"source\": \"harbour/1/1\", \"voice\": \"narrator\", \"readFrom\": [\"harbour.txt#:~:text=at%20six%2C%20as%20it%20did%20every%20morning\"]}",
+        "--facts",
+        "{\"subject\": \"cook\", \"predicate\": \"lemons\", \"add\": \"2\", \"value\": \"two\", \"at\": \"chapter-2\"}"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "after-refusals",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "chapter-2", "--json"]
+    },
+    {
+      "id": "holds",
+      "args": ["status", "${quoted.minted.0.record.slot}"]
+    },
+    {
+      "id": "book-2-cut",
+      "edit": {
+        "path": "$WORKSPACE/harbour.txt",
+        "remove": true
+      }
+    },
+    {
+      "id": "book-2",
+      "edit": {
+        "path": "$WORKSPACE/harbour.txt",
+        "append": "The ferry left the south berth at six, as it did every morning.\n\"She sails on the hour,\" said the harbourmaster, \"and never a minute late.\"\nBy noon the cook had come aboard with two crates of lemons.\n"
+      }
+    },
+    {
+      "id": "stale",
+      "args": ["status", "${quoted.minted.0.record.slot}"],
+      "exit": 7
+    },
+    {
+      "id": "unmoved",
+      "args": ["status", "${over-mcp.minted.0.record.slot}"]
+    },
+    {
+      "id": "imported-unmoved",
+      "args": ["status", "${imported.minted.1.record.slot}"]
+    },
+    {
+      "id": "why-stale",
+      "args": ["why", "${quoted.minted.0.record.slot}"]
+    },
+    {
+      "id": "voices",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "harbour",
+        "--moments",
+        "{\"name\": \"chapter-3\", \"after\": [\"chapter-2\"]}",
+        "--moments",
+        "{\"name\": \"chapter-4\", \"after\": [\"chapter-3\"]}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"departs\", \"value\": \"seven\", \"at\": \"chapter-3\", \"voice\": \"cook\"}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"master\", \"value\": \"Ines\", \"at\": \"chapter-2\", \"voice\": \"harbourmaster\"}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"master\", \"value\": \"Ola\", \"at\": \"chapter-3\", \"voice\": \"harbourmaster\"}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"departs\", \"value\": \"eight\", \"at\": \"chapter-4\", \"voice\": \"narrator\"}",
+        "--json"
+      ]
+    },
+    {
+      "id": "heard",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "chapter-3", "--json"]
+    },
+    {
+      "id": "narrated",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "chapter-4", "--json"]
+    }
+  ],
+  "replay": ["stale", "unmoved"],
+  "holds": [],
+  "unrecorded": []
+}

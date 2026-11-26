@@ -1,0 +1,412 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "day-one",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-1"]
+    },
+    {
+      "id": "day-two",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-2", "--after", "day-1"]
+    },
+    {
+      "id": "storm",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "storm", "--after", "day-2"]
+    },
+    {
+      "id": "berth-north",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "north",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "purse-wages",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "12.50",
+        "--note",
+        "wages",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "tomas-alive",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "tomas",
+        "--predicate",
+        "alive",
+        "--at",
+        "day-1",
+        "--until",
+        "storm"
+      ]
+    },
+    {
+      "id": "hair-red",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "red",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "land-quay",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-quay",
+        "--at",
+        "day-2",
+        "--order",
+        "1/1",
+        "--reads",
+        "ferry",
+        "--reads",
+        "tomas"
+      ]
+    },
+    {
+      "id": "land-market",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-market",
+        "--at",
+        "day-2",
+        "--order",
+        "1/2",
+        "--reads",
+        "mara"
+      ]
+    },
+    {
+      "id": "fork-early",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "early-storm",
+        "--base",
+        "harbour",
+        "--question",
+        "what if the storm came on day one"
+      ]
+    },
+    {
+      "id": "storm-early",
+      "args": ["musai.world", "moment", "--world", "early-storm", "--name", "storm", "--after", "day-1"]
+    },
+    {
+      "id": "day-two-later",
+      "args": ["musai.world", "moment", "--world", "early-storm", "--name", "day-2", "--after", "storm"]
+    },
+    {
+      "id": "berth-south",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "early-storm",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "south",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "hair-unsaid",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "early-storm",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--at",
+        "day-1",
+        "--retract"
+      ]
+    },
+    {
+      "id": "at-early",
+      "args": ["musai.world", "at", "--world", "early-storm", "--at", "day-2"]
+    },
+    {
+      "id": "at-base",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-2"]
+    },
+    {
+      "id": "stale-early",
+      "args": ["musai.world", "stale", "--world", "early-storm"]
+    },
+    {
+      "id": "stale-base",
+      "args": ["musai.world", "stale", "--world", "harbour"]
+    },
+    {
+      "id": "compare-early",
+      "args": ["musai.world", "compare", "--world", "early-storm"]
+    },
+    {
+      "id": "overview-early",
+      "args": ["musai.world", "overview", "--world", "early-storm"]
+    },
+    {
+      "id": "purse-fare",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "purse",
+        "--add",
+        "-3",
+        "--note",
+        "fare",
+        "--at",
+        "day-2"
+      ]
+    },
+    {
+      "id": "berth-east",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "east",
+        "--at",
+        "day-1",
+        "--correct"
+      ]
+    },
+    {
+      "id": "at-early-live",
+      "args": ["musai.world", "at", "--world", "early-storm", "--at", "day-2"]
+    },
+    {
+      "id": "compare-moved",
+      "args": ["musai.world", "compare", "--world", "early-storm"]
+    },
+    {
+      "id": "fork-dry",
+      "args": ["musai.world", "fork", "--world", "dry-season", "--base", "harbour"]
+    },
+    {
+      "id": "berth-west",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "dry-season",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "west",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "fork-both",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "both",
+        "--base",
+        "early-storm",
+        "--base",
+        "dry-season",
+        "--question",
+        "the storm early, in a dry season"
+      ]
+    },
+    {
+      "id": "at-both",
+      "args": ["musai.world", "at", "--world", "both", "--at", "day-2"]
+    },
+    {
+      "id": "compare-both",
+      "mcp": {
+        "tool": "musai_world_compare",
+        "arguments": {
+          "world": "both",
+          "against": "harbour"
+        }
+      }
+    },
+    {
+      "id": "compare-unnamed",
+      "args": ["musai.world", "compare", "--world", "both"],
+      "exit": 2
+    },
+    {
+      "id": "brief-in-early",
+      "args": ["musai.world", "brief", "--world", "early-storm", "--scene", "the-quay"]
+    },
+    {
+      "id": "reland-in-early",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "early-storm",
+        "--name",
+        "the-quay",
+        "--at",
+        "day-2",
+        "--order",
+        "1/1",
+        "--reads",
+        "ferry",
+        "--reads",
+        "tomas",
+        "--as-of",
+        "${brief-in-early.data.asOf}"
+      ]
+    },
+    {
+      "id": "stale-early-relanded",
+      "args": ["musai.world", "stale", "--world", "early-storm"]
+    },
+    {
+      "id": "review-early",
+      "args": ["musai.world", "review", "--world", "early-storm", "--only", "ferry"]
+    },
+    {
+      "id": "merge-ferry-refused",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "early-storm", "--only", "ferry"],
+      "exit": 2
+    },
+    {
+      "id": "merge-ferry",
+      "args": [
+        "musai.world",
+        "merge",
+        "--world",
+        "harbour",
+        "--branch",
+        "early-storm",
+        "--only",
+        "ferry",
+        "--keep",
+        "ferry/berth"
+      ]
+    },
+    {
+      "id": "at-merged",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-2"]
+    },
+    {
+      "id": "stale-merged",
+      "args": ["musai.world", "stale", "--world", "harbour"]
+    },
+    {
+      "id": "drop-dry",
+      "args": ["musai.world", "drop", "--world", "dry-season"]
+    },
+    {
+      "id": "branches",
+      "args": ["musai.world", "branches"]
+    },
+    {
+      "id": "fork-itself",
+      "args": ["musai.world", "fork", "--world", "harbour", "--base", "harbour"],
+      "exit": 2
+    },
+    {
+      "id": "retract-many",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "crew",
+        "--at",
+        "day-1",
+        "--multi",
+        "--retract"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "fork-loop",
+      "args": ["musai.world", "fork", "--world", "harbour", "--base", "both"]
+    },
+    {
+      "id": "at-loop",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-2"],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

@@ -9,7 +9,6 @@ import {
 import type { ResourceDescriptor } from "@musai/records";
 import {
   type ContributionEntry,
-  canonicalBytes,
   DESCRIBE_CONTRIBUTION,
   KernelError,
   type ModuleManifest,
@@ -185,8 +184,4 @@ export async function deriveManifest(
     toolchain: sortedToolchain(toolchain),
     packages: [...packages],
   };
-}
-
-export function manifestBytes(manifest: ModuleManifest): Uint8Array {
-  return canonicalBytes(manifest);
 }

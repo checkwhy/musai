@@ -4,7 +4,6 @@ import { versionString } from "../src/canonical/numbers.js";
 import {
   type Conditions,
   conditionReadText,
-  conditionString,
   parseConditions,
   scopeAdmits,
   scopeOfCondition,
@@ -87,14 +86,6 @@ describe("what a reader makes of a condition", () => {
 
   test("a point's read text is the string itself, unquoted", () => {
     expect(conditionReadText("linux")).toBe("linux");
-  });
-
-  test("a reader that asks for a string at a scope-valued key refuses rather than stringifying", () => {
-    const conditions = parsed({ sink: "github", chapter: { kind: "range", from: "01", to: "09" } });
-    expect(conditionString(conditions, "sink")).toBe("github");
-    expect(conditionString(conditions, "absent")).toBeUndefined();
-    expect(() => conditionString(conditions, "chapter")).toThrow(RangeError);
-    expect(() => conditionString(conditions, "chapter")).toThrow("chapter");
   });
 });
 

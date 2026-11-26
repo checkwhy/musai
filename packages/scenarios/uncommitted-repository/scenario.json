@@ -1,0 +1,48 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/scenario-test-key"]
+    },
+    {
+      "id": "staged",
+      "commit": {
+        "repo": "$WORKSPACE/repository",
+        "from": "$SCENARIO/trees/1"
+      }
+    },
+    {
+      "id": "check",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/repository"
+    },
+    {
+      "id": "ignored",
+      "edit": {
+        "path": "$WORKSPACE/repository/.gitignore",
+        "append": ".env\n"
+      }
+    },
+    {
+      "id": "check-ignoring",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/repository"
+    },
+    {
+      "id": "first-commit",
+      "commit": {
+        "repo": "$WORKSPACE/repository",
+        "from": "$SCENARIO/trees/2",
+        "message": "the first commit"
+      }
+    },
+    {
+      "id": "status-committed",
+      "args": ["status", "${check.short}"],
+      "in": "$WORKSPACE/repository"
+    }
+  ],
+  "replay": ["status-committed"],
+  "holds": [],
+  "unrecorded": []
+}

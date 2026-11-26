@@ -11,9 +11,13 @@
     { "id": "render-moved", "args": ["render"] },
     { "id": "status-moved", "args": ["status", "${check.short}"], "exit": 7 },
     { "id": "restore", "edit": { "path": "$WORKSPACE/greeting.json", "json": { "greeting": "hello" } } },
-    { "id": "check-restored", "args": ["check", "the greeting says hello", "node", "check.js"] },
-    { "id": "why", "args": ["why", "the greeting says hello", "--full"] },
-    { "id": "log", "args": ["lab", "log"] }
+    {
+      "id": "check-restored",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    { "id": "why", "args": ["why", "the greeting says hello", "--full"], "now": "2026-01-01T00:00:01.000Z" },
+    { "id": "log", "args": ["lab", "log"], "now": "2026-01-01T00:00:01.000Z" }
   ],
   "replay": ["render", "why", "log"],
   "holds": ["why"],

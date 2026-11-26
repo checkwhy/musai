@@ -4,6 +4,7 @@ import { slotFor } from "../claim-types.js";
 import type { DraftResult, KindContract, ValidationOptions } from "../contract.js";
 import { type EvidenceEdge, parseEvidenceEdges } from "../evidence.js";
 import { invalid, isStringArray, parseRecordIdList, parseSalt, type Salted, withoutSalt } from "../fields.js";
+import { malformedReads, parametersNotIJson, REPOSITORY_CONDITION, strayRepository } from "../repository.js";
 import { isSealedValue, type SealableText } from "../sealed.js";
 
 /** Something a case says is true: the fixed surface every claim honours, whatever its payload. */
@@ -17,7 +18,7 @@ export interface ClaimRecord extends Salted {
   canonical: unknown;
   rendering: SealableText;
   evidence: EvidenceEdge[];
-  /** The exclusive gate group, or `null`: one member holding makes every sibling fail. */
+  /** The exclusive group, or `null`: one member holding makes every sibling fail. */
   exclusiveGroup: string | null;
   /** The records this one replaces; a correction is a successor, never an edit. */
   supersedes: RecordId[];
@@ -65,6 +66,19 @@ function validateClaim(fields: Record<string, unknown>, options: ValidationOptio
   }
   if (exclusiveGroup !== null && typeof exclusiveGroup !== "string") {
     return invalid("claim.exclusiveGroup must be a string naming the sibling group, or null");
+  }
+  const repository = conditionsResult.conditions[REPOSITORY_CONDITION];
+  if (repository !== undefined && typeof repository !== "string") {
+    return invalid(
+      `claim.conditions.${REPOSITORY_CONDITION} names the repository the claim stands in and must be a bare string, since one repository has one spelling and one slot`,
+    );
+  }
+  const unread =
+    parametersNotIJson(conditionsResult.conditions) ??
+    strayRepository(conditionsResult.conditions) ??
+    malformedReads(conditionsResult.conditions);
+  if (unread !== null) {
+    return invalid(unread);
   }
   const declaration = options.claimTypes.get(type);
   if (declaration !== undefined) {

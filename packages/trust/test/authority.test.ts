@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ACTIONS, ANY_SCOPE, coded, contains, narrowerThan, point, versionString } from "@musai/records";
 import { describe, expect, test } from "vitest";
 import { parseAllowedSigners } from "../src/allowed-signers.js";
-import { EMPTY_TRUST_DEFAULT, may, type RoleMatrix, roleMatrix } from "../src/authority.js";
+import { may, type RoleMatrix, roleMatrix } from "../src/authority.js";
 import { parseRoles, ROLES, type RoleGrant } from "../src/roles.js";
 
 const SAMPLE_PUBLIC_KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIMCX3JpuLe+4GAsZ2UMufrO8HDH0UBCe3s/vbgD46W1O";
@@ -125,20 +125,19 @@ describe("parsing the roles file", () => {
 });
 
 describe("the role matrix", () => {
-  test("both files empty takes the empty-files default", () => {
+  test("an empty trust grants no principal any action, at any scope", () => {
     const matrix = roleMatrix([], [], "deadbeef");
-    expect(matrix.emptyDefault).toBe(true);
     expect(matrix.asymmetric).toBe(false);
-    expect(may(matrix, "anyone@example.com", "rule", ANY_SCOPE)).toBe(true);
-    expect(may(matrix, "anyone@example.com", "configure-floor", point("project-a"))).toBe(true);
+    expect(matrix.entries).toEqual([]);
+    expect(ACTIONS).toEqual(["rule", "set-aside", "override-person", "configure-floor", "install"]);
+    for (const action of ACTIONS) {
+      for (const scope of [ANY_SCOPE, point("project-a")]) {
+        expect(may(matrix, "anyone@example.com", action, scope), action).toBe(false);
+      }
+    }
   });
 
-  test("EMPTY_TRUST_DEFAULT lists exactly the five actions in the documented order", () => {
-    expect(EMPTY_TRUST_DEFAULT).toEqual(["rule", "set-aside", "publish", "override-person", "configure-floor"]);
-    expect(EMPTY_TRUST_DEFAULT).toEqual([...ACTIONS]);
-  });
-
-  test("evaluating the empty-files default writes nothing to the workspace", async () => {
+  test("evaluating an empty trust writes nothing to the workspace", async () => {
     const dir = await mkdtemp(join(tmpdir(), "musai-authority-test-"));
     try {
       await writeFile(join(dir, "marker"), "unchanged\n");
@@ -162,7 +161,7 @@ describe("the role matrix", () => {
       "deadbeef",
     );
     expect(matrix.entries).toHaveLength(1);
-    expect(matrix.entries[0]!.actions.size).toBe(new Set(["rule", "set-aside", "publish"]).size);
+    expect(matrix.entries[0]!.actions.size).toBe(new Set(["rule", "set-aside"]).size);
   });
 
   test("every role granting set-aside also grants rule", () => {
@@ -206,8 +205,8 @@ describe("the role matrix", () => {
       grants,
       "deadbeef",
     );
-    expect(may(matrix, pseudonym, "publish", point("project-a"))).toBe(true);
-    expect(may(matrix, "alice@example.com", "publish", point("project-a"))).toBe(false);
+    expect(may(matrix, pseudonym, "set-aside", point("project-a"))).toBe(true);
+    expect(may(matrix, "alice@example.com", "set-aside", point("project-a"))).toBe(false);
   });
 
   test("grants at two incomparable scopes both apply, neither narrower", () => {
@@ -219,9 +218,9 @@ describe("the role matrix", () => {
       { principals: "alice@example.com", certAuthority: false, keyType: "ssh-ed25519", key: SAMPLE_PUBLIC_KEY },
     ];
     const matrix = roleMatrix(signers, grants, "deadbeef");
-    expect(may(matrix, "alice@example.com", "publish", point("project-a"))).toBe(true);
+    expect(may(matrix, "alice@example.com", "set-aside", point("project-a"))).toBe(true);
     expect(may(matrix, "alice@example.com", "override-person", point("project-b"))).toBe(true);
-    expect(may(matrix, "alice@example.com", "publish", point("project-b"))).toBe(false);
+    expect(may(matrix, "alice@example.com", "override-person", point("project-a"))).toBe(false);
     expect(narrowerThan(point("project-a"), point("project-b"))).toBe(false);
     expect(narrowerThan(point("project-b"), point("project-a"))).toBe(false);
   });
@@ -254,7 +253,6 @@ describe("the role matrix", () => {
   test("the allowed-signers file empty while the roles file holds grants is reported as its own condition", () => {
     const grants: RoleGrant[] = [{ principal: "alice@example.com", role: "owner", scope: ANY_SCOPE }];
     const matrix = roleMatrix([], grants, "deadbeef");
-    expect(matrix.emptyDefault).toBe(false);
     expect(matrix.asymmetric).toBe(true);
   });
 });
@@ -263,7 +261,6 @@ describe("the role matrix", () => {
 function toComparableMatrix(matrix: RoleMatrix): unknown {
   return {
     commit: matrix.commit,
-    emptyDefault: matrix.emptyDefault,
     asymmetric: matrix.asymmetric,
     entries: matrix.entries.map((entry) => ({
       principal: entry.principal,

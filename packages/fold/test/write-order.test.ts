@@ -4,8 +4,8 @@ import { join } from "node:path";
 import {
   type ComputedRunRecord,
   CURRENT_SCHEMA_VERSIONS,
-  EVALUATOR_VERSION,
   type RecordId,
+  RUNNER_VERSION,
   recordId,
   timestamp,
 } from "@musai/records";
@@ -21,7 +21,7 @@ function run(label: string): ComputedRunRecord {
     supersedes: [],
     schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
     runKind: "evaluation",
-    performer: { kind: "runner", version: EVALUATOR_VERSION },
+    performer: { kind: "runner", version: RUNNER_VERSION },
     determinism: "deterministic",
     recipe: { command: ["evaluate", label], substrates: [] },
     observation: { output: "{}", reads: [], cost: {} },

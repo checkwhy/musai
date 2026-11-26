@@ -1,5 +1,6 @@
 {
   "name": "@musai/fold",
+  "description": "The index every read goes through: a SQLite fold over a store's log, rebuilt from it, with the tables modules declare.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

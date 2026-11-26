@@ -18,12 +18,30 @@ export interface Checkout {
   cleanup(): Promise<void>;
 }
 
-export async function makeCheckout(committedContent = "hello"): Promise<Checkout> {
+/** `committedAt`, an ISO instant, fixes the first commit's dates and so the repository id. */
+export async function makeCheckout(
+  committedContent = "hello",
+  { committedAt }: { readonly committedAt?: string } = {},
+): Promise<Checkout> {
   const dir = await mkdtemp(join(tmpdir(), "musai-checkout-"));
   await execa("git", ["init", "--quiet", "--initial-branch", "main", dir]);
   await writeFile(join(dir, "tracked.txt"), committedContent);
   await execa("git", ["-C", dir, "add", "tracked.txt"]);
-  await execa("git", ["-C", dir, "commit", "--quiet", "-m", "initial"], { env: COMMIT_ENV });
+  const dated = committedAt === undefined ? {} : { GIT_AUTHOR_DATE: committedAt, GIT_COMMITTER_DATE: committedAt };
+  await execa("git", ["-C", dir, "commit", "--quiet", "-m", "initial"], { env: { ...COMMIT_ENV, ...dated } });
+  return {
+    dir,
+    ctx: { gitDir: join(dir, ".git") },
+    async cleanup() {
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Another working tree of the same repository, sharing its history and so its first commit. */
+export async function cloneCheckout(source: Checkout): Promise<Checkout> {
+  const dir = await mkdtemp(join(tmpdir(), "musai-checkout-"));
+  await execa("git", ["clone", "--quiet", source.dir, dir]);
   return {
     dir,
     ctx: { gitDir: join(dir, ".git") },

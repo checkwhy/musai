@@ -190,6 +190,12 @@ export async function workspaceKey(localDir: string, options: { now: Clock }): P
   return currentKey(file);
 }
 
+/** The workspace's first key, which no rotation retires from naming what it named. */
+export async function oldestKey(localDir: string, options: { now: Clock }): Promise<WorkspaceKey> {
+  await workspaceKey(localDir, options);
+  return (await readKeyFile(localDir)).keys[0]!;
+}
+
 export function currentKey(file: KeyFile): WorkspaceKey {
   const current = file.keys.filter((key) => key.status === "current");
   if (current.length !== 1) {

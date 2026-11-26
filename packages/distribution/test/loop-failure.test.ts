@@ -1,39 +1,20 @@
-import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clockFromEnvironment, openWorkspace, runHandler } from "@musai/api-core";
 import { buildModule } from "@musai/devkit";
 import type { RuleInput } from "@musai/modules";
 import type { RecordId, RunRecord } from "@musai/records";
-import { MUSAI_DIR, Store } from "@musai/store";
-import {
-  blobStoreOf,
-  fixtureRunRecord,
-  foldedIndex,
-  generateTestKey,
-  rowsHeld,
-  type TestKey,
-} from "@musai/test-support";
+import { Store } from "@musai/store";
+import { blobStoreOf, foldedIndex, generateTestKey, type TestKey } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { claimStatus } from "../src/ops/claim.js";
-import {
-  claim,
-  emptyWorld,
-  now,
-  opensshAvailable,
-  PUBLISHER,
-  SCOPE,
-  seal,
-  slotOf,
-  type World,
-  WRITER,
-} from "./sealed-world.js";
+import { vouchForModules } from "./vouch.js";
+import { claim, emptyWorld, now, PUBLISHER, slotOf, type World } from "./world.js";
 
 const host = vi.hoisted(() => ({ throwsOnInvocation: 0 }));
 
-vi.mock("@musai/evaluate", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@musai/evaluate")>();
+vi.mock("@musai/api-core", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@musai/api-core")>();
   return {
     ...original,
     runRestartLoop: (options: Parameters<typeof original.runRestartLoop>[0]) => {
@@ -92,6 +73,7 @@ async function failingCheck(mode: string): Promise<World & { readonly check: Rec
       now,
     });
   }
+  await vouchForModules(world.store, key, now());
   const [check] = await world.store.putMany([
     { kind: "claim", value: claim(mode, { [FAILS_AFTER_RUNS_RULE]: `${mode} ${mode}` }) },
   ]);
@@ -127,23 +109,6 @@ async function minted(world: World, mode: string): Promise<{ receipts: RecordId[
     }
   }
   return { receipts, evaluations };
-}
-
-function clearedPath(world: World): string {
-  const digest = createHash("sha256").update(WRITER).digest("hex");
-  return join(world.workspace, MUSAI_DIR, "local", "scopes", SCOPE, "cleared", `${digest}.sqlite`);
-}
-
-/** Every row a reader of the fold can reach: not its stamp, nor how far its walk has gone. */
-function rowsSeen(path: string): Record<string, string[]> {
-  const { schema_meta: _stamp, walked: _walked, ...seen } = rowsHeld(path);
-  return seen;
-}
-
-async function heldBy(world: World, cleared: boolean, ids: readonly RecordId[]): Promise<boolean[]> {
-  const opened = await openWorkspace(cleared ? world.station : world.author);
-  onTestFinished(() => opened.close());
-  return ids.map((id) => opened.index.holds(id));
 }
 
 describe("a check whose loop fails after two performed runs", () => {
@@ -182,25 +147,4 @@ describe("a check whose loop fails after two performed runs", () => {
     await expect(status).rejects.toThrow("the host could not be reached");
     expect(putMany).toHaveBeenCalled();
   }, 120_000);
-});
-
-describe.skipIf(!opensshAvailable)("a closure seal over a check whose loop fails", () => {
-  test.each(FAILURES)(
-    "shows a station neither receipt where %s, and withdraws nothing it held",
-    async (_, mode) => {
-      const world = await failingCheck(mode);
-      const [beside] = await world.store.putMany([{ kind: "run", value: fixtureRunRecord("held by the station") }]);
-      await seal(world, world.check, true);
-      expect(await heldBy(world, true, [beside!])).toEqual([true]);
-      const rows = rowsSeen(clearedPath(world));
-
-      await checked(world, mode);
-
-      const { receipts } = await minted(world, mode);
-      expect(await heldBy(world, false, receipts)).toEqual([true, true]);
-      expect(await heldBy(world, true, [beside!, ...receipts])).toEqual([true, false, false]);
-      expect(rowsSeen(clearedPath(world))).toEqual(rows);
-    },
-    120_000,
-  );
 });

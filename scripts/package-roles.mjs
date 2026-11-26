@@ -5,14 +5,19 @@ export const ROLES = new Map([
   ["trust", "kernel-side"],
   ["run", "kernel-side"],
   ["modules", "kernel-side"],
-  ["evaluate", "kernel-side"],
   ["devkit", "kernel-side"],
   ["api-core", "kernel-side"],
+  ["stave", "kernel-side"],
   ["distribution", "distribution"],
   ["cli", "surface"],
   ["mcp", "surface"],
   ["musai", "package"],
   ["core-module", "content"],
+  ["packs", "content"],
+  ["world-module", "content"],
+  ["story-module", "content"],
+  ["team-module", "content"],
+  ["harness-claude", "content"],
   ["test-support", "test"],
   ["lint-fixtures", "test"],
   ["scenarios", "scenarios"],
@@ -22,7 +27,6 @@ export const ROLES = new Map([
 export const LAYERS = new Map([
   ["records", [["reason"], ["canonical"], ["conditions"], ["record"]]],
   ["modules", [["rule"], ["module"]]],
-  ["evaluate", [["evaluator"], ["why"]]],
 ]);
 
 /** Edges a package may take only through `import type` or `export type`, by directory. */
@@ -31,8 +35,6 @@ export const TYPE_ONLY = new Map([
   ["fold", ["store"]],
   // The runner reads a receipt through a fold it is handed and never builds one.
   ["run", ["fold"]],
-  // The evaluator reads an index through a fold it is handed and never builds one.
-  ["evaluate", ["fold"]],
   // Trust reads the workspace configuration's type from a store it is handed and opens none.
   ["trust", ["store"]],
   // The server names the plan a contributed operation answers with and loads no module host.

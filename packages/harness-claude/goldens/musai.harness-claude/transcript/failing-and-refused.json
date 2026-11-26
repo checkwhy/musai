@@ -1,0 +1,78 @@
+{
+  "response": {
+    "session": {
+      "harness": "claude-code",
+      "version": "2.1.0",
+      "model": "claude-model",
+      "brief": "make the suite green",
+      "startedAt": "2026-10-05T12:00:00.000Z",
+      "finishedAt": "2026-10-05T12:01:00.000Z",
+      "reply": "The build is not done; one test fails.",
+      "commands": [
+        {
+          "command": "pnpm test",
+          "cwd": "/work/project/packages/core",
+          "exitCode": 1
+        },
+        {
+          "command": "pnpm lint",
+          "cwd": "/work/project",
+          "exitCode": null
+        },
+        {
+          "command": "pnpm test --watch",
+          "cwd": "/work/project",
+          "exitCode": null
+        },
+        {
+          "command": "pnpm build",
+          "cwd": "/work/project",
+          "exitCode": null
+        }
+      ],
+      "files": [],
+      "calls": []
+    }
+  },
+  "reads": [],
+  "rounds": [
+    {
+      "output": {
+        "session": {
+          "harness": "claude-code",
+          "version": "2.1.0",
+          "model": "claude-model",
+          "brief": "make the suite green",
+          "startedAt": "2026-10-05T12:00:00.000Z",
+          "finishedAt": "2026-10-05T12:01:00.000Z",
+          "reply": "The build is not done; one test fails.",
+          "commands": [
+            {
+              "command": "pnpm test",
+              "cwd": "/work/project/packages/core",
+              "exitCode": 1
+            },
+            {
+              "command": "pnpm lint",
+              "cwd": "/work/project",
+              "exitCode": null
+            },
+            {
+              "command": "pnpm test --watch",
+              "cwd": "/work/project",
+              "exitCode": null
+            },
+            {
+              "command": "pnpm build",
+              "cwd": "/work/project",
+              "exitCode": null
+            }
+          ],
+          "files": [],
+          "calls": []
+        }
+      },
+      "reads": []
+    }
+  ]
+}

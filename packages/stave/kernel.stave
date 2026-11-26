@@ -1,0 +1,230 @@
+vocabulary musai.kernel@1
+
+# The kernel's own vocabulary. Every pack uses it; nothing here names a domain.
+
+# Things the kernel knows
+kind thing ; open
+kind party is thing
+kind principal is party ; open
+kind performer is party
+kind context is thing
+kind snapshot is thing
+kind statement is thing ; open
+  part context-of: one context
+  part source-file: one text
+  part source-line: one number
+  part from-source: one text
+  part voice: one party
+  part slot-of: one text
+  part judge-of: one text
+kind run is thing
+  part recipe: one thing
+  part exit-code: one number
+  part started-at: one date
+  part finished-at: one date
+kind argument is thing ; open
+kind ruling is argument ; open
+kind excerpt is thing ; open             # text read from a file, placed by spec §12.4
+  part body: one text
+  part file-of: one text
+  part first-line: one number
+kind scope is thing
+kind source-kind is thing ; open        # where material says a line: declared by each pack
+
+# The one dimension every statement carries
+dimension context: identity of context ; persistence pointwise
+
+# Relations between a party and a context
+predicate holds(p: party, c: context) ; many
+predicate reads(p: party, c: context) ; many
+predicate asserts(p: party, s: statement) ; many
+predicate signs(p: party, n: snapshot) ; many
+predicate sealed-from(c: context, p: party) ; many
+predicate snapshot-of(n: snapshot) -> context
+
+derive reads(p: party, c: context) when holds(p, c) and not sealed-from(c, p)
+derive reads(p: party, c: context) when some d: holds(p, d) and bases(d) has c and not sealed-from(c, p)
+
+predicate bases(c: context) -> context ; many
+
+# Contexts every distribution has
+context workspace(w: thing) over bases(workspace(w)) ; held by principals(w)
+# What one principal brings to every workspace, kept in their local store, never in a repository.
+context personal(p: principal) ; held by p
+context proposal(c: context, p: party) over c ; held by p
+context release(r: thing) of snapshot-of(r) ; read by audience(r)
+predicate principals(w: thing) -> principal ; many
+
+# Arguments, evidence and rulings
+# A claim stands as an argument of its own; an attack on it challenges it, a support backs it.
+predicate supports(a: argument, s: statement) ; many
+predicate attacks(a: argument, s: statement) ; many
+predicate challenges(a: argument, b: argument) ; many
+predicate evidence-kind(x: thing) -> text ; candidates ["receipt", "citation", "person-judgment", "agent-judgment"]
+predicate scope-of(x: thing) -> scope
+predicate weight(x: thing) -> number
+predicate retires(r: ruling, q: argument) ; many
+predicate rank-of(kind: text) -> number ; persistence fixed
+
+function narrower(a: scope, b: scope) -> bool ; by musai.kernel/scope-narrower ; steps 1000
+
+rank-of(receipt) = 4
+rank-of(citation) = 3
+rank-of(person-judgment) = 2
+rank-of(agent-judgment) = 1
+
+derive opposes(b: thing, a: thing) when challenges(b, a)
+derive opposes(b: thing, a: thing) when attacks(b, a)
+
+# Kind first, then the narrower scope, then the declared weight; incomparable scopes weigh.
+derive weaker(b: thing, a: thing) when rank-of(evidence-kind(b)) < rank-of(evidence-kind(a))
+derive weaker(b: thing, a: thing)
+  when rank-of(evidence-kind(b)) = rank-of(evidence-kind(a)) and narrower(scope-of(a), scope-of(b))
+    and not narrower(scope-of(b), scope-of(a))
+derive weaker(b: thing, a: thing)
+  when rank-of(evidence-kind(b)) = rank-of(evidence-kind(a)) and not narrower(scope-of(a), scope-of(b))
+    and not narrower(scope-of(b), scope-of(a)) and weight(b) < weight(a)
+
+derive defeats(b: thing, a: thing) when opposes(b, a) and not weaker(b, a)
+derive retired(a: thing) when some r: retires(r, a) and accepted(r)
+
+# The grounded labelling, which is the well-founded model of these two lines.
+derive out(a: thing) when some b: defeats(b, a) and accepted(b)
+derive accepted(a: thing) when not out(a) and not retired(a)
+
+derive supported(s: statement) when some a: supports(a, s) and accepted(a)
+# The supports no other accepted support outweighs: they agree, so each holds the claim.
+derive leads(a: argument, s: statement)
+  when supports(a, s) and accepted(a) and no b: supports(b, s) and accepted(b) and weaker(a, b)
+
+# Rulings: the highest tier decides; within it a disagreement is contested, never settled by time.
+predicate rules-on(r: ruling, s: statement) ; many
+predicate verdict(r: ruling) -> text ; candidates ["holds", "fails"]
+predicate tier(r: ruling) -> number
+predicate decided-at(r: ruling) -> number
+
+derive top-ruling(r: ruling, s: statement)
+  when rules-on(r, s) and no q: rules-on(q, s) and tier(q) < tier(r)
+derive ruled-before(q: ruling, r: ruling) when decided-at(q) < decided-at(r)
+derive ruled-before(q: ruling, r: ruling)
+  when decided-at(q) = decided-at(r) and name-before(r, q)
+derive latest-ruling(r: ruling, s: statement)
+  when top-ruling(r, s) and no q: top-ruling(q, s) and ruled-before(r, q)
+derive rulings-split(s: statement)
+  when some r: top-ruling(r, s) and some q: top-ruling(q, s) and verdict(q) != verdict(r)
+derive latest-dissent(q: ruling, s: statement)
+  when top-ruling(q, s) and some r: latest-ruling(r, s) and verdict(q) != verdict(r)
+    and no p: top-ruling(p, s) and verdict(p) = verdict(q) and ruled-before(q, p)
+derive ruled-holds(s: statement)
+  when some r: latest-ruling(r, s) and verdict(r) = holds and not rulings-split(s)
+derive ruled-fails(s: statement)
+  when some r: latest-ruling(r, s) and verdict(r) = fails and not rulings-split(s)
+derive unruled(s: statement) when no r: rules-on(r, s)
+
+# A claim's status: the value the filler `status` gives its hole (spec §8.3). A ruling decides
+# over the evidence; a challenge the claim loses fails it; an accepted support holds it.
+# A cycle through the claim leaves it open whatever rules on it.
+derive labelled(a: thing) when accepted(a) or out(a)
+filler status(s: statement)
+  holds when labelled(s) and (ruled-holds(s) or (unruled(s) and accepted(s) and supported(s)))
+  fails when labelled(s) and (ruled-fails(s) or (unruled(s) and out(s)))
+
+query in-nodes() -> (a: thing)
+  where accepted(a)
+query out-nodes() -> (a: thing, b: thing)
+  where out(a) and defeats(b, a) and accepted(b)
+query leading() -> (s: statement, a: argument)
+  where leads(a, s)
+query latest-rulings() -> (s: statement, r: ruling)
+  where latest-ruling(r, s)
+query dissents() -> (s: statement, r: ruling)
+  where latest-dissent(r, s)
+query splits() -> (s: statement)
+  where rulings-split(s)
+
+# Built-in functions: specified here, so a second implementation computes them alike.
+# contains(a, b): b occurs in a, by code point. starts-with(a, b): a begins with b.
+# has-segment(path, name): name is one of path's `/`-separated segments.
+# name-before(a, b): a's name sorts before b's, by code point, whatever their kinds' order.
+# short-by(need, have): how much need's least length exceeds have's greatest; none if it does not.
+# written-before(a, b): a is first stated about, as a subject, before b, in the order documents
+# are read; none where either is never a subject.
+function contains(a: text, b: text) -> bool ; by musai.kernel/contains ; steps 1
+function starts-with(a: text, b: text) -> bool ; by musai.kernel/starts-with ; steps 1
+function has-segment(path: text, name: text) -> bool ; by musai.kernel/has-segment ; steps 1
+function name-before(a: value, b: value) -> bool ; by musai.kernel/name-before ; steps 1
+function short-by(need: duration, have: duration) -> duration ; by musai.kernel/short-by ; steps 1
+function written-before(a: value, b: value) -> bool ; by musai.kernel/written-before ; steps 1
+
+# plus(a, b) and times(a, b): exact decimal sum and product, no value unless both are numbers.
+# concat(a, b): a's text followed by b's.
+function plus(a: number, b: number) -> number ; by musai.kernel/plus ; steps 1
+function times(a: number, b: number) -> number ; by musai.kernel/times ; steps 1
+function concat(a: text, b: text) -> text ; by musai.kernel/concat ; steps 1
+
+# What the kernel computes and the language only declares
+# digest(t): `sha256:` and the lowercase hex SHA-256 of t's UTF-8 after NFC.
+function digest(t: text) -> text ; by musai.kernel/digest ; steps 100
+function canonical-id(s: statement) -> text ; by musai.kernel/canonical-id ; steps 100000
+function verify-signature(n: snapshot, p: principal) -> bool ; by musai.kernel/verify ; steps 100000
+function read-set-moved(s: statement) -> bool ; by musai.kernel/read-set ; steps 100000
+
+# What every distribution may ask
+predicate claim(s: statement) ; many
+
+view statuses() -> (s: statement)
+  where claim(s)
+  says "{s}: {value-of(status(s))}, {reason-of(status(s))}"
+
+finding forked-slot(s: statement, t: statement)
+  where claim(s) and claim(t) and s != t and slot-of(s) = slot-of(t)
+    and judge-of(s) != judge-of(t)
+  says "{s} and {t} share a slot but disagree on what judges it"
+  severity error
+
+example a-cycle-of-attacks-is-open
+  attacks(a1, c)
+  attacks(a2, c)
+  evidence-kind(a1) = person-judgment
+  evidence-kind(a2) = person-judgment
+  challenges(a1, a2)
+  challenges(a2, a1)
+  expect accepted(a1) is open because cycle
+  expect out(c) is open
+  expect status(c) is open
+
+example exact-arithmetic-keeps-decimals-exact
+  expect plus("0.1", "0.2") = "0.3" is holds
+  expect times("3", "1.5") = "4.5" is holds
+  expect concat("400", "/400") = "400/400" is holds
+
+example a-receipt-outweighs-a-person
+  supports(r, c)
+  attacks(p, c)
+  evidence-kind(r) = receipt
+  evidence-kind(c) = receipt
+  evidence-kind(p) = person-judgment
+  expect accepted(p) is holds
+  expect accepted(c) is holds
+  expect status(c) is holds
+
+example a-ruling-decides-over-the-evidence
+  supports(r, c)
+  evidence-kind(r) = receipt
+  evidence-kind(c) = receipt
+  rules-on(q, c)
+  verdict(q) = fails
+  tier(q) = 1
+  decided-at(q) = 5
+  expect status(c) is fails
+
+example rulings-of-one-tier-that-disagree-contest-the-claim
+  rules-on(q1, c)
+  rules-on(q2, c)
+  verdict(q1) = holds
+  verdict(q2) = fails
+  tier(q1) = 1
+  tier(q2) = 1
+  decided-at(q1) = 5
+  decided-at(q2) = 9
+  expect status(c) is open

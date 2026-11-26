@@ -11,7 +11,7 @@ import {
   versionString,
 } from "@musai/records";
 import { Store } from "@musai/store";
-import { blobStoreOf, type FixtureRepo, manifestWithContributions } from "@musai/test-support";
+import { blobStoreOf, type FixtureRepo, manifestWithContributions, vouchInstall } from "@musai/test-support";
 
 export const EXPEDITION = "fixture-expedition";
 export const HOLDS = `${EXPEDITION}/holds@1`;
@@ -99,7 +99,7 @@ export async function installExpedition(repo: FixtureRepo): Promise<void> {
   const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
   using index = new IndexDb(":memory:");
   await index.fold(store);
-  await installModule(
+  const { moduleRecordId } = await installModule(
     EXPEDITION,
     versionString("1.0.0"),
     manifestWithContributions([...CONTRIBUTIONS]),
@@ -109,6 +109,7 @@ export async function installExpedition(repo: FixtureRepo): Promise<void> {
     blobStoreOf(repo.workspace),
     index,
   );
+  await vouchInstall(store, moduleRecordId);
 }
 
 /** A claim that `subject` holds for `holder` over `leg`. */

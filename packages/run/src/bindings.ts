@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import type { DeclaredName } from "@musai/records";
 import { isPlainObject, KernelError, TrustFileError } from "@musai/records";
 import { execa } from "execa";
@@ -108,9 +108,14 @@ export async function readBindings(localDir: string): Promise<BindingsFile> {
 
 const CHECKOUTS_FILE_NAME = "checkouts.json";
 
+/** The working tree a check's recipe names, which is always the repository its caller stands in. */
+export const CALLER_TREE_NAME = "tree";
+
 /** The absolute path of a checkout's top level on this machine. */
 export interface CheckoutBinding {
   readonly directory: string;
+  /** Where measuring it writes git objects, never inside it; absent, the operator's scratch. */
+  readonly objects?: string;
 }
 
 export type CheckoutBindings = Readonly<Record<string, CheckoutBinding>>;
@@ -146,6 +151,11 @@ export async function readCheckoutBindings(localDir: string): Promise<CheckoutBi
   const checkouts: Record<string, CheckoutBinding> = {};
   for (const [name, entry] of Object.entries(parsed)) {
     assertCheckoutEntry(name, isPlainObject(entry), "each entry must be an object");
+    assertCheckoutEntry(
+      name,
+      name !== CALLER_TREE_NAME,
+      "the working tree a check names is the repository its caller stands in, so no entry binds it; remove this one",
+    );
     const candidate = entry as Record<string, unknown>;
     assertCheckoutEntry(
       name,
@@ -157,25 +167,6 @@ export async function readCheckoutBindings(localDir: string): Promise<CheckoutBi
     checkouts[name] = { directory };
   }
   return checkouts;
-}
-
-/** Binds `name` to `directory`, refusing a name another directory holds, as a pack checkout may. */
-export async function bindCheckout(localDir: string, name: string, directory: string): Promise<void> {
-  const bound = await readCheckoutBindings(localDir);
-  const held = bound[name]?.directory;
-  if (held !== undefined) {
-    const real = (path: string) => realpath(path).catch(() => resolve(path));
-    if ((await real(held)) === (await real(directory))) {
-      return;
-    }
-    throw new KernelError({
-      reason: "declaration-conflict",
-      about: [name],
-      detail: `refusing to bind ${name} to ${directory}: ${CHECKOUTS_FILE_NAME} binds it to ${held}; remove that binding, or bind the other checkout under another name`,
-    });
-  }
-  const checkouts = { ...bound, [name]: { directory } };
-  await writeFile(join(localDir, CHECKOUTS_FILE_NAME), `${JSON.stringify(checkouts, null, 2)}\n`);
 }
 
 /** Runs in the operator's inherited environment, the one deliberate exception to hygiene; the
@@ -240,7 +231,7 @@ export function layerDeclarationsFromConfig(config: {
 export const UNRECORDABLE_BINDING_REMEDY = "bind it to a path under the checkout the run stands on";
 
 /** A directory a run here can stand on: a checkout bound by name, or, with no name, the working
- * tree holding the workspace, where a checkout `checkouts.json` leaves unbound stands. */
+ * tree a checkout `checkouts.json` leaves unbound stands in. */
 export interface StandingRoot {
   readonly checkout: string | null;
   readonly directory: string;

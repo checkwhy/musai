@@ -1,5 +1,6 @@
 {
   "name": "@musai/devkit",
+  "description": "Module build and the fixture runner; the one package that holds a bundler.",
   "private": true,
   "type": "module",
   "version": "0.0.0",
@@ -13,12 +14,12 @@
     }
   },
   "scripts": {
-    "build": "tsup && tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/templates', 'dist/templates', { recursive: true })\"",
+    "build": "tsup && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@musai/evaluate": "workspace:*",
+    "@musai/api-core": "workspace:*",
     "@musai/fold": "workspace:*",
     "@musai/modules": "workspace:*",
     "@musai/records": "workspace:*",

@@ -1,68 +1,66 @@
 import type { OperationDescriptor } from "@musai/api-core";
 import { attestationShow } from "./attestation.js";
+import { draftAudit } from "./audit.js";
 import { blobImport } from "./blobs.js";
-import { briefRender } from "./brief.js";
-import { caseBook, caseSoundcheck } from "./case.js";
-import { caseStatus } from "./case-status.js";
-import { challengeFile } from "./challenge.js";
 import { checkRun } from "./check.js";
+import { claimCite } from "./cite.js";
 import { claimStatus } from "./claim.js";
+import { claimList } from "./claims.js";
 import { configGet, configSet, configUnset } from "./config.js";
+import { templateCoverage } from "./coverage.js";
+import { docsCheck } from "./docs.js";
 import { doctorRun } from "./doctor.js";
 import { eventsSinceOperation } from "./events.js";
-import { bundleExport } from "./export.js";
-import { gateAnswer, gateAsk, gatePending } from "./gate.js";
-import { hookStop } from "./hook.js";
+import { hookPostTool, hookSessionStart, hookStop } from "./hook.js";
+import { claimImpact } from "./impact.js";
 import { forkKeep } from "./keep.js";
 import { keyList, keyRotate } from "./key.js";
-import { moduleBuild, moduleNew, moduleTest } from "./module.js";
-import { caseOpen } from "./open.js";
-import { pluginSync } from "./plugin.js";
-import { releaseGrant, releaseRevoke, releaseSeal } from "./release.js";
+import { moduleBuild, moduleTest } from "./module.js";
+import { narrowAdopt } from "./narrow.js";
+import { privateDeclare } from "./private.js";
+import { remoteFetch, remotePush } from "./remote.js";
 import { renderMarkdown } from "./render.js";
-import { bundleRerun } from "./rerun.js";
 import { rulingMake } from "./ruling.js";
-import { caseSave } from "./save.js";
 import { scopeDrop, scopeFork, scopeList, scopeMerge } from "./scope.js";
+import { scribeRun } from "./scribe.js";
+import { claimScript } from "./script.js";
 import { storeRelayout } from "./store.js";
-import { viewRun } from "./view.js";
+import { templateApply, templateCheck } from "./template.js";
+import { timelineCheck } from "./timeline.js";
+import { claimTrace } from "./trace.js";
 import { claimWhy } from "./why.js";
 import { workspaceInit } from "./workspace.js";
 
 export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   attestationShow,
   blobImport,
-  briefRender,
-  bundleExport,
-  bundleRerun,
-  caseBook,
-  caseOpen,
-  caseSave,
-  caseSoundcheck,
-  caseStatus,
-  challengeFile,
   checkRun,
+  claimCite,
+  claimImpact,
+  claimList,
+  claimScript,
   claimStatus,
+  claimTrace,
   claimWhy,
   configGet,
   configSet,
   configUnset,
   doctorRun,
+  draftAudit,
+  docsCheck,
   eventsSinceOperation,
   forkKeep,
-  gateAnswer,
-  gateAsk,
-  gatePending,
   hookStop,
+  hookPostTool,
+  hookSessionStart,
   keyList,
   keyRotate,
   moduleBuild,
-  moduleNew,
   moduleTest,
-  pluginSync,
-  releaseGrant,
-  releaseRevoke,
-  releaseSeal,
+  narrowAdopt,
+  privateDeclare,
+  remoteFetch,
+  remotePush,
   renderMarkdown,
   rulingMake,
   scopeDrop,
@@ -70,6 +68,10 @@ export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   scopeList,
   scopeMerge,
   storeRelayout,
-  viewRun,
+  templateApply,
+  templateCheck,
+  timelineCheck,
+  scribeRun,
+  templateCoverage,
   workspaceInit,
 ];

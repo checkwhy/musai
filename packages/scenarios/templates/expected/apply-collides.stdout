@@ -1,0 +1,1 @@
+{"about":["fixture-strings/collides","strings/en.json","strings/fr.json"],"code":"invocation","detail":"refusing to apply fixture-strings/collides: the items strings/en.json and strings/fr.json draft claims at one slot, since triple@1 is identified by subject, predicate, object and neither names the item","reason":"invalid-input"}

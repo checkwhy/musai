@@ -1,0 +1,77 @@
+world ferrow
+
+# A wage box goes up the pass to the quarry, and comes back ten marks short.
+
+# What can be said about anyone
+predicate born   fixed
+predicate age    changes
+predicate in     moves   ; means where someone is
+predicate coin   amount  ; means marks in the wage box
+predicate seal   changes ; means the wax over the box's hasp
+predicate acts   many    ; means what someone does
+
+# How the valley works
+law road: travel in ; means the pass road, walked or ridden
+  Ferrow -- Lantern Inn 5h
+  Lantern Inn -- Upper Quarry 6h
+law age: elapsed age ; since born
+law no-debt: bound coin ; least 0 ; means a box cannot pay out more than it holds
+
+# Story time, in the order things happen
+moment dispatch    on 1888-10-03T07:00
+moment inn         on 1888-10-03T13:00  after dispatch
+moment night       on 1888-10-03T23:30  after inn
+moment morning     on 1888-10-04T07:00  after night
+moment quarry      on 1888-10-04T15:00  after morning
+moment accusation  after quarry  gap 1h
+moment market      on 1888-10-05T11:00  after accusation
+moment letter      after market  gap 2h
+
+@dispatch
+  ada.in = Ferrow
+  ada.acts = seals sixty marks into the wage box
+  the box.coin + 60 ; note the quarry's wages
+  the box.seal = whole
+  felix learns the box.coin
+  felix.in = Ferrow
+  felix.acts = carries the box up the pass
+  tobiah.born = 1873-02-11
+  tobiah.age = 15
+
+@inn
+  felix.in = Lantern Inn
+  margit.in = Lantern Inn
+  tobiah.in = Lantern Inn
+  felix.acts = sleeps the night at the inn
+
+@night
+  tobiah.acts = takes ten marks from the box ; planted the coins wrapped in a rag under the loft boards
+  the box.coin - 10 ; note Tobiah
+  the box.seal = cut and pressed back ; because tobiah.acts = takes ten marks from the box
+  tobiah learns the box.seal
+  margit learns tobiah.acts = takes ten marks from the box
+
+@morning
+  felix.in = Lantern Inn
+  felix.acts = rides on for the quarry
+  felix learns the box.seal = whole ; from tobiah
+
+@quarry
+  felix.in = Upper Quarry
+  hale.in = Upper Quarry
+  hale learns the box.coin
+  hale learns the box.seal
+
+@accusation
+  hale.acts = docks Felix ten marks ; because hale: the box.coin = 50, hale: the box.seal = cut and pressed back
+
+@market
+  margit.in = Ferrow
+  ada.in = Ferrow
+
+@letter
+  ada.acts = writes to the quarry that the inn boy took the coin ; because ada: tobiah.acts = takes ten marks from the box
+
+# The telling: scenes in book order, and what each is written from
+scene the-count at accusation order 1/1 pov hale
+  uses the box.coin, felix

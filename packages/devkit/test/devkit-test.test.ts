@@ -1,13 +1,11 @@
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { HOSTS } from "@musai/modules";
 import type { RunRecipe } from "@musai/records";
 import { canonicalBytes, type RecordId, rawId, recordId, recordPath } from "@musai/records";
 import { fixedClock, gatewaySource } from "@musai/test-support";
 import { afterEach, describe, expect, test } from "vitest";
 import { type FixtureCase, type Golden, readFixtureStore, readGolden, writeGolden } from "../src/fixtures.js";
-import { scaffoldModule } from "../src/scaffold.js";
 import { runModuleTests } from "../src/test.js";
 
 const FIXED_INSTANT = "2026-08-30T00:00:00.000Z";
@@ -474,23 +472,13 @@ describe("module test runs a module's source as strict as its bundle runs instal
     const report = await runModuleTests(dir, { now: FIXED_NOW });
 
     expect.soft(report.ok).toBe(false);
-    const ranOn: string[] = [];
-    for (const descriptor of HOSTS) {
-      const resultsForHost = report.results.filter((result) => result.host === descriptor.name);
-      if (!(await descriptor.available())) {
-        expect(resultsForHost.map((result) => result.status)).toEqual(["skipped"]);
-        expect(resultsForHost[0]?.message).toContain(descriptor.name);
-        continue;
-      }
-      ranOn.push(descriptor.name);
-      expect.soft(resultsForHost.length, descriptor.name).toBeGreaterThan(0);
-      for (const result of resultsForHost) {
-        expect.soft(result.status, descriptor.name).toBe("fail");
-        const response = result.mismatches.find((mismatch) => mismatch.half === "response");
-        expect.soft(JSON.stringify(response?.actual), descriptor.name).toContain("undeclaredTotal");
-      }
+    const inProcess = report.results.filter((result) => result.host === "in-process");
+    expect(inProcess.length).toBeGreaterThan(0);
+    for (const result of inProcess) {
+      expect.soft(result.status).toBe("fail");
+      const response = result.mismatches.find((mismatch) => mismatch.half === "response");
+      expect.soft(JSON.stringify(response?.actual)).toContain("undeclaredTotal");
     }
-    expect(ranOn.length).toBeGreaterThanOrEqual(2);
   });
 
   test("a module whose source does not parse fails its fixtures as the module's own failure, naming the syntax error", async () => {
@@ -513,7 +501,7 @@ describe("module test runs a module's source as strict as its bundle runs instal
     expect(inProcess[0]?.message).toContain("SyntaxError");
   });
 
-  test("updating over a module whose source does not parse writes no golden from any host", async () => {
+  test("updating over a module whose source does not parse writes no golden", async () => {
     const dir = await scratchModule(
       "unparsed-update",
       gatewaySource("invoke", ["      return (;", DECIDES_FROM_EVIDENCE_BODY].join("\n")),
@@ -532,7 +520,7 @@ describe("module test runs a module's source as strict as its bundle runs instal
     expect(await readGolden(store, fixtureCase)).toBeUndefined();
   });
 
-  test("a module whose source starts with a hashbang passes its fixtures under module test on every host", async () => {
+  test("a module whose source starts with a hashbang passes its fixtures under module test", async () => {
     const dir = await scratchModule(
       "hashbang",
       gatewaySource("invoke", DECIDES_FROM_EVIDENCE_BODY, "#!/usr/bin/env node"),
@@ -553,55 +541,11 @@ describe("module test runs a module's source as strict as its bundle runs instal
 
     const report = await runModuleTests(dir, { now: FIXED_NOW });
 
-    const ranOn: string[] = [];
-    for (const descriptor of HOSTS) {
-      if (!(await descriptor.available())) {
-        continue;
-      }
-      ranOn.push(descriptor.name);
-      const resultsForHost = report.results.filter((result) => result.host === descriptor.name);
-      expect.soft(resultsForHost.length, descriptor.name).toBeGreaterThan(0);
-      for (const result of resultsForHost) {
-        expect.soft({ status: result.status, mismatches: result.mismatches }, descriptor.name).toEqual({
-          status: "pass",
-          mismatches: [],
-        });
-      }
+    const inProcess = report.results.filter((result) => result.host === "in-process");
+    expect(inProcess.length).toBeGreaterThan(0);
+    for (const result of inProcess) {
+      expect.soft({ status: result.status, mismatches: result.mismatches }).toEqual({ status: "pass", mismatches: [] });
     }
-    expect(ranOn.length).toBeGreaterThanOrEqual(2);
     expect(report.ok).toBe(true);
-  });
-});
-
-describe("the scaffolded default template, proven runnable through every registered host locally", () => {
-  test("what `module new` emits builds and passes under every host this machine can run a module through, never only under the CI step that drives the built CLI", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "musai-test-scaffold-hosts-"));
-    cleanups.push(async () => rm(dir, { recursive: true, force: true }));
-
-    const result = await scaffoldModule(dir, { now: FIXED_NOW });
-    expect(result.created).toBe(true);
-    expect(result.testReport).not.toBeNull();
-    expect(result.testReport?.ok).toBe(true);
-
-    const availableHostNames: string[] = [];
-    for (const descriptor of HOSTS) {
-      if (await descriptor.available()) {
-        availableHostNames.push(descriptor.name);
-      }
-    }
-    expect(availableHostNames.length).toBeGreaterThan(0);
-
-    for (const hostName of availableHostNames) {
-      const resultsForHost = result.testReport?.results.filter((entry) => entry.host === hostName) ?? [];
-      expect(resultsForHost.length, `expected ${hostName} to have run at least one fixture case`).toBeGreaterThan(0);
-      for (const entry of resultsForHost) {
-        expect(entry.status, `${hostName}/${entry.contribution}/${entry.fixture}: ${entry.message ?? ""}`).not.toBe(
-          "fail",
-        );
-        expect(entry.status, `${hostName}/${entry.contribution}/${entry.fixture} was skipped as unavailable`).not.toBe(
-          "skipped",
-        );
-      }
-    }
   });
 });

@@ -1,15 +1,12 @@
-import { parseAudience } from "./audience.js";
 import { isPseudonym } from "./pseudonym.js";
 
 export const KEY_PRINCIPAL_PREFIX = "key:";
 
-/** A key named as an audience names one, so a principal and an audience spell a key alike. */
+/** `ssh-keygen -l`'s fingerprint: SHA-256 in unpadded base64. */
+const KEY = /^key:SHA256:[A-Za-z0-9+/]{43}$/;
+
 export function isKeyPrincipal(principal: string): boolean {
-  try {
-    return parseAudience(principal).form === "key";
-  } catch {
-    return false;
-  }
+  return KEY.test(principal);
 }
 
 /** `key:<fingerprint>` for the fingerprint `ssh-keygen -l` prints. */
@@ -31,4 +28,11 @@ export function attestingPrincipalProblem(principal: string, where: string): str
   return isAttestingPrincipal(principal)
     ? null
     : `${where} is key:SHA256:<fingerprint> or pseudonym:<key id>:<64 hex>, never a bare name, got ${JSON.stringify(principal)}`;
+}
+
+/** Why an attestation may not name the principal, else null: only a key signs. */
+export function keyPrincipalProblem(principal: string, where: string): string | null {
+  return isKeyPrincipal(principal)
+    ? null
+    : `${where} is key:SHA256:<fingerprint>, since only a key signs, got ${JSON.stringify(principal)}`;
 }

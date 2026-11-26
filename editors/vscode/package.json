@@ -1,0 +1,62 @@
+{
+  "name": "musai-canon",
+  "displayName": "musai canon",
+  "description": "Shows what musai.world build finds in canon files and Markdown canon blocks, at the line, on every save.",
+  "version": "0.0.1",
+  "private": true,
+  "publisher": "musai",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.cjs",
+  "activationEvents": [
+    "workspaceContains:**/*.canon",
+    "onLanguage:markdown",
+    "onCommand:musai.canon.build"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "canon",
+        "aliases": [
+          "Canon"
+        ],
+        "extensions": [
+          ".canon"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "musai.canon.build",
+        "title": "musai: build canon"
+      }
+    ],
+    "configuration": {
+      "title": "musai canon",
+      "properties": {
+        "musai.canon.command": {
+          "type": "string",
+          "default": "musai",
+          "description": "The musai command; give its full path where the editor's PATH lacks it."
+        },
+        "musai.canon.sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "canon"
+          ],
+          "description": "The canon files or folders build reads, from the workspace folder."
+        },
+        "musai.canon.world": {
+          "type": "string",
+          "default": "",
+          "description": "The world to build; empty reads it from the first canon file's world line."
+        }
+      }
+    }
+  }
+}

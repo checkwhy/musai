@@ -16,7 +16,7 @@ function claimTypeEntry(): ContributionEntry {
     id: "bugs/reproduces",
     version: versionString("1"),
     input: {
-      identityDimensions: ["repository"],
+      identityDimensions: ["issue"],
       canonical: { type: "object", required: ["statement"], properties: { statement: { type: "string" } } },
     },
     output: true,

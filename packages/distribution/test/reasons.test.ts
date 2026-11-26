@@ -78,7 +78,7 @@ describe("the registry refuses a reason no operation declares outside the closed
 
 describe("every reason in REASONS is either carried by a claim status or declared by some operation", () => {
   /** Declared by no operation: `recipe-changed` awaits one, and `invalid-output` is raised by the
-   * gates an answer passes, never a verb. Any other orphan fails. */
+   * handler checking an answer against its schema, never a verb. Any other orphan fails. */
   const RESERVED_FOR_A_LATER_OPERATION: readonly Reason[] = ["invalid-output", "recipe-changed"];
 
   /** Raised by a transport's dispatch before any descriptor is reached. */
@@ -102,8 +102,8 @@ describe("every reason in REASONS is either carried by a claim status or declare
     expect(orphans.sort()).toEqual([...RESERVED_FOR_A_LATER_OPERATION].sort());
   });
 
-  test("claim.status@3, claim.why@5 and case.soundcheck@1 each declare no-such-record, the reason their own lookup can refuse with", () => {
-    for (const key of ["claim.status@3", "claim.why@5", "case.soundcheck@1"]) {
+  test("claim.status@4 and claim.why@8 each declare no-such-record, the reason their own lookup can refuse with", () => {
+    for (const key of ["claim.status@4", "claim.why@8"]) {
       const descriptor = REGISTRY.get(key);
       expect(descriptor, `registry entry ${key}`).toBeDefined();
       expect(descriptor!.reasons).toContain("no-such-record");
@@ -111,46 +111,13 @@ describe("every reason in REASONS is either carried by a claim status or declare
   });
 });
 
-describe("a rerun declares what its scratch workspace refuses with", () => {
-  test("bundle.rerun@3 declares workspace-incomplete, which a name the scratch leaves unbound refuses", () => {
-    expect(REGISTRY.get("bundle.rerun@3")!.reasons).toContain("workspace-incomplete");
-  });
-});
-
-describe("the verbs a cleared surface refuses as the author's", () => {
-  test("the verbs working for the author alone are these", () => {
-    const refusable = [...REGISTRY].filter(([, descriptor]) => descriptor.authorOnly === true);
-    expect(refusable.map(([key]) => key).sort()).toEqual([
-      "attestation.show@1",
-      "case.open@1",
-      "case.save@1",
-      "config.get@1",
-      "config.set@1",
-      "config.unset@1",
-      "scope.drop@1",
-      "scope.fork@1",
-      "scope.list@1",
-      "scope.merge@1",
-      "store.relayout@1",
-    ]);
-  });
-});
-
 describe("a verb declares the refusals its own reads can raise", () => {
   const LABELLING: readonly Reason[] = ["declaration-conflict", "invalid-input", "sibling-conflict"];
 
   const RAISED: Readonly<Record<string, readonly Reason[]>> = {
-    "claim.status@3": LABELLING,
-    "claim.why@5": LABELLING,
-    "case.soundcheck@1": LABELLING,
-    "case.status@2": LABELLING,
-    "case.open@1": LABELLING,
-    "view.run@1": LABELLING,
-    "gate.pending@1": LABELLING,
-    "gate.ask@1": ["declaration-conflict", "invalid-input"],
-    "gate.answer@2": [...LABELLING, "inapplicable"],
-    "ruling.make@2": [...LABELLING, "inapplicable", "no-such-record"],
-    "challenge.file@2": ["unsupported-format"],
+    "claim.status@4": LABELLING,
+    "claim.why@8": LABELLING,
+    "ruling.make@3": [...LABELLING, "inapplicable", "no-such-record"],
   };
 
   test("every verb reading whether a claim applies, who holds its group, or a cited run's output, declares what those reads refuse with", () => {

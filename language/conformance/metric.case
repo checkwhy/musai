@@ -1,0 +1,36 @@
+=== case a-span-compares-by-every-duration-the-story-allows
+--- document reed.canon
+world reed uses musai.world@1
+moment dawn on 2025-06-01T06:00
+moment noon after dawn gap 6h
+moment dusk after noon
+moment night on 2025-06-01T22:00 after dusk
+--- expect
+span(dawn, noon) >= 6h is holds
+span(dawn, noon) > 6h is fails
+span(noon, dusk) >= 5h is open
+span(noon, dusk) <= 10h is holds
+span(noon, dusk) > 10h is fails
+span(dawn, night) = 16h is holds
+
+=== case a-law-that-may-or-may-not-break-is-no-finding
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+law road: travel in
+  Mill -- Quay 5h
+moment dawn on 2025-06-01T06:00
+moment noon after dawn gap 2h
+moment dusk after noon
+moment night on 2025-06-01T22:00 after dusk
+@dawn
+  cass.in = Mill
+@noon
+  cass.in = Quay
+  bram.in = Mill
+@dusk
+  bram.in = Quay
+--- expect
+finding law-travel(road, cass, Mill, dawn, Quay, noon)
+no finding law-travel(road, bram)
+span(noon, dusk) >= 5h is open

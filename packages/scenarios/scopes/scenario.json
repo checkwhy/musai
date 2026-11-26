@@ -1,0 +1,57 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a project with three checks"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/alice"]
+    },
+    {
+      "id": "check-alice",
+      "args": ["check", "a holds", "node", "a.js"]
+    },
+    {
+      "id": "as-bob",
+      "edit": {
+        "path": "$WORKSPACE/.musai/local/signer.json",
+        "json": {
+          "keyPath": "$KEYS/bob"
+        }
+      }
+    },
+    {
+      "id": "check-bob",
+      "args": ["check", "b holds", "node", "b.js"]
+    },
+    {
+      "id": "as-carol",
+      "edit": {
+        "path": "$WORKSPACE/.musai/local/signer.json",
+        "json": {
+          "keyPath": "$KEYS/carol"
+        }
+      }
+    },
+    {
+      "id": "check-carol",
+      "args": ["check", "c holds", "node", "c.js"]
+    },
+    {
+      "id": "render",
+      "args": ["render"]
+    },
+    {
+      "id": "doctor",
+      "args": ["doctor"]
+    }
+  ],
+  "replay": ["render"],
+  "holds": [],
+  "unrecorded": ["doctor"]
+}

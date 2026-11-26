@@ -1,0 +1,139 @@
+=== case the-connectives-are-kleenes-strong-three-valued-ones
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate up(x: item) ; assume open
+predicate down(x: item)
+--- document a.stave
+uses t@1
+in workspace(w)
+  up(t)
+  up(f) = false
+  o is item
+--- expect
+up(o) is open because assumed-open
+down(o) is fails
+up(t) and up(o) is open
+up(f) and up(o) is fails
+up(t) or up(o) is holds
+up(f) or up(o) is open
+not up(o) is open
+not up(f) is holds
+when up(f) then up(o) is holds
+when up(t) then up(o) is open
+for every x in [t, o]: up(x) is open
+for every x in [f, o]: up(x) is fails
+some x in [t, o]: up(x) is holds
+no x in [f, o]: up(x) is open
+up(o) is open is holds
+
+=== case a-stale-operand-decides-a-result-only-where-it-is-decisive
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate up(x: item)
+--- document a.stave
+uses t@1
+in workspace(w)
+  up(t)
+  up(f) = false
+  pin seen: up(t)
+--- expect
+pinned(seen) is holds
+--- after edit
+- a.stave:3
++ a.stave:3 "  up(t) = false"
+--- expect
+pinned(seen) is stale
+pinned(seen) and up(f) is fails
+pinned(seen) and not up(f) is stale
+pinned(seen) or not up(f) is holds
+up(t) is fails
+
+=== case a-higher-ranked-source-wins-and-two-voices-contest
+--- document reed.canon
+world reed uses musai.world@1
+rank author, turn
+predicate in moves
+moment dawn
+@dawn
+  cass.in = Mill ; from turn 3
+  cass.in = Quay ; from author 2026-11-20
+  bram.in = Mill ; voice bram
+  bram.in = Quay ; voice ivo
+  nell.in = Mill ; from turn 3
+  nell.in = Quay ; from turn 9
+--- expect
+cass.in = Quay at story-time: dawn is holds
+finding overruled at reed.canon:6
+nell.in = Quay at story-time: dawn is holds
+finding overruled at reed.canon:10
+bram.in = Mill at story-time: dawn is open because contested
+
+=== case declared-source-kinds-rank-a-keyed-slot-of-a-many-predicate
+--- document reed.canon
+world reed uses musai.world@1
+rank author, block, answer
+predicate looks many by aspect
+moment dawn
+@dawn
+  cass.looks[hair] = red ; from answer 2
+  cass.looks[hair] = grey ; from block 1
+  cass.looks[eyes] = green ; from answer 2
+  cass.looks[eyes] = brown ; from answer 5
+--- expect
+cass.looks = grey at story-time: dawn is holds
+cass.looks = red at story-time: dawn is fails
+finding overruled at reed.canon:6
+cass.looks = brown at story-time: dawn is holds
+finding overruled at reed.canon:8
+
+=== case a-value-read-from-an-open-slot-is-one-value-wherever-the-variable-recurs
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item
+predicate hue(x: item) -> text ; one ; assume open
+predicate paint(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in workspace(w)
+  box is item
+  cup is item
+  jar is item
+  paint(box) = red
+  paint(cup) = blue
+  paint(jar) = red
+--- expect
+(some t: hue(box) = t and paint(box) = t and paint(cup) = t) is fails
+(some t: hue(box) = t and paint(box) = t and paint(jar) = t) is open
+(some t: hue(box) = t and t = paint(box) and t = paint(cup)) is fails
+(some t: hue(box) = t and ((paint(box) = t) is fails)) is open
+(some t: paint(box) = t and ((paint(cup) = t) is fails)) is holds
+(some t: hue(box) = t and ((hue(cup) = t) is holds)) is fails
+
+=== case rank-orders-each-pair-so-a-source-it-does-not-rank-leaves-the-others-ordered
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item
+rank from: author, turn
+predicate hue(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in workspace(w)
+  box is item
+  cup is item
+  hue(box) = red ; from author
+  hue(box) = blue ; from turn 3
+  hue(box) = red
+  hue(cup) = red ; from author
+  hue(cup) = blue ; from turn 3
+  hue(cup) = green
+--- expect
+hue(box) = red is holds
+hue(box) = blue is fails
+hue(cup) = red is open
+hue(cup) = blue is open

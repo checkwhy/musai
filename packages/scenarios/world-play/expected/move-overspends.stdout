@@ -1,0 +1,1 @@
+{"about":["musai.world/play"],"code":"invocation","detail":"musai.world/play refused: the move breaks 1 law(s) of harbour at noon, so none of it lands:\n- law purse breaks at noon: courier: coins -3 at noon, below the least, 0\n    law purse\n    courier coins \"5\" at dawn\n    courier coins \"-8\" at noon, in \"courier coins -8\"","reason":"invalid-input"}

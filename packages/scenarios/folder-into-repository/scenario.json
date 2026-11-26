@@ -1,0 +1,92 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "script",
+      "edit": {
+        "path": "$WORKSPACE/folder/check.js",
+        "append": "const { greeting } = require(\"./greeting.json\");\nprocess.exit(greeting === \"hello\" ? 0 : 1);\n"
+      }
+    },
+    {
+      "id": "greeting",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "append": "{ \"greeting\": \"hello\" }\n"
+      }
+    },
+    {
+      "id": "check",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "first-commit",
+      "commit": {
+        "repo": "$WORKSPACE/folder",
+        "from": "$SCENARIO/trees/1",
+        "message": "the folder's first commit"
+      }
+    },
+    {
+      "id": "status-committed",
+      "args": ["status", "${check.short}"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "why-committed",
+      "args": ["why", "the greeting says hello", "--full"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "check-in-repository",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "edit-cleared",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "remove": true
+      }
+    },
+    {
+      "id": "edit",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "append": "{ \"greeting\": \"goodbye\" }\n"
+      }
+    },
+    {
+      "id": "status-moved",
+      "args": ["status", "${check.short}"],
+      "in": "$WORKSPACE/folder",
+      "exit": 7
+    },
+    {
+      "id": "restore-cleared",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "remove": true
+      }
+    },
+    {
+      "id": "restore",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "append": "{ \"greeting\": \"hello\" }\n"
+      }
+    },
+    {
+      "id": "status-restored",
+      "args": ["status", "${check-in-repository.short}"],
+      "in": "$WORKSPACE/folder"
+    }
+  ],
+  "replay": ["status-restored"],
+  "holds": ["why-committed"],
+  "unrecorded": []
+}

@@ -1,0 +1,15 @@
+{
+  "name": "musai.world",
+  "description": "Worlds of facts at moments, who knows what, laws, causes, branches, and the story and scene readers over them.",
+  "version": "1",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@musai/packs": "workspace:*",
+    "@musai/stave": "workspace:*"
+  }
+}

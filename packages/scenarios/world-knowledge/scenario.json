@@ -1,0 +1,481 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "eve",
+      "args": ["musai.world", "moment", "--world", "inn", "--name", "eve"]
+    },
+    {
+      "id": "night",
+      "args": ["musai.world", "moment", "--world", "inn", "--name", "night", "--after", "eve"]
+    },
+    {
+      "id": "dawn",
+      "args": ["musai.world", "moment", "--world", "inn", "--name", "dawn", "--after", "night"]
+    },
+    {
+      "id": "noon",
+      "args": ["musai.world", "moment", "--world", "inn", "--name", "noon", "--after", "dawn"]
+    },
+    {
+      "id": "patron-told",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "inn",
+        "--subject",
+        "clerk",
+        "--predicate",
+        "patron",
+        "--value",
+        "the inspector",
+        "--at",
+        "eve",
+        "--source",
+        "1/1"
+      ]
+    },
+    {
+      "id": "letter-hidden",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "inn",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--value",
+        "under the floorboard",
+        "--at",
+        "eve",
+        "--source",
+        "1/2"
+      ]
+    },
+    {
+      "id": "letter-taken",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "inn",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--value",
+        "gone with the widow",
+        "--at",
+        "dawn",
+        "--source",
+        "1/9"
+      ]
+    },
+    {
+      "id": "widow-south",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "inn",
+        "--subject",
+        "widow",
+        "--predicate",
+        "headed",
+        "--value",
+        "south",
+        "--at",
+        "dawn",
+        "--source",
+        "1/10"
+      ]
+    },
+    {
+      "id": "widow-hides",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "widow",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "eve"
+      ]
+    },
+    {
+      "id": "clerk-sees",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "clerk",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "night",
+        "--source",
+        "1/4"
+      ]
+    },
+    {
+      "id": "clerk-tells",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "inspector",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "night",
+        "--from",
+        "clerk",
+        "--source",
+        "1/6"
+      ]
+    },
+    {
+      "id": "widow-sees-patron",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "widow",
+        "--subject",
+        "clerk",
+        "--predicate",
+        "patron",
+        "--at",
+        "night"
+      ]
+    },
+    {
+      "id": "widow-takes",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "widow",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "dawn"
+      ]
+    },
+    {
+      "id": "inspector-guesses",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "inspector",
+        "--subject",
+        "widow",
+        "--predicate",
+        "headed",
+        "--at",
+        "noon",
+        "--value",
+        "north"
+      ]
+    },
+    {
+      "id": "innkeeper-hears",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "innkeeper",
+        "--subject",
+        "clerk",
+        "--predicate",
+        "patron",
+        "--at",
+        "eve",
+        "--from",
+        "widow"
+      ]
+    },
+    {
+      "id": "land-supper",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "inn",
+        "--name",
+        "the-supper",
+        "--at",
+        "eve",
+        "--order",
+        "1/3",
+        "--relies",
+        "widow:letter/location"
+      ]
+    },
+    {
+      "id": "land-search",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "inn",
+        "--name",
+        "the-search",
+        "--at",
+        "night",
+        "--order",
+        "1/5",
+        "--relies",
+        "inspector:widow/headed"
+      ]
+    },
+    {
+      "id": "land-dawn",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "inn",
+        "--name",
+        "the-dawn",
+        "--at",
+        "dawn",
+        "--order",
+        "1/7",
+        "--relies",
+        "clerk:letter/location=gone with the widow"
+      ]
+    },
+    {
+      "id": "land-raid",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "inn",
+        "--name",
+        "the-raid",
+        "--at",
+        "noon",
+        "--order",
+        "1/8",
+        "--relies",
+        "inspector:letter/location=under the floorboard"
+      ]
+    },
+    {
+      "id": "innkeeper-hears-guess",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "innkeeper",
+        "--subject",
+        "widow",
+        "--predicate",
+        "headed",
+        "--at",
+        "noon",
+        "--from",
+        "inspector"
+      ]
+    },
+    {
+      "id": "knows-inspector-eve",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "inspector", "--at", "eve"]
+    },
+    {
+      "id": "knows-inspector-noon",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "inspector", "--at", "noon"]
+    },
+    {
+      "id": "knows-innkeeper-noon",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "innkeeper", "--at", "noon"]
+    },
+    {
+      "id": "knows-reader-raid",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "reader", "--scene", "the-raid"]
+    },
+    {
+      "id": "knows-reader-end",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "reader", "--at", "noon", "--told", "1/10"]
+    },
+    {
+      "id": "gaps-supper",
+      "args": ["musai.world", "gaps", "--world", "inn", "--scene", "the-supper"]
+    },
+    {
+      "id": "gaps-raid",
+      "args": ["musai.world", "gaps", "--world", "inn", "--scene", "the-raid"]
+    },
+    {
+      "id": "gaps-end",
+      "args": ["musai.world", "gaps", "--world", "inn", "--at", "noon", "--told", "1/10", "--knower", "inspector"]
+    },
+    {
+      "id": "reveals-letter",
+      "args": ["musai.world", "reveals", "--world", "inn", "--subject", "letter"]
+    },
+    {
+      "id": "holes",
+      "args": ["musai.world", "holes", "--world", "inn"]
+    },
+    {
+      "id": "inspector-guesses-sooner",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "inspector",
+        "--subject",
+        "widow",
+        "--predicate",
+        "headed",
+        "--at",
+        "night",
+        "--value",
+        "north"
+      ]
+    },
+    {
+      "id": "holes-after",
+      "args": ["musai.world", "holes", "--world", "inn"]
+    },
+    {
+      "id": "clerk-presumes",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "clerk",
+        "--subject",
+        "widow",
+        "--predicate",
+        "headed",
+        "--at",
+        "eve"
+      ]
+    },
+    {
+      "id": "holes-mcp",
+      "mcp": {
+        "tool": "musai_world_holes",
+        "arguments": {
+          "world": "inn",
+          "knower": "clerk"
+        }
+      }
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "inn"]
+    },
+    {
+      "id": "learn-as-reader",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "reader",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "eve"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "learn-from-self",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "inn",
+        "--knower",
+        "clerk",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "eve",
+        "--from",
+        "clerk"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "relies-malformed",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "inn",
+        "--name",
+        "the-cellar",
+        "--at",
+        "night",
+        "--relies",
+        "clerk letter"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "knows-stranger",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "the-cook", "--at", "noon"],
+      "exit": 2
+    },
+    {
+      "id": "knows-reader-untold",
+      "args": ["musai.world", "knows", "--world", "inn", "--knower", "reader", "--at", "noon"],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

@@ -1,0 +1,1 @@
+{"claims":[{"assertedBy":[{"at":"<time>","principal":"<workspace-key>","principalClass":"agent","session":"scenario:recorded","via":"process"}],"label":"open","reason":"stale","short":"<id-2:12>","statement":"the greeting says hello"}],"markdown":"- [ ] ◌ the greeting says hello (stale) · `node check.js` — `musai why <id-2:12>`"}

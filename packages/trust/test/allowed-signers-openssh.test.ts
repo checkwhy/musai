@@ -9,6 +9,8 @@ import { type Attestation, mintAttestation } from "../src/attestation.js";
 import { signAttestation } from "../src/sign.js";
 import { verifyAttestation } from "../src/verify.js";
 
+const TRUST = "a".repeat(40);
+
 /** An allowed-signers line for `key`, listing its name and its key form. */
 type Line = (key: TestKey) => string;
 
@@ -86,7 +88,8 @@ describe("an allowed-signers line is read by musai exactly where the system Open
       principalClass: "person",
       via: "signature",
       purpose: "asserted",
-      at: timestamp("2026-01-01T00:00:00Z"),
+      at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: TRUST,
     });
     signature = await signAttestation({ attestation, keyPath: key.keyPath });
   }, 60_000);

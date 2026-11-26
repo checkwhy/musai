@@ -1,0 +1,1 @@
+{"about":["harbour.txt#:~:text=the%20cook%20had%20come%20aboard"],"code":"invocation","detail":"refusing --read-from with --plan: a read is kept as a record, and a preview writes none; preview without --read-from","reason":"invalid-input"}

@@ -1,0 +1,99 @@
+vocabulary musai.story@1
+uses musai.kernel@1, musai.world@1
+
+# The story pack: what a world's events, secrets, lies and wants promise, each a check only that
+# thing makes possible. The things themselves are the world pack's kinds.
+
+finding present(e: event) -> (k: subject)
+  where in(k) = place(e) at story-time: happens(e)
+    and not (takes-part(e) has k or sees(e) has k or misses(e) has k)
+  says "[present] {k} is in {place(e)} at {happens(e)}, where {e} happens, and is named neither with, sees nor misses there"
+  severity warning ; group story
+
+finding absent(e: event) -> (k: subject)
+  where (takes-part(e) has k or sees(e) has k or misses(e) has k)
+    and stated in(k) at story-time: happens(e) and in(k) != place(e) at story-time: happens(e)
+  says "[absent] {k} takes part in {e} at {happens(e)} in {place(e)}, and is in {in(k)} there"
+  severity error ; group story
+
+finding leak(s: secret) -> (k: subject, m: moment)
+  where some f in covers(s): k knows f at story-time: m
+    and not keeper(s) has k at story-time: m
+    and no m2 in moment where m2 before m: k knows f at story-time: m2
+  says "[leak] secret {s} reaches {k} at {m}: they know {covers(s)}; name them a keeper there if the story means it"
+  severity error ; group story
+
+# A relation's private face is a secret of the pair: someone else reaches it by holding its value,
+# or by learning the slot outright, which reaches behind the face.
+derive behind(k: subject, r: relation, p: predicate-name, m: moment)
+  when says(here, r, p, ?v) at story-time: m and not says(here, r, p, ?v) at story-time: m, face: public
+    and (says(belief(k, here), r, p, ?v) at story-time: m or sees-slot(k, r, p, m))
+    and k != r and not member(r) has k
+
+finding private(r: relation) -> (k: subject, p: predicate-name, m: moment)
+  where behind(k, r, p, m) and no m2 in moment where m2 before m: behind(k, r, p, m2)
+  says "[leak] secret {r} reaches {k} at {m}: they know {r}.{p}, the pair's private face"
+  severity error ; group story
+
+finding true-lie(l: lie) -> (m: moment)
+  where told-at(l) = m and tells(l) at story-time: m
+  says "[true-lie] lie {l} says {tells(l)}, which holds at {m}"
+  severity warning ; group story
+
+finding unknowing(l: lie) -> (t: subject)
+  where teller(l) has t
+    and not knows-slot(t, subject(tells(l)), predicate(tells(l))) at story-time: told-at(l)
+  says "[unknowing] {t} tells lie {l} at {told-at(l)} without knowing {subject(tells(l))}.{predicate(tells(l))} there"
+  severity warning ; group story
+
+view exposed(l: lie) -> (k: subject, m: moment)
+  where audience(l) has k and told-at(l) before m
+    and knows-slot(k, subject(tells(l)), predicate(tells(l))) at story-time: m
+    and not tells(l) at story-time: m
+    and no m2 in moment where told-at(l) before m2 and m2 before m:
+      knows-slot(k, subject(tells(l)), predicate(tells(l))) at story-time: m2
+  says "[exposed] lie {l} breaks for {k} at {m}, believed since {told-at(l)}"
+
+finding unmet(w: want) -> ()
+  where by-moment(w) = ?m and not met(w) at story-time: ?m and not given-up(w) at story-time: ?m
+  says "[unmet] {wanter(w)} wants {aim(w)} ({w}) by {by-moment(w)}, and it is neither met nor given up by then"
+  severity warning ; group story
+
+finding open-want(w: want) -> ()
+  where not by-moment(w) and story-end(?end)
+    and not met(w) at story-time: ?end and not given-up(w) at story-time: ?end
+  says "[open] {wanter(w)} wants {aim(w)} ({w}), still open at the story's end"
+  severity lint ; group story
+
+# ---------------------------------------------------------------------------------------------
+# Examples: each is a conformance case of this vocabulary
+
+example a-secret-leaks-at-the-first-moment-someone-else-knows
+  world reed
+  predicate trade moves
+  moment dawn
+  moment noon after dawn
+  moment dusk after noon
+  @dawn
+    cass.trade = smuggler
+    nell learns cass.trade
+    secret cargo: cass.trade ; keepers cass, nell
+  @noon
+    bram learns cass.trade ; from nell
+  @dusk
+    ivo learns cass.trade
+  expect finding leak(cargo, bram, noon)
+  expect finding leak(cargo, ivo, dusk)
+  expect no finding leak(cargo, ivo, noon)
+
+example an-event-is-not-a-person-present
+  world reed
+  predicate in moves
+  moment fair
+  @fair
+    cass.in = Quay
+    nell.in = Quay
+  event landing at fair in Quay
+    with cass
+  expect finding present(landing, nell)
+  expect no finding present(landing, landing)

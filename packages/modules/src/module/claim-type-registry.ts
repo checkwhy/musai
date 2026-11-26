@@ -1,6 +1,6 @@
 import type { FoldRefusal, IndexDb, IndexedContribution } from "@musai/fold";
 import type { ClaimTypeDeclaration, ContributionEntry } from "@musai/records";
-import { KernelError, SchemaCompiler } from "@musai/records";
+import { KernelError, kernelDimensionDeclared, SchemaCompiler } from "@musai/records";
 import type { AnySchema } from "ajv";
 import { kernelPoint } from "../rule/envelope.js";
 import { onFirstUse } from "./on-first-use.js";
@@ -22,7 +22,7 @@ const claimTypeOperand = onFirstUse(() =>
   }>(kernelPoint("claim-type")!.input as Record<string, unknown> | boolean),
 );
 
-/** A schema that does not compile is one refused row, never an error at every booking. */
+/** A schema that does not compile is one refused row, never an error at every claim of it. */
 function refuseUncompilableCanonical(id: string, canonical: AnySchema): void {
   try {
     schemas.compile(canonical);
@@ -46,10 +46,15 @@ export function claimTypeDeclarationFromEntry(entry: ContributionEntry): ClaimTy
     );
   }
   const { identityDimensions, canonical } = entry.input;
+  const declaration = { type: entry.id, identityDimensions, ...(canonical === undefined ? {} : { canonical }) };
+  const declaresKernels = kernelDimensionDeclared(declaration);
+  if (declaresKernels !== undefined) {
+    throw new ClaimTypeRefusedError(declaresKernels, [entry.id]);
+  }
   if (canonical !== undefined) {
     refuseUncompilableCanonical(entry.id, canonical as AnySchema);
   }
-  return { type: entry.id, identityDimensions, ...(canonical === undefined ? {} : { canonical }) };
+  return declaration;
 }
 
 /** One entry, parsed or refused; a collision is decided over the whole set. */

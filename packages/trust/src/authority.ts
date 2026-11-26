@@ -2,13 +2,10 @@ import { ACTIONS, type Action, canonicalBytes, contains, type Scope } from "@mus
 import type { AllowedSigner } from "./allowed-signers.js";
 import type { Role, RoleGrant } from "./roles.js";
 
-/** With no signers and no grants, the workspace's own operator holds every action. */
-export const EMPTY_TRUST_DEFAULT: readonly Action[] = ACTIONS;
-
 /** The actions each shipped role grants. */
 const ROLE_ACTIONS: Readonly<Record<Role, readonly Action[]>> = {
   owner: ACTIONS,
-  maintainer: ["rule", "set-aside", "publish"],
+  maintainer: ["rule", "set-aside"],
   arbiter: ["rule", "set-aside", "override-person"],
   delegate: ["rule"],
 };
@@ -21,7 +18,6 @@ export interface RoleMatrixEntry {
 
 export interface RoleMatrix {
   readonly commit: string;
-  readonly emptyDefault: boolean;
   readonly asymmetric: boolean;
   readonly entries: readonly RoleMatrixEntry[];
 }
@@ -52,14 +48,13 @@ interface MutableEntry {
   actions: Set<Action>;
 }
 
-/** Builds the role matrix from the trust files read at one commit. Grants with no signers are
- * reported as asymmetric: no signature under them could verify. */
+/** Builds the role matrix from the trust files read at one commit; an empty trust grants nothing.
+ * Grants with no signers are reported as asymmetric: no signature under them could verify. */
 export function roleMatrix(
   signers: readonly AllowedSigner[],
   grants: readonly RoleGrant[],
   commit: string,
 ): RoleMatrix {
-  const emptyDefault = signers.length === 0 && grants.length === 0;
   const asymmetric = signers.length === 0 && grants.length > 0;
 
   const grouped = new Map<string, MutableEntry>();
@@ -85,14 +80,11 @@ export function roleMatrix(
     return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
   });
 
-  return { commit, emptyDefault, asymmetric, entries };
+  return { commit, asymmetric, entries };
 }
 
 /** Whether `principal` may perform `action` at `scope`, per the matrix. */
 export function may(matrix: RoleMatrix, principal: string, action: Action, scope: Scope): boolean {
-  if (matrix.emptyDefault) {
-    return (EMPTY_TRUST_DEFAULT as readonly string[]).includes(action);
-  }
   return matrix.entries.some(
     (entry) => entry.principal === principal && entry.actions.has(action) && contains(entry.scope, scope),
   );

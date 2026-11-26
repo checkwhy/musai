@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHandler } from "@musai/api-core";
 import {
-  type CaseRecord,
   type ClaimRecord,
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
@@ -18,11 +17,9 @@ import {
   versionString,
 } from "@musai/records";
 import { RUNNER_PERFORMER } from "@musai/run";
-import { type GitContext, initWorkspace, type PutItem, Store } from "@musai/store";
-import { declareClaimTypes, fixedClock } from "@musai/test-support";
+import { type GitContext, initWorkspace, Store } from "@musai/store";
+import { declareClaimTypes, fixedClock, placeWorkspaceKey } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { briefRender } from "../src/ops/brief.js";
-import { caseSoundcheck } from "../src/ops/case.js";
 import { claimStatus } from "../src/ops/claim.js";
 import { claimWhy } from "../src/ops/why.js";
 
@@ -94,6 +91,7 @@ describe("the read operations, run as the surfaces run them", () => {
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-ops-read-"));
     const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     const ctx: GitContext = { gitDir };
     store = new Store({ ctx, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
@@ -115,7 +113,7 @@ describe("the read operations, run as the surfaces run them", () => {
 
   test("a record id this scope does not hold is refused by name, never thrown as a fault of the kernel's own", async () => {
     const absent = recordId({ example: "a record nobody ever minted" });
-    const error = await runHandler(briefRender, { claim: absent }, { workspace, scope, now }).catch(
+    const error = await runHandler(claimWhy, { claim: absent }, { workspace, scope, now }).catch(
       (caught: unknown) => caught,
     );
     expect(isKernelError(error)).toBe(true);
@@ -136,42 +134,6 @@ describe("the read operations, run as the surfaces run them", () => {
 
     const output = await runHandler(claimStatus, { claim: slotOf("corrected-claim") }, { workspace, scope, now });
     expect(output.label).toBe("holds");
-  });
-
-  test("case.soundcheck reports one entry per claim the case cites, in the case's own order, named by slug or by id", async () => {
-    const items: PutItem[] = [
-      { kind: "run", value: receiptRun("first receipt") },
-      { kind: "run", value: receiptRun("second receipt") },
-    ];
-    const [firstRunId, secondRunId] = await store.putMany(items);
-    const [firstClaimId, secondClaimId] = await store.putMany([
-      { kind: "claim", value: claimRecord("soundcheck-first", [receiptEdge(firstRunId!, "result")]) },
-      { kind: "claim", value: claimRecord("soundcheck-second", [receiptEdge(secondRunId!, "result")]) },
-    ]);
-    const caseRecord: CaseRecord = {
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "ops-read-case",
-      claims: [firstClaimId!, secondClaimId!],
-      preset: {
-        module: "musai.core",
-        contribution: "musai.core/default",
-        moduleRecord: recordId({ marker: "preset-module" }),
-      },
-      projectCommit: "0".repeat(40),
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    };
-    const [caseId] = await store.putMany([{ kind: "case", value: caseRecord }]);
-
-    const output = await runHandler(caseSoundcheck, { case: "ops-read-case" }, { workspace, scope, now });
-    expect(output.claims).toEqual([
-      { slot: slotOf("soundcheck-first"), label: "holds", reason: null },
-      { slot: slotOf("soundcheck-second"), label: "holds", reason: null },
-    ]);
-    expect(await runHandler(caseSoundcheck, { case: caseId! }, { workspace, scope, now })).toEqual(output);
   });
 
   test("claim.why walks a single-receipt claim down to its run", async () => {

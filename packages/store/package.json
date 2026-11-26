@@ -1,5 +1,6 @@
 {
   "name": "@musai/store",
+  "description": "The record and blob store interfaces, and git, the reference backend behind them.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

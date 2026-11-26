@@ -1,0 +1,1 @@
+{"label":"holds","reason":null,"statement":"tests pass","slot":"sha256:<id-1>","claim":"sha256:<id-2>","short":"<id-1:12>","tools":[{"name":"node","path":"<node>/node"}],"toolsAdded":[],"hint":null,"files":1,"observed":{"unavailable":"MUSAI_OBSERVE is off"},"exitCode":0}

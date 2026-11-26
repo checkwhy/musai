@@ -19,6 +19,7 @@ let claim: string;
 async function musai(args: readonly string[]): Promise<{ stdout: string; ms: number }> {
   const started = performance.now();
   const { stdout } = await execa("node", [CLI_PATH, "--workspace", checkout.dir, ...args], {
+    cwd: checkout.dir,
     env: { ...process.env, MUSAI_PRINCIPAL: "latency-test" },
   });
   return { stdout, ms: performance.now() - started };

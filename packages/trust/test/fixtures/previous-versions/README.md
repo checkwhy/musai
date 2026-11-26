@@ -1,7 +1,7 @@
 # Records minted at previous schema versions
 
-Nine records, one of each kind, written by a kernel that is now behind this
-one. They are the past: **nothing here is ever regenerated.** A record whose
+Four records, one of each of four kinds, written by a kernel that is now
+behind this one. They are the past: **nothing here is ever regenerated.** A record whose
 bytes stop reading under the current kernel is a normaliser that is missing or
 wrong, and re-minting the fixture to make the suite green would erase the only
 evidence of it this repository holds.
@@ -11,36 +11,28 @@ holds (canonical JSON, no trailing newline), and is named by the id those bytes
 digest to — `shasum -a 256 <file>` reproduces the filename. A file here is read
 exactly as the fold receives it from git.
 
-## The five that are real
+## The two that are real
 
 Copied byte for byte out of this repository's own workspace, `.lineup`, at
-`scope/default` `18632247c840f07e0135462df87de9dc0ffc1785` — the project's first
-real case and the first ruling made on it. They are not fixtures anyone wrote
-for a test; they are records under the one-way rule. The workspace they came from
-was removed when record paths gained a second shard level, which that workspace's
-own history could not be read under, so this directory is where they are kept.
+`scope/default` `18632247c840f07e0135462df87de9dc0ffc1785`. They are not fixtures
+anyone wrote for a test; they are records under the one-way rule. The workspace
+they came from was removed when record paths gained a second shard level, which
+that workspace's own history could not be read under, so this directory is where
+they are kept. The case, the brief run and the ruling that came with them left
+when their kinds and shapes left the kernel.
 
 | Record | Declared version | What it is |
 | --- | --- | --- |
 | `claim/92/1e/921e892d…` | 2 | `triple@1`, the claim that a hygiene run's binary resolution is the thing under judgment |
-| `case/82/24/8224a39f…` | 2 | the case `hygiene-binary-resolution`, booked under the bare preset |
-| `run/94/6c/946cb831…` | 1 | the brief rendered to ask for a ruling on that claim |
-| `ruling/4c/00/4c006fc5…` | 2 | the ruling that the claim holds, citing that brief |
 | `attestation/42/eb/42eb14cc…` | 2 | `made`, by the person `florin` at a tty |
 
-## The four that were minted for this tree
+## The two that were minted for this tree
 
-No record of these kinds exists anywhere — no writer mints an argument, a rule
-or a testimony run yet, and no module or artifact has been written outside a
-test — so a kernel at `3f6cd65` minted one of each through `Store.putMany`,
-which is the only way bytes at a previous version can still be obtained once
-the version moves. Each references the real ids above, so the nine fold into one
-internally consistent scope.
+A kernel at `3f6cd65` minted these through `Store.putMany`, which is the only way
+bytes at a previous version can still be obtained once the version moves.
 
 | Record | Declared version | What it is |
 | --- | --- | --- |
-| `argument/90/ca/90ca7967…` | 1 | supports the real claim, no evidence |
-| `artifact/81/06/81067130…` | 2 | a draft over the real case whose receipts section anchors the real brief run |
 | `module/c6/e9/c6e93901…` | 1 | data-only (no bundle, no build), contributing one parser |
 | `rule/05/2c/052cb330…` | 1 | scope `{ platform: "linux" }`, weight `1` |
 

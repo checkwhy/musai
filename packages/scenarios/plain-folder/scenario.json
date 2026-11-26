@@ -1,0 +1,184 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/scenario-test-key"]
+    },
+    {
+      "id": "script",
+      "edit": {
+        "path": "$WORKSPACE/folder/check.js",
+        "append": "const { greeting } = require(\"./greeting.json\");\nprocess.exit(greeting === \"hello\" ? 0 : 1);\n"
+      }
+    },
+    {
+      "id": "greeting",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "json": {
+          "greeting": "hello"
+        }
+      }
+    },
+    {
+      "id": "secret",
+      "edit": {
+        "path": "$WORKSPACE/folder/.env",
+        "append": "TOKEN=not-a-real-one\n"
+      }
+    },
+    {
+      "id": "dependency",
+      "edit": {
+        "path": "$WORKSPACE/folder/node_modules/dep/index.js",
+        "append": "\n"
+      }
+    },
+    {
+      "id": "secret-cased",
+      "edit": {
+        "path": "$WORKSPACE/folder/Secrets.JSON",
+        "append": "TOKEN=not-a-real-one\n"
+      }
+    },
+    {
+      "id": "credentials",
+      "edit": {
+        "path": "$WORKSPACE/folder/.aws/credentials",
+        "append": "[default]\n"
+      }
+    },
+    {
+      "id": "token",
+      "edit": {
+        "path": "$WORKSPACE/folder/deploy.txt",
+        "append": "authorization = Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJlLXBhcnQ\n"
+      }
+    },
+    {
+      "id": "check",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "secret-moved",
+      "edit": {
+        "path": "$WORKSPACE/folder/.env",
+        "append": "TOKEN=another\n"
+      }
+    },
+    {
+      "id": "dependency-moved",
+      "edit": {
+        "path": "$WORKSPACE/folder/node_modules/dep/index.js",
+        "append": "x\n"
+      }
+    },
+    {
+      "id": "render-ignored",
+      "args": ["render"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "edit",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "json": {
+          "greeting": "goodbye"
+        }
+      }
+    },
+    {
+      "id": "render-moved",
+      "args": ["render"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "status-moved",
+      "args": ["status", "${check.short}"],
+      "in": "$WORKSPACE/folder",
+      "exit": 7
+    },
+    {
+      "id": "restore",
+      "edit": {
+        "path": "$WORKSPACE/folder/greeting.json",
+        "json": {
+          "greeting": "hello"
+        }
+      }
+    },
+    {
+      "id": "check-restored",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "why",
+      "args": ["why", "the greeting says hello", "--full"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "elsewhere",
+      "args": ["status", "${check.short}"],
+      "in": "$WORKSPACE/another",
+      "exit": 7
+    },
+    {
+      "id": "script-token",
+      "args": ["script", "${check.short}"],
+      "in": "$WORKSPACE/folder",
+      "exit": 2
+    },
+    {
+      "id": "token-gone",
+      "edit": {
+        "path": "$WORKSPACE/folder/deploy.txt",
+        "remove": true
+      }
+    },
+    {
+      "id": "check-clean",
+      "args": ["check", "the greeting says hello", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "plain-script",
+      "args": ["script", "${check.short}"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "mcp-script",
+      "edit": {
+        "path": "$WORKSPACE/by-mcp/ok.js",
+        "append": "process.exit(0);\n"
+      }
+    },
+    {
+      "id": "mcp-check",
+      "mcp": {
+        "tool": "check_run",
+        "arguments": {
+          "statement": "the script exits cleanly",
+          "command": ["node", "ok.js"],
+          "directory": "$WORKSPACE/by-mcp"
+        }
+      }
+    },
+    {
+      "id": "refused-home",
+      "args": ["check", "it runs", "node", "check.js"],
+      "in": "$HOME",
+      "exit": 2
+    },
+    {
+      "id": "refused-root",
+      "args": ["check", "it runs", "node", "check.js"],
+      "in": "/",
+      "exit": 2
+    }
+  ],
+  "replay": ["elsewhere"],
+  "holds": ["why"],
+  "unrecorded": []
+}

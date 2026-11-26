@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Clock, RecordId } from "@musai/records";
-import { hexOfRecordId, KernelError, rawId } from "@musai/records";
+import { hexOfRecordId, KernelError } from "@musai/records";
 import {
   type GitContext,
   gitCommitTree,
@@ -40,12 +40,6 @@ export function scopeIndexPath(gitDir: string, scope: string): string {
   return join(scopeLocalDir(gitDir, scope), "index.sqlite");
 }
 
-/** Named by the audience's digest, since a key or identity audience is no portable file name. */
-export function scopeClearedIndexPath(gitDir: string, scope: string, audience: string): string {
-  const name = hexOfRecordId(rawId(new TextEncoder().encode(audience)));
-  return join(scopeLocalDir(gitDir, scope), "cleared", `${name}.sqlite`);
-}
-
 /** Beside the fold, never in it: what an allowed-signers file grants is not in the log. Named by
  * that file's digest, so a process reading two trust commits keeps both caches. */
 export function scopeVerificationCachePath(gitDir: string, scope: string, allowedSigners: RecordId): string {
@@ -57,7 +51,6 @@ const SEEDED_FILES: Record<string, string> = {
   "config.json": "{}\n",
   "allowed-signers": "",
   roles: "",
-  audiences: "peer\nknown includes peer\n",
 };
 
 /** Read by an enclosing working tree, so its add-everything stages no fold, key or cached blob. */
@@ -86,10 +79,23 @@ async function isBareMusaiRepository(gitDir: string): Promise<boolean> {
   return (await gitIsBareRepository(ctx)) && (await gitRevParse(ctx, "refs/heads/main")) !== null;
 }
 
-/** Objects are written before a ref points at them, so no collection may prune them mid-write. */
+/** The configuration key init and adoption write, by which a bare repository is a workspace. */
+const WORKSPACE_MARKER: readonly [key: string, value: string] = ["musai.workspace", "true"];
+
+/** Whether `gitDir` is a workspace by its own marker, and not a bare repository shaped like one. */
+export async function isMarkedWorkspace(gitDir: string): Promise<boolean> {
+  const ctx: GitContext = { gitDir };
+  return (
+    (await isBareMusaiRepository(gitDir)) && (await gitConfigLocalGet(ctx, WORKSPACE_MARKER[0])) === WORKSPACE_MARKER[1]
+  );
+}
+
+/** Objects are written before a ref points at them, so no collection may prune them mid-write;
+ * the marker rides with them, so every workspace carries it before it is used. */
 const COLLECTION_SETTINGS: ReadonlyArray<readonly [key: string, value: string]> = [
   ["gc.auto", "0"],
   ["gc.pruneExpire", "never"],
+  WORKSPACE_MARKER,
 ];
 
 const SETTING_WRITE_ATTEMPTS = 5;
@@ -109,7 +115,7 @@ async function setCollectionSettings(gitDir: string): Promise<void> {
       if (written === SETTING_WRITE_ATTEMPTS) {
         throw new KernelError({
           reason: "workspace-incomplete",
-          detail: `the workspace at ${gitDir} does not hold ${key} ${value}, which its compare-and-swap writes rely on, and ${SETTING_WRITE_ATTEMPTS} writes of it were refused while another writer held the configuration's lock: ${lockHeldBy}`,
+          detail: `the workspace at ${gitDir} does not hold ${key} ${value}, which every workspace holds, and ${SETTING_WRITE_ATTEMPTS} writes of it were refused while another writer held the configuration's lock: ${lockHeldBy}`,
           about: [gitDir, key],
         });
       }
@@ -120,7 +126,7 @@ async function setCollectionSettings(gitDir: string): Promise<void> {
       if (!refused.lockHeld) {
         throw new KernelError({
           reason: "workspace-incomplete",
-          detail: `the workspace at ${gitDir} does not hold ${key} ${value}, which its compare-and-swap writes rely on, and git refused to write it: ${refused.account}`,
+          detail: `the workspace at ${gitDir} does not hold ${key} ${value}, which every workspace holds, and git refused to write it: ${refused.account}`,
           about: [gitDir, key],
         });
       }

@@ -32,7 +32,7 @@ afterEach(async () => {
 });
 
 async function connect(lab: boolean, distribution: McpDistribution = MUSAI_MCP): Promise<Client> {
-  const server = createMcpServer(distribution, { workspace, scope: "default", now }, { lab });
+  const server = createMcpServer(distribution, { workspace, scope: "default", now }, { lab, json: true });
   const client = new Client({ name: "musai-no-workspace-client", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -91,25 +91,37 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
-test("before a workspace exists the server lists and runs workspace_init alone", async () => {
+test("before a workspace exists the server lists every tool, refuses those that read one, and runs workspace_init", async () => {
   for (const lab of [false, true]) {
     const client = await connect(lab);
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["workspace_init"]);
-    for (const name of ["bundle_rerun", "events_since", "module_new", "store_relayout", "key_list"]) {
-      expect([name, refusalOf(await called(client, name, { yes: true })).reason]).toEqual([name, "unknown-operation"]);
+    const listed = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(listed).toEqual(expect.arrayContaining(["workspace_init", "claim_status", "claim_script"]));
+    const reading = lab ? ["claim_status", "events_since", "store_relayout", "key_list"] : ["claim_status"];
+    for (const name of reading) {
+      expect([name, refusalOf(await called(client, name, { claim: "x" })).reason]).toEqual([
+        name,
+        "workspace-incomplete",
+      ]);
     }
+    expect(refusalOf(await called(client, "no_such_tool")).reason).toBe("unknown-operation");
   }
   expect(await exists(join(workspace, ".musai"))).toBe(false);
 
   const init = await called(sessions[0]!.client, "workspace_init");
   expect(init.isError).not.toBe(true);
-  expect(init.structuredContent).toEqual({ gitDir: join(workspace, ".musai"), registered: null });
+  expect(init.structuredContent).toEqual({
+    gitDir: join(workspace, ".musai"),
+    created: true,
+    registered: null,
+    own: { principal: expect.stringMatching(/^key:SHA256:/), listed: true },
+    installed: ["musai.core"],
+  });
 });
 
-test("before a workspace exists a refused name says none stands here yet and workspace_init makes one", async () => {
-  const client = await connect(false);
+test("before a workspace exists a tool that reads one says none stands here yet and workspace_init makes one", async () => {
+  const client = await connect(true);
   const refusal = refusalOf(await called(client, "events_since"));
-  expect(refusal.reason).toBe("unknown-operation");
+  expect(refusal.reason).toBe("workspace-incomplete");
   expect(refusal.detail).toContain(`no workspace stands at ${workspace} yet`);
   expect(refusal.detail).toContain("workspace_init makes one");
 });
@@ -120,30 +132,11 @@ test("before a workspace exists the server lists no resource and a read says wor
   try {
     expect(await client.listResources()).toEqual({ resources: [] });
     expect(await client.listResourceTemplates()).toEqual({ resourceTemplates: [] });
-    for (const uri of ["case://anything", "claim://anything", "gates://pending"]) {
+    for (const uri of ["claim://anything"]) {
       await expect(client.readResource({ uri })).rejects.toMatchObject({
         data: { reason: "no-such-record", about: [uri], detail: expect.stringContaining("workspace_init makes one") },
       });
     }
-    expect(open).not.toHaveBeenCalled();
-  } finally {
-    open.mockRestore();
-  }
-  expect(await exists(join(workspace, ".musai"))).toBe(false);
-});
-
-test("before a workspace exists the server lists no prompt and a get says workspace_init makes one", async () => {
-  const client = await connect(false);
-  const open = vi.spyOn(Workspace, "open");
-  try {
-    expect(await client.listPrompts()).toEqual({ prompts: [] });
-    await expect(client.getPrompt({ name: "anything" })).rejects.toMatchObject({
-      data: {
-        reason: "no-such-record",
-        about: ["anything"],
-        detail: expect.stringContaining("workspace_init makes one"),
-      },
-    });
     expect(open).not.toHaveBeenCalled();
   } finally {
     open.mockRestore();
@@ -200,11 +193,10 @@ test("a workspace removed under the session leaves a fresh directory the session
     notified.push(notification.method);
   });
 
-  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["workspace_init"]);
-  expect(await client.listPrompts()).toEqual({ prompts: [] });
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("events_since");
   expect(await client.listResources()).toEqual({ resources: [] });
   const refusal = refusalOf(await called(client, "events_since"));
-  expect(refusal.reason).toBe("unknown-operation");
+  expect(refusal.reason).toBe("workspace-incomplete");
   expect(refusal.detail).toContain("workspace_init makes one");
   expect(await exists(join(workspace, ".musai"))).toBe(false);
 

@@ -7,7 +7,6 @@ import { execa } from "execa";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   type GitContext,
-  gitBuildTree,
   gitCommitTree,
   gitHashObjectBatch,
   gitInitBare,
@@ -120,13 +119,6 @@ describe("a tree spliced from the trees a write touches", () => {
         changed: whole !== baseTree,
       });
     }
-  });
-
-  test("a spliced tree over no base equals the tree built from the batch alone", async () => {
-    const random = seeded(CASES + 1);
-    const batch = Array.from({ length: 10 }, () => ({ path: recordShapedPath(random), sha: pick(random, blobs) }));
-
-    expect(await gitSpliceTree(ctx, null, batch)).toEqual({ sha: await gitBuildTree(ctx, batch), changed: true });
   });
 
   test("a splice that places every file where the base already holds it reports no change", async () => {

@@ -1,25 +1,16 @@
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MUSAI_DIR } from "@musai/store";
-import { derivationNodes } from "@musai/test-support";
+import { CLEAN_MODULE_SOURCE, derivationNodes, makeCheckout } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const CLI_PATH = fileURLToPath(new URL("../../dist/bin/cli.js", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const CORE_MODULE = join(REPO_ROOT, "packages", "core-module");
-const CASEBOOK = fileURLToPath(new URL("../../../scenarios/casebook/modules/casebook", import.meta.url));
 const INSTANT = "2026-03-04T05:06:07.000Z";
-
-interface Minted {
-  readonly minted: readonly {
-    readonly id: string;
-    readonly kind: string;
-    readonly record: { readonly slot?: string };
-  }[];
-}
 
 interface Derivation {
   readonly label: string;
@@ -28,8 +19,27 @@ interface Derivation {
   readonly children: readonly Derivation[];
 }
 
+/** Gives `to` the trust branch and own key of `from`, as a second clone of one workspace holds
+ * them: a record pinning the trust commit differs between workspaces minting their own keys. */
+async function shareTrust(from: string, to: string): Promise<void> {
+  for (const file of ["key", "key.pub"]) {
+    await copyFile(join(from, MUSAI_DIR, "local", "signing", file), join(to, MUSAI_DIR, "local", "signing", file));
+  }
+  await chmod(join(to, MUSAI_DIR, "local", "signing", "key"), 0o600);
+  await execa("git", [
+    "--git-dir",
+    join(to, MUSAI_DIR),
+    "fetch",
+    "--quiet",
+    "--update-head-ok",
+    join(from, MUSAI_DIR),
+    "+refs/heads/main:refs/heads/main",
+  ]);
+}
+
 async function musai(args: readonly string[], workspace: string): Promise<string> {
   const { stdout } = await execa("node", [CLI_PATH, ...args, "--workspace", workspace, "--json"], {
+    cwd: workspace,
     env: { ...process.env, MUSAI_NOW: INSTANT },
   });
   return stdout;
@@ -40,12 +50,16 @@ describe("MUSAI_NOW — against the built binary", () => {
   let second: string;
 
   beforeAll(async () => {
-    first = await mkdtemp(join(tmpdir(), "musai-clock-a-"));
-    second = await mkdtemp(join(tmpdir(), "musai-clock-b-"));
+    first = (await makeCheckout("hello", { committedAt: INSTANT })).dir;
+    second = (await makeCheckout("hello", { committedAt: INSTANT })).dir;
     for (const workspace of [first, second]) {
-      await execa("node", [CLI_PATH, "init", workspace], { env: { ...process.env, MUSAI_NOW: INSTANT } });
+      await execa("node", [CLI_PATH, "--workspace", workspace, "init"], {
+        env: { ...process.env, MUSAI_NOW: INSTANT },
+      });
+    }
+    await shareTrust(first, second);
+    for (const workspace of [first, second]) {
       await musai(["lab", "module", "build", CORE_MODULE, "--source-git-dir", join(REPO_ROOT, ".git")], workspace);
-      await musai(["lab", "module", "build", CASEBOOK, "--source-git-dir", join(REPO_ROOT, ".git")], workspace);
     }
   }, 120_000);
 
@@ -60,7 +74,9 @@ describe("MUSAI_NOW — against the built binary", () => {
       const heads: string[] = [];
       for (const name of ["a", "b"]) {
         const workspace = join(parent, name);
-        await execa("node", [CLI_PATH, "init", workspace], { env: { ...process.env, MUSAI_NOW: INSTANT } });
+        await execa("node", [CLI_PATH, "--workspace", workspace, "init"], {
+          env: { ...process.env, MUSAI_NOW: INSTANT },
+        });
         const { stdout } = await execa("git", [
           "--git-dir",
           join(workspace, MUSAI_DIR),
@@ -83,15 +99,13 @@ describe("MUSAI_NOW — against the built binary", () => {
   test("a check performed in two workspaces under one instant mints the same receipt", async () => {
     const outputs: string[] = [];
     for (const workspace of [first, second]) {
-      const booked = JSON.parse(
-        await musai(["lab", "book", "clock-case", "--kind", "fixture-casebook/report"], workspace),
-      ) as Minted;
-      const check = booked.minted.find((item) => item.kind === "claim" && item.record.slot !== undefined);
-      if (check === undefined || check.record.slot === undefined) {
-        throw new Error("the booking minted no claim");
-      }
-      await musai(["status", check.record.slot], workspace);
-      outputs.push(await musai(["why", check.record.slot, "--full"], workspace));
+      const checked = await execa(
+        "node",
+        [CLI_PATH, "--workspace", workspace, "check", "it passes", "--json", "--", "node", "-e", "process.exit(0)"],
+        { cwd: workspace, env: { ...process.env, MUSAI_NOW: INSTANT } },
+      );
+      const { slot } = JSON.parse(checked.stdout) as { slot: string };
+      outputs.push(await musai(["why", slot, "--full"], workspace));
     }
     expect(outputs[0]).toBe(outputs[1]);
     const evidence = derivationNodes((JSON.parse(outputs[0]!) as { derivation: Derivation }).derivation).filter(
@@ -108,15 +122,14 @@ describe("MUSAI_NOW — against the built binary", () => {
       const ids: string[] = [];
       const receiptFiles: string[][] = [];
       for (const workspace of [first, second]) {
-        await mkdir(dir, { recursive: true });
-        await execa("node", [CLI_PATH, "lab", "module", "new", dir], { env: { ...process.env, MUSAI_NOW: INSTANT } });
+        await cp(CLEAN_MODULE_SOURCE, dir, { recursive: true });
         const built = JSON.parse(
           await musai(["lab", "module", "build", dir, "--source-git-dir", join(REPO_ROOT, ".git")], workspace),
         ) as { moduleRecordId: string };
         ids.push(built.moduleRecordId);
-        // Deleting the scaffold's receipt makes this run the one that shows which clock reached it.
+        // Deleting the shipped receipt makes this run, and the golden it rewrites, show the clock.
         await rm(join(dir, "records"), { recursive: true, force: true });
-        await musai(["lab", "module", "test", dir, "--record"], workspace);
+        await musai(["lab", "module", "test", dir, "--record", "--update"], workspace);
         const receipts = (await readdir(join(dir, "records", "run"), { recursive: true }))
           .filter((entry) => entry.endsWith(".json"))
           .sort();
@@ -130,39 +143,6 @@ describe("MUSAI_NOW — against the built binary", () => {
       await rm(parent, { recursive: true, force: true });
     }
   }, 120_000);
-
-  test("a case booked in two workspaces under one instant has one record id", async () => {
-    const ids: string[] = [];
-    for (const workspace of [first, second]) {
-      const booked = JSON.parse(
-        await musai(["lab", "book", "clock-case-2", "--kind", "fixture-casebook/report"], workspace),
-      ) as Minted;
-      const booking = booked.minted.find((item) => item.kind === "case");
-      if (booking === undefined) {
-        throw new Error("the booking minted no case");
-      }
-      ids.push(booking.id);
-    }
-    expect(ids[0]).toBe(ids[1]);
-  }, 120_000);
-
-  test("a brief rendered in two workspaces under one instant has one run id", async () => {
-    const briefIds: string[] = [];
-    for (const workspace of [first, second]) {
-      await musai(["lab", "book", "clock-case-3", "--kind", "fixture-casebook/report"], workspace);
-      const progress = JSON.parse(await musai(["lab", "progress", "clock-case-3"], workspace)) as {
-        readonly next: { readonly gate: string; readonly class: string } | null;
-      };
-      if (progress.next === null) {
-        throw new Error("the case has no gate to ask");
-      }
-      const asked = JSON.parse(await musai(["lab", "ask", progress.next.gate], workspace)) as {
-        readonly brief: string;
-      };
-      briefIds.push(asked.brief);
-    }
-    expect(briefIds[0]).toBe(briefIds[1]);
-  }, 120_000);
 });
 
 describe("a malformed MUSAI_NOW — against the built binary", () => {
@@ -170,7 +150,7 @@ describe("a malformed MUSAI_NOW — against the built binary", () => {
     const parent = await mkdtemp(join(tmpdir(), "musai-clock-malformed-"));
     const workspace = join(parent, "w");
     try {
-      const result = await execa("node", [CLI_PATH, "init", workspace], {
+      const result = await execa("node", [CLI_PATH, "--workspace", workspace, "init"], {
         env: { ...process.env, MUSAI_NOW: "bogus" },
         reject: false,
       });

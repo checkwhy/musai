@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "allocates";
@@ -31,6 +32,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     output: true,
     documentation:
       "asks for one clean run, then keeps tens of megabytes alive and holds, so the memory limit its invocation runs under decides whether it answers",
+    runsOnTree: "never",
   },
 ];
 

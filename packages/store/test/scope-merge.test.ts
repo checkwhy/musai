@@ -53,6 +53,7 @@ function madeOver(subject: RecordId): AttestationRecord {
     via: "tty",
     purpose: "made",
     at: timestamp("2026-10-07T00:00:00.000Z"),
+    trust: "f".repeat(40),
     supersedes: [],
   };
 }
@@ -193,6 +194,7 @@ describe("a merge in part", () => {
     const { canon, fork } = await canonAndFork();
     const [chosen] = await fork.putMany([{ kind: "claim", value: claimAt("chosen") }]);
     const before = await canon.tip();
+    const vouched = await canon.list("attestation");
 
     const merged = await canon.mergeFrom("fork", {
       ids: [chosen!],
@@ -200,7 +202,7 @@ describe("a merge in part", () => {
     });
 
     expect(merged.put).toHaveLength(1);
-    expect(await canon.list("attestation")).toEqual(merged.put);
+    expect([...(await canon.list("attestation"))].sort()).toEqual([...vouched, ...merged.put].sort());
     expect(await parentsOf(repo!, (await canon.tip())!)).toEqual([before]);
   });
 });

@@ -1,0 +1,178 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/scenario-test-key"]
+    },
+    {
+      "id": "notebook",
+      "copy": {
+        "from": "$SCENARIO/trees/notebook",
+        "to": "$WORKSPACE/notebook"
+      }
+    },
+    {
+      "id": "check",
+      "args": ["check", "the canon is consistent", "node", "check.mjs"],
+      "in": "$WORKSPACE/notebook",
+      "observe": true
+    },
+    {
+      "id": "check-over-mcp",
+      "mcp": {
+        "tool": "check_run",
+        "arguments": {
+          "statement": "the keeper is in note 42",
+          "command": ["node", "check.mjs"],
+          "directory": "$WORKSPACE/notebook"
+        }
+      },
+      "observe": true
+    },
+    {
+      "id": "unread-edit",
+      "edit": {
+        "path": "$WORKSPACE/notebook/notes/n007.txt",
+        "append": "the tide turned\n"
+      }
+    },
+    {
+      "id": "status-unread-edit",
+      "args": ["status", "${check.short}", "--plan"],
+      "in": "$WORKSPACE/notebook"
+    },
+    {
+      "id": "lister",
+      "args": ["check", "every entry is well formed", "sh", "lister.sh"],
+      "in": "$WORKSPACE/notebook",
+      "observe": true
+    },
+    {
+      "id": "entry-added",
+      "edit": {
+        "path": "$WORKSPACE/notebook/entries/c.txt",
+        "append": "entry: the third gull\n"
+      }
+    },
+    {
+      "id": "status-entry-added",
+      "args": ["status", "${lister.short}", "--plan"],
+      "in": "$WORKSPACE/notebook",
+      "exit": 7
+    },
+    {
+      "id": "unwatched",
+      "args": ["check", "every entry is well formed, unwatched", "--tool", "grep", "sh", "lister.sh"],
+      "in": "$WORKSPACE/notebook"
+    },
+    {
+      "id": "private",
+      "args": ["private", "manuscript"],
+      "in": "$WORKSPACE/notebook"
+    },
+    {
+      "id": "peeker",
+      "args": ["check", "the first chapter is there", "node", "peeker.mjs"],
+      "in": "$WORKSPACE/notebook",
+      "observe": true,
+      "exit": 2
+    },
+    {
+      "id": "peeker-named",
+      "args": [
+        "check",
+        "the first chapter is there",
+        "--reads",
+        "manuscript",
+        "--reads",
+        "peeker.mjs",
+        "node",
+        "peeker.mjs"
+      ],
+      "in": "$WORKSPACE/notebook",
+      "exit": 2
+    },
+    {
+      "id": "private-removed",
+      "args": ["private", "manuscript", "--remove"],
+      "in": "$WORKSPACE/notebook",
+      "exit": 5
+    },
+    {
+      "id": "script",
+      "args": ["script", "${check.short}"],
+      "in": "$WORKSPACE/notebook"
+    },
+    {
+      "id": "repository",
+      "commit": {
+        "repo": "$WORKSPACE/repository",
+        "from": "$SCENARIO/trees/notebook",
+        "message": "the notebook"
+      }
+    },
+    {
+      "id": "check-repository",
+      "args": ["check", "the canon is consistent in the repository", "node", "check.mjs"],
+      "in": "$WORKSPACE/repository",
+      "observe": true
+    },
+    {
+      "id": "node-project",
+      "copy": {
+        "from": "$SCENARIO/trees/node-project",
+        "to": "$WORKSPACE/node-project"
+      }
+    },
+    {
+      "id": "dependency",
+      "edit": {
+        "path": "$WORKSPACE/node-project/node_modules/greet/index.js",
+        "append": "module.exports = (name) => `hello, ${name}`;\n"
+      }
+    },
+    {
+      "id": "dependency-manifest",
+      "edit": {
+        "path": "$WORKSPACE/node-project/node_modules/greet/package.json",
+        "json": {
+          "name": "greet",
+          "main": "index.js"
+        }
+      }
+    },
+    {
+      "id": "check-npm",
+      "mcp": {
+        "tool": "check_run",
+        "arguments": {
+          "statement": "the tests pass",
+          "command": ["npm", "test"],
+          "directory": "$WORKSPACE/node-project"
+        }
+      },
+      "observe": true
+    },
+    {
+      "id": "check-git",
+      "args": ["check", "the repository has a head commit", "git", "rev-parse", "HEAD"],
+      "in": "$WORKSPACE/repository",
+      "observe": true
+    },
+    {
+      "id": "check-counting",
+      "args": ["check", "the project holds at least three entries", "sh", "count.sh"],
+      "in": "$WORKSPACE/node-project",
+      "observe": true
+    },
+    {
+      "id": "check-nothing",
+      "args": ["check", "the shell answers", "echo", "here"],
+      "in": "$WORKSPACE/notebook",
+      "observe": true
+    }
+  ],
+  "replay": ["status-unread-edit"],
+  "holds": [],
+  "unrecorded": []
+}

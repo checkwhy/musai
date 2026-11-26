@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "fixture-minimal";
@@ -37,6 +38,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     output: true,
     documentation:
       "holds when every piece of evidence exited cleanly, fails when one did not, and stays open with none yet",
+    runsOnTree: "never",
   },
 ];
 

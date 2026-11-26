@@ -1,0 +1,101 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a project whose suite passes"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "harness",
+      "args": ["lab", "module", "build", "$REPO/packages/harness-claude", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "harness-test",
+      "args": ["lab", "module", "test", "$REPO/packages/harness-claude"]
+    },
+    {
+      "id": "check-npm",
+      "args": ["check", "the npm suite passes", "--tool", "node", "--tool", "sh", "npm", "test"]
+    },
+    {
+      "id": "hook-unran",
+      "edit": {
+        "path": "$WORKSPACE-hook-unran.json",
+        "json": {
+          "transcript_path": "$SCENARIO/transcripts/unran.jsonl",
+          "cwd": "$WORKSPACE"
+        }
+      }
+    },
+    {
+      "id": "stop-unran",
+      "args": ["lab", "hook", "stop", "--input", "$WORKSPACE-hook-unran.json", "--json"],
+      "now": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "hook-another",
+      "edit": {
+        "path": "$WORKSPACE-hook-another.json",
+        "json": {
+          "transcript_path": "$SCENARIO/transcripts/another-harness.jsonl",
+          "cwd": "$WORKSPACE"
+        }
+      }
+    },
+    {
+      "id": "stop-another",
+      "args": ["lab", "hook", "stop", "--input", "$WORKSPACE-hook-another.json", "--json"],
+      "now": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "hook-npm",
+      "edit": {
+        "path": "$WORKSPACE-hook-npm.json",
+        "json": {
+          "transcript_path": "$SCENARIO/transcripts/npm.jsonl",
+          "cwd": "$WORKSPACE"
+        }
+      }
+    },
+    {
+      "id": "stop-npm",
+      "args": ["lab", "hook", "stop", "--input", "$WORKSPACE-hook-npm.json", "--json"],
+      "now": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "why-npm",
+      "args": ["why", "the npm tests pass", "--full"],
+      "now": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "hook-ran",
+      "edit": {
+        "path": "$WORKSPACE-hook-ran.json",
+        "json": {
+          "transcript_path": "$SCENARIO/transcripts/ran.jsonl",
+          "cwd": "$WORKSPACE"
+        }
+      }
+    },
+    {
+      "id": "stop-ran",
+      "args": ["lab", "hook", "stop", "--input", "$WORKSPACE-hook-ran.json", "--json"],
+      "now": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "log",
+      "args": ["lab", "log", "--json"],
+      "now": "2026-01-02T00:00:00.000Z"
+    }
+  ],
+  "replay": ["why-npm", "log"],
+  "holds": ["why-npm"],
+  "unrecorded": []
+}

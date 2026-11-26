@@ -1,10 +1,9 @@
-import { posix } from "node:path";
-import type { PerformedRunRecord, ResourceDescriptor, RunRecipe } from "@musai/records";
+import type { ResourceDescriptor, RunRecipe } from "@musai/records";
 import { KernelError } from "@musai/records";
 import { execa, execaSync } from "execa";
 import { onExit } from "signal-exit";
+import { HERMETIC_USER, type HermeticMount, mountArgs } from "./hermetic.js";
 import { CREATED_SCRATCH_SUBDIRS, hygienicEnvironment } from "./hygiene.js";
-import { shellWord } from "./shell.js";
 
 /** Marks the substrate that is the declared image; its tag resolves like any moving reference. */
 export const CONTAINER_IMAGE_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json";
@@ -115,16 +114,13 @@ export interface ContainerHost {
   readonly tree: string;
   readonly scratch: string;
   readonly name?: string;
+  /** Set for a hermetic run: the binds that stand in for the whole tree. */
+  readonly hermetic?: readonly HermeticMount[];
 }
 
 /** The engine's arguments for a declared-image run, naming the image by digest. Networking is
  * off: a network a recipe cannot declare is a channel the receipt cannot describe. */
-export function containerArgv(
-  recipe: RunRecipe,
-  resolvedImageDigest: string,
-  host: ContainerHost,
-  masked: readonly string[] = [],
-): string[] {
+export function containerArgv(recipe: RunRecipe, resolvedImageDigest: string, host: ContainerHost): string[] {
   const imageDescriptor = recipe.substrates.find(isContainerImageSubstrate);
   if (imageDescriptor === undefined || imageDescriptor.uri === undefined) {
     throw new ContainerUnavailableError(
@@ -137,11 +133,6 @@ export function containerArgv(
     "--tmpfs",
     `${CONTAINER_PRIVATE_ROOT}/${directory}:exec,mode=1777`,
   ]);
-  // An empty read-only mount hides a directory of the tree; Docker and Podman both read this form.
-  const maskArgs = masked.flatMap((path) => [
-    "--mount",
-    `type=tmpfs,destination=${CONTAINER_MOUNT_ROOT}/${path},readonly`,
-  ]);
   // An image's own entrypoint would take the command as its arguments: the receipt names what runs.
   const [program, ...programArguments] = recipe.command;
 
@@ -151,9 +142,9 @@ export function containerArgv(
     ...(host.name === undefined ? [] : ["--name", host.name]),
     "--network",
     "none",
-    "-v",
-    `${host.tree}:${CONTAINER_MOUNT_ROOT}:ro`,
-    ...maskArgs,
+    ...(host.hermetic === undefined
+      ? ["-v", `${host.tree}:${CONTAINER_MOUNT_ROOT}:ro`]
+      : ["--user", HERMETIC_USER, ...mountArgs(host.hermetic)]),
     "-v",
     `${host.scratch}:${CONTAINER_SCRATCH_ROOT}:rw`,
     ...privateArgs,
@@ -165,50 +156,4 @@ export function containerArgv(
     imageRef,
     ...programArguments,
   ];
-}
-
-/** The checkout an engine line mounts, a variable the shell refuses to expand while it is unset. */
-// biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion, not a template
-export const RECIPE_CHECKOUT_PLACEHOLDER = "${MUSAI_CHECKOUT:?set it to your checkout}";
-
-const FRESH_SCRATCH = "$(mktemp -d)";
-
-/** What a stranger types to perform a container recipe by hand: the line its run took, the
- * checkout named by a variable they set, a fresh scratch and no container name. */
-export function engineLineOf(recipe: RunRecipe, resolvedImageDigest: string): string[] {
-  const { workingDirectory } = recipe;
-  // Uncleaned, as cleaning against a placeholder drops a leading `..` with the checkout before it.
-  const tree = posix.isAbsolute(workingDirectory)
-    ? workingDirectory
-    : workingDirectory === "."
-      ? RECIPE_CHECKOUT_PLACEHOLDER
-      : `${RECIPE_CHECKOUT_PLACEHOLDER}/${workingDirectory}`;
-  return [DEFAULT_CONTAINER_ENGINE, ...containerArgv(recipe, resolvedImageDigest, { tree, scratch: FRESH_SCRATCH })];
-}
-
-/** An engine line as its arguments and as one POSIX shell line. */
-export interface EngineLine {
-  readonly argv: readonly string[];
-  readonly shell: string;
-}
-
-/** The engine line a receipt's run took, or `null` where it was held outside a container or
- * resolved its image to no digest. */
-export function engineLineOfRun(run: PerformedRunRecord): EngineLine | null {
-  const index = run.recipe.substrates.findIndex(isContainerImageSubstrate);
-  const digest = run.observation.resolved[index]?.digest?.sha256;
-  if (run.observation.isolationHeld !== "container" || !run.recipe.substrates[index]?.uri || !digest) {
-    return null;
-  }
-  const argv = engineLineOf(run.recipe, digest);
-  // The first two `-v` are the mounts, ahead of anything the recipe names.
-  const tree = argv.indexOf("-v") + 1;
-  const mounts = [tree, argv.indexOf("-v", tree) + 1];
-  const words = argv.map((arg, at) => {
-    const placeholder = [RECIPE_CHECKOUT_PLACEHOLDER, FRESH_SCRATCH].find((opening) => arg.startsWith(opening));
-    return mounts.includes(at) && placeholder !== undefined
-      ? `"${placeholder}"${shellWord(arg.slice(placeholder.length))}`
-      : shellWord(arg);
-  });
-  return { argv, shell: words.join(" ") };
 }

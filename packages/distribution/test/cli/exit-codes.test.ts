@@ -20,16 +20,19 @@ async function run(args: readonly string[], env: Record<string, string> = {}): P
   return { exitCode: result.exitCode ?? -1, stderr: result.stderr };
 }
 
+/** A ruling over a claim no store holds, a write refused once the workspace opens. */
+const RULE_ABSENT = ["lab", "rule", `sha256:${"0".repeat(64)}`, "--verdict", "holds", "--reason", "probe"];
+
 describe("what a refusal exits with — against the built binary", () => {
   let workspace: string;
   let unconfigured: string;
 
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-cli-exit-codes-"));
-    await execa("node", [CLI_PATH, "init", workspace]);
+    await execa("node", [CLI_PATH, "--workspace", workspace, "init"]);
 
     unconfigured = await mkdtemp(join(tmpdir(), "musai-cli-exit-codes-bare-"));
-    await execa("node", [CLI_PATH, "init", unconfigured]);
+    await execa("node", [CLI_PATH, "--workspace", unconfigured, "init"]);
     await execa("git", ["--git-dir", join(unconfigured, MUSAI_DIR), "update-ref", "-d", "refs/heads/main"]);
   }, 60_000);
 
@@ -46,7 +49,7 @@ describe("what a refusal exits with — against the built binary", () => {
   });
 
   test("a workspace whose trust branch is gone exits with the code that says to fix the workspace", async () => {
-    const { exitCode, stderr } = await run(["--workspace", unconfigured, "lab", "book", "probe"]);
+    const { exitCode, stderr } = await run(["--workspace", unconfigured, ...RULE_ABSENT]);
 
     expect(exitCode).toBe(3);
     expect(stderr).toContain("refusing to read workspace configuration");
@@ -54,14 +57,14 @@ describe("what a refusal exits with — against the built binary", () => {
   });
 
   test("a write decided against a head the store never held exits with the code that says to re-fold and retry", async () => {
-    const { exitCode } = await run(["--workspace", workspace, "--expect-head", "0".repeat(40), "lab", "book", "probe"]);
+    const { exitCode } = await run(["--workspace", workspace, "--expect-head", "0".repeat(40), ...RULE_ABSENT]);
 
     expect(exitCode).toBe(4);
   });
 
   test("a refusal shows no stack even when a stack is asked for, since it names the next move itself", async () => {
-    const quiet = await run(["--workspace", unconfigured, "lab", "book", "probe"]);
-    const asked = await run(["--workspace", unconfigured, "lab", "book", "probe"], { MUSAI_DEBUG: "1" });
+    const quiet = await run(["--workspace", unconfigured, ...RULE_ABSENT]);
+    const asked = await run(["--workspace", unconfigured, ...RULE_ABSENT], { MUSAI_DEBUG: "1" });
 
     expect(asked.stderr).toBe(quiet.stderr);
   });

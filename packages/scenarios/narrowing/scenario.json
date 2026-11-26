@@ -1,0 +1,184 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/../freshness/trees/1",
+        "message": "a source and its docs"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "check-narrowed",
+      "args": ["check", "the answer stands in src", "--input", "subtree:src", "node", "src/check.js"]
+    },
+    {
+      "id": "edit-readme-unadopted",
+      "edit": {
+        "path": "$WORKSPACE/docs/README.md",
+        "append": "\nA first note.\n"
+      }
+    },
+    {
+      "id": "render-unadopted",
+      "args": ["render"]
+    },
+    {
+      "id": "status-unadopted",
+      "args": ["status", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "check-underdeclared",
+      "args": ["check", "the docs check declares src alone", "--input", "subtree:src", "node", "docs/check.js"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "trace-underdeclared",
+      "args": ["lab", "trace", "${check-underdeclared.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "adopt-underdeclared",
+      "mcp": {
+        "tool": "narrow_adopt",
+        "arguments": {
+          "claims": ["${check-underdeclared.short}"]
+        },
+        "refused": true
+      },
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "adopt-untraced",
+      "mcp": {
+        "tool": "narrow_adopt",
+        "arguments": {
+          "claims": ["${check-narrowed.short}"]
+        },
+        "refused": true
+      },
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "trace",
+      "args": ["lab", "trace", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "adopt",
+      "args": ["lab", "narrow", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "why-adopted",
+      "args": ["why", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "edit-readme",
+      "edit": {
+        "path": "$WORKSPACE/docs/README.md",
+        "append": "\nA second note.\n"
+      }
+    },
+    {
+      "id": "render-readme-edited",
+      "args": ["render"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "status-narrowed",
+      "args": ["status", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "why-narrowed",
+      "args": ["why", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "edit-src",
+      "edit": {
+        "path": "$WORKSPACE/src/answer.txt",
+        "append": "\n"
+      }
+    },
+    {
+      "id": "render-src-edited",
+      "args": ["render"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "status-lapsed",
+      "args": ["status", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "why-lapsed",
+      "args": ["why", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "retrace",
+      "args": ["lab", "trace", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "readopt",
+      "mcp": {
+        "tool": "narrow_adopt",
+        "arguments": {
+          "claims": ["${check-narrowed.short}"]
+        }
+      },
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "status-readopted",
+      "args": ["status", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "withdraw",
+      "mcp": {
+        "tool": "narrow_adopt",
+        "arguments": {
+          "claims": ["${check-narrowed.short}"],
+          "withdraw": true
+        }
+      },
+      "idOrdered": ["$.minted[*].record.supersedes[*]", "$.supersedes[*]"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "status-withdrawn",
+      "args": ["status", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "why-withdrawn",
+      "args": ["why", "${check-narrowed.short}"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "edit-readme-again",
+      "edit": {
+        "path": "$WORKSPACE/docs/README.md",
+        "append": "\nA third note.\n"
+      }
+    },
+    {
+      "id": "render-withdrawn",
+      "args": ["render"],
+      "now": "2026-01-01T00:00:02.000Z"
+    }
+  ],
+  "replay": ["render-withdrawn"],
+  "holds": [],
+  "unrecorded": []
+}

@@ -5,8 +5,8 @@ import { performance } from "node:perf_hooks";
 import {
   type ComputedRunRecord,
   CURRENT_SCHEMA_VERSIONS,
-  EVALUATOR_VERSION,
   type RecordId,
+  RUNNER_VERSION,
   readEntryFor,
   recordId,
   timestamp,
@@ -44,7 +44,7 @@ function evaluationReading(index: number, hub: RecordId): ComputedRunRecord {
     supersedes: [],
     schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
     runKind: "evaluation",
-    performer: { kind: "runner", version: EVALUATOR_VERSION },
+    performer: { kind: "runner", version: RUNNER_VERSION },
     determinism: "deterministic",
     recipe: { command: ["evaluate", "scale/rule", `scale/claim@1:${index}`], substrates: [] },
     observation: { output: "{}", reads: read.map((id) => readEntryFor(id)), cost: {} },

@@ -123,15 +123,13 @@ export async function reconcileFoldTables(db: IndexConnection, contributions: Fo
   }
 }
 
-/** Reads the fold in the walk's log order, so a rebuilt table matches a walked one. */
+/** By id, since a row function sees each record alone and never its landing. */
 async function backfillRows(db: IndexConnection, extension: FoldExtension): Promise<ContributedRows[]> {
-  const rows = db
-    .prepare(
-      "SELECT records.id AS id, records.kind AS kind, records.record_json AS record_json, " +
-        "records.commit_sha AS commit_sha, records.position AS position FROM records " +
-        "JOIN commits ON commits.sha = records.commit_sha ORDER BY commits.seq ASC, records.position ASC",
-    )
-    .all() as Array<{ id: string; kind: string; record_json: string; commit_sha: string; position: number }>;
+  const rows = db.prepare("SELECT id, kind, record_json FROM records ORDER BY id ASC").all() as Array<{
+    id: string;
+    kind: string;
+    record_json: string;
+  }>;
   const contributed: ContributedRows[] = [];
   for (const row of rows) {
     const id = row.id as RecordId;
@@ -142,8 +140,6 @@ async function backfillRows(db: IndexConnection, extension: FoldExtension): Prom
         id,
         kind: row.kind,
         record: JSON.parse(row.record_json) as MusaiRecord,
-        commit: row.commit_sha,
-        position: row.position,
       }),
     });
   }
@@ -215,7 +211,7 @@ function answersDeclaration(refusal: FoldRefusal | undefined, table: FoldTable):
 }
 
 /** `undefined` for a host failure: only the declaration's own refusal is remembered, since a
- * machine's bad moment written down would be permanent. */
+ * machine's passing failure written down would be permanent. */
 export function foldRefusalOf(table: FoldTable, error: unknown): FoldRefusal | undefined {
   if (!(error instanceof FoldRowRefusedError)) {
     return undefined;

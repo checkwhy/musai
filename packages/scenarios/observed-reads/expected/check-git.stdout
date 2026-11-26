@@ -1,0 +1,1 @@
+{"claim":"sha256:<id-14>","exitCode":0,"files":200,"hint":null,"label":"holds","observed":{"by":"strace","passedOver":[],"untracked":{"files":3,"under":[".git"]},"walked":[]},"reason":null,"short":"<id-15:12>","slot":"sha256:<id-15>","statement":"the repository has a head commit","tools":[{"name":"git","path":"/usr/bin/git"}],"toolsAdded":[]}

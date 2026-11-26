@@ -1,5 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { NamedManifest, OperationDescriptor } from "@musai/api-core";
+import { citableInput, type NamedManifest, type OperationDescriptor } from "@musai/api-core";
 import type { ContributionEntry } from "@musai/records";
 
 /** Spelled as DESIGN.md's tool list spells it: `noun.verb` becomes `noun_verb`. */
@@ -12,12 +12,20 @@ function objectSchemaOrUndefined(schema: OperationDescriptor["output"]): Tool["o
   return typeof schema === "object" && schema !== null ? (schema as Tool["outputSchema"]) : undefined;
 }
 
+/** The one place `plan` is explained, on every tool that takes it. */
+const PLAN_PROPERTY = {
+  type: "boolean",
+  description: "true to preview: answer from what is already here, running nothing and writing nothing",
+} as const;
+
 export function operationTool(descriptor: OperationDescriptor): Tool {
   const outputSchema = objectSchemaOrUndefined(descriptor.output);
+  const input = descriptor.input as Tool["inputSchema"];
+  const plans = descriptor.plans && descriptor.effect !== "read";
   return {
     name: toolNameFor(descriptor),
     description: descriptor.documentation,
-    inputSchema: descriptor.input as Tool["inputSchema"],
+    inputSchema: plans ? { ...input, properties: { ...input.properties, plan: PLAN_PROPERTY } } : input,
     ...(outputSchema === undefined ? {} : { outputSchema }),
   };
 }
@@ -132,7 +140,7 @@ export function manifestContributionProjections(manifests: readonly NamedManifes
       tool: {
         name,
         description: entry.documentation,
-        inputSchema: entry.input as Tool["inputSchema"],
+        inputSchema: (entry.kind === "operation" ? citableInput(entry.input) : entry.input) as Tool["inputSchema"],
         ...(outputSchema === undefined ? {} : { outputSchema }),
       },
     });

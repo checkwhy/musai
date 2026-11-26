@@ -42,7 +42,7 @@ describe("the current versions are the ones the contracts write", () => {
 });
 
 describe("a pack's plan may put exactly the kinds whose contract lets a pack draft one", () => {
-  it("lists a claim, an argument, a case and an artifact, in the order the store's kinds run, and no kind a pack may not draft", () => {
-    expect(PACK_MINTABLE_KINDS).toEqual(["claim", "argument", "case", "artifact"]);
+  it("lists a claim alone, and no kind a pack may not draft", () => {
+    expect(PACK_MINTABLE_KINDS).toEqual(["claim"]);
   });
 });

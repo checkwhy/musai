@@ -3,19 +3,16 @@ import type { ContributionEntry } from "@musai/records";
 import {
   ASSIGNABLE_SLOT_LAYERS,
   type AssignableSlotLayer,
+  type CoreDeclaration,
   isAssignableSlotLayer,
   isPlainObject,
-  PROJECT_ONLY_SLOTS,
-  type PresetDeclaration,
-  type PresetRegistry,
   type SlotDeclaration,
   SlotRefusedError,
   type SlotRegistry,
-  validatePresetAssignments,
 } from "@musai/records";
 
 /** A slot carries its value's schema in `output` and `{ layers, hasDefault, default }` in
- * `input`; a project-only slot declares the `project` layer alone. */
+ * `input`; a slot no layer may assign declares none. */
 function slotDeclarationFromEntry(entry: ContributionEntry): SlotDeclaration {
   if (!isPlainObject(entry.input)) {
     throw new SlotRefusedError(`refusing to register ${entry.id}: a slot's input must declare its layers and default`);
@@ -37,11 +34,6 @@ function slotDeclarationFromEntry(entry: ContributionEntry): SlotDeclaration {
   }
 
   const layers = layersField as AssignableSlotLayer[];
-  if (PROJECT_ONLY_SLOTS.has(entry.id) && (layers.length !== 1 || layers[0] !== "project")) {
-    throw new SlotRefusedError(
-      `refusing to register ${entry.id}: it is a project-only slot, so its declared layers must be exactly ["project"], got ${JSON.stringify(layers)}`,
-    );
-  }
 
   return {
     id: entry.id,
@@ -63,8 +55,9 @@ function declaredMoreThanOnce(
   return new SlotRefusedError(`refusing to register ${id}: it is declared more than once, by ${declarers.join(", ")}`);
 }
 
-/** Every declared slot, read from manifests in the fold, so no module code runs. */
-export function readSlotDeclarations(index: IndexDb): SlotRegistry {
+/** Every declared slot, read from manifests in the fold, so no module code runs, under the core
+ * that names the kernel's own slots. */
+export function readSlotDeclarations(index: IndexDb, core: CoreDeclaration | undefined): SlotRegistry {
   const declarations = index.contributionsOf("slot");
   const registry = new Map<string, SlotDeclaration>();
   for (const { entry } of declarations) {
@@ -74,11 +67,11 @@ export function readSlotDeclarations(index: IndexDb): SlotRegistry {
     }
     registry.set(declaration.id, declaration);
   }
-  return registry;
+  return Object.assign(registry, { core });
 }
 
-/** Refuses the slots in `name`'s manifest the registry would refuse on its next read. Installed
- * slots are read for their ids only, so one standing refused costs only its own pack. */
+/** Refuses the slots in `name`'s manifest the registry would refuse. Installed slots are read for
+ * their ids only, so one standing refused costs only its own pack. */
 export function refuseUnregistrableSlots(
   name: string,
   manifestEntries: readonly ContributionEntry[],
@@ -94,28 +87,4 @@ export function refuseUnregistrableSlots(
     }
     ids.add(declaration.id);
   }
-}
-
-function presetDeclarationFromEntry(entry: ContributionEntry): PresetDeclaration {
-  if (!isPlainObject(entry.output)) {
-    throw new SlotRefusedError(
-      `refusing to register ${entry.id}: a preset's own assignments must be an object mapping slot id to value`,
-    );
-  }
-  return { id: entry.id, assignments: { ...entry.output }, documentation: entry.documentation };
-}
-
-/** Every declared preset, revalidated against `slotRegistry` on every read. */
-export function readPresetDeclarations(index: IndexDb, slotRegistry: SlotRegistry): PresetRegistry {
-  const declarations = index.contributionsOf("preset");
-  const registry = new Map<string, PresetDeclaration>();
-  for (const { entry } of declarations) {
-    const declaration = presetDeclarationFromEntry(entry);
-    if (registry.has(declaration.id)) {
-      throw declaredMoreThanOnce(declaration.id, declarations);
-    }
-    validatePresetAssignments(declaration, slotRegistry);
-    registry.set(declaration.id, declaration);
-  }
-  return registry;
 }

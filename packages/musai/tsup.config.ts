@@ -7,7 +7,6 @@ export default defineConfig({
   entry: {
     "bin/cli": `${BUILT}/distribution/dist/bin/cli.js`,
     "bin/mcp": `${BUILT}/distribution/dist/bin/mcp.js`,
-    "module/host-child": `${BUILT}/modules/dist/module/host-child.js`,
     "rule/sandbox-worker": `${BUILT}/modules/dist/rule/sandbox-worker.js`,
   },
   format: ["esm"],

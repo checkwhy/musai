@@ -1,0 +1,1 @@
+{"claim":"sha256:<id-8>","exitCode":0,"files":201,"hint":null,"label":"holds","observed":{"unavailable":"MUSAI_OBSERVE is off"},"reason":null,"short":"<id-9:12>","slot":"sha256:<id-9>","statement":"every entry is well formed, unwatched","tools":[{"name":"sh","path":"/usr/bin/sh"},{"name":"grep","path":"/usr/bin/grep"}],"toolsAdded":["sh","grep"]}

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import {
   type ClaimRecord,
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
+  canonicalBytes,
   claimTypesFrom,
   type EvidenceEdge,
   type RecordId,
@@ -20,7 +21,7 @@ import {
 } from "@musai/records";
 import { RUNNER_PERFORMER } from "@musai/run";
 import { type GitContext, initWorkspace, MUSAI_DIR, type PutItem, Store } from "@musai/store";
-import { declareClaimTypes, fixedClock } from "@musai/test-support";
+import { declareClaimTypes, fixedClock, makeCheckout, placeWorkspaceKey } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { MUSAI } from "../../src/musai.js";
@@ -29,11 +30,13 @@ const CLI_PATH = fileURLToPath(new URL("../../dist/bin/cli.js", import.meta.url)
 const SERVER_PATH = fileURLToPath(new URL("../../dist/bin/mcp.js", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const CORE_MODULE = join(REPO_ROOT, "packages", "core-module");
-const CASEBOOK = fileURLToPath(new URL("../../../scenarios/casebook/modules/casebook", import.meta.url));
+const PASSES = ["node", "-e", "process.exit(0)"];
 const CLAIM_TYPE = "musai.surface-parity-test/claim@1";
 const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: CLAIM_TYPE, identityDimensions: ["id"] };
 const CLAIM_TYPES = claimTypesFrom([CLAIM_DECLARATION]);
 const FIXED_INSTANT = timestamp("2026-01-01T00:00:00.000Z");
+/** Each commit names the session it was written for, so one head needs one session too. */
+const ONE_SESSION = "test:one";
 const now = fixedClock(FIXED_INSTANT);
 const SCOPE = "default";
 
@@ -46,6 +49,7 @@ interface FixtureWorkspace {
 async function makeFixtureWorkspace(): Promise<FixtureWorkspace> {
   const workspace = await mkdtemp(join(tmpdir(), "musai-surface-parity-"));
   await initWorkspace(workspace, { now });
+  await placeWorkspaceKey(join(workspace, MUSAI_DIR), now);
   return {
     workspace,
     scope: "default",
@@ -89,7 +93,7 @@ function receiptEdge(run: RecordId, key: string): EvidenceEdge {
   };
 }
 
-describe("claim.status@3 answers a terminal and an MCP tool call with the same bytes", () => {
+describe("claim.status@4 answers a terminal and an MCP tool call with the same bytes", () => {
   let fixture: FixtureWorkspace;
   let slot: string;
 
@@ -124,25 +128,28 @@ describe("claim.status@3 answers a terminal and an MCP tool call with the same b
     await fixture.cleanup();
   });
 
-  test("the CLI's --json stdout and the MCP tool call's canonical text are byte-equal", async () => {
-    const { stdout } = await execa("node", [
-      CLI_PATH,
-      "status",
-      slot,
-      "--workspace",
-      fixture.workspace,
-      "--scope",
-      fixture.scope,
-      "--json",
-    ]);
+  test("the MCP tool call's text is what the CLI prints, and its structured content is the CLI's --json", async () => {
+    const cli = (json: boolean) =>
+      execa("node", [
+        CLI_PATH,
+        "status",
+        slot,
+        "--workspace",
+        fixture.workspace,
+        "--scope",
+        fixture.scope,
+        ...(json ? ["--json"] : []),
+      ]);
+    const [text, json] = [await cli(false), await cli(true)];
 
     const result = await callTool(MUSAI, { workspace: fixture.workspace, scope: fixture.scope, now }, "claim_status", {
       claim: slot,
     });
     const mcpText = result.content[0]!.type === "text" ? result.content[0]!.text : "";
 
-    expect(stdout).toBe(mcpText);
-    expect(stdout).toContain("holds");
+    expect(mcpText).toBe(text.stdout);
+    expect(mcpText).toContain("holds");
+    expect(new TextDecoder().decode(canonicalBytes(result.structuredContent))).toBe(json.stdout);
   });
 
   test("two CLI invocations at the same head produce byte-identical stdout", async () => {
@@ -171,36 +178,37 @@ describe("claim.status@3 answers a terminal and an MCP tool call with the same b
   });
 });
 
-describe("a case booked and soundchecked through the CLI and through the MCP server under one instant", () => {
-  const SLUG = "surface-parity-clock-case";
+describe("a sentence checked through the CLI and through the MCP server under one instant and one session", () => {
+  const STATEMENT = "it passes";
 
-  async function musai(args: readonly string[]): Promise<void> {
-    await execa("node", [CLI_PATH, ...args], { env: { ...process.env, MUSAI_NOW: FIXED_INSTANT } });
+  async function musai(workspace: string, args: readonly string[]): Promise<void> {
+    await execa("node", [CLI_PATH, ...args], {
+      cwd: workspace,
+      env: { ...process.env, MUSAI_NOW: FIXED_INSTANT, MUSAI_SESSION: ONE_SESSION },
+    });
   }
 
   async function freshWorkspace(): Promise<string> {
-    const workspace = await mkdtemp(join(tmpdir(), "musai-surface-parity-clock-"));
-    await musai(["init", workspace]);
-    for (const module of [CORE_MODULE, CASEBOOK]) {
-      await musai([
-        "lab",
-        "module",
-        "build",
-        module,
-        "--source-git-dir",
-        join(REPO_ROOT, ".git"),
-        "--workspace",
-        workspace,
-      ]);
-    }
-    return workspace;
+    const { dir } = await makeCheckout("hello", { committedAt: FIXED_INSTANT });
+    await musai(dir, ["--workspace", dir, "init"]);
+    await musai(dir, [
+      "lab",
+      "module",
+      "build",
+      CORE_MODULE,
+      "--source-git-dir",
+      join(REPO_ROOT, ".git"),
+      "--workspace",
+      dir,
+    ]);
+    return dir;
   }
 
   function storeAt(workspace: string): Store {
     return new Store({ ctx: { gitDir: join(workspace, MUSAI_DIR) }, scope: SCOPE, now });
   }
 
-  /** The scope head from git: a case id alone rests on the trust commit `init` dated. */
+  /** The scope head from git, with the instant it was committed at. */
   async function scopeHead(workspace: string): Promise<{ head: string; committedAt: string }> {
     const { stdout } = await execa("git", [
       "--git-dir",
@@ -214,53 +222,56 @@ describe("a case booked and soundchecked through the CLI and through the MCP ser
     return { head: head!, committedAt: committedAt! };
   }
 
-  async function bookAndSoundcheckThroughCli(
+  async function checkThroughCli(
     workspace: string,
   ): Promise<{ head: string; committedAt: string; receipts: readonly RecordId[] }> {
-    await musai(["lab", "book", SLUG, "--kind", "fixture-casebook/report", "--workspace", workspace]);
-    const { head, committedAt } = await scopeHead(workspace);
     const store = storeAt(workspace);
     const before = new Set(await store.list("run"));
-    await musai(["lab", "soundcheck", SLUG, "--workspace", workspace]);
+    // The environment the server gets, since this suite sets MUSAI_OBSERVE=off and it does not.
+    await execa("node", [CLI_PATH, "--workspace", workspace, "check", STATEMENT, "--", ...PASSES], {
+      cwd: workspace,
+      env: { ...getDefaultEnvironment(), MUSAI_NOW: FIXED_INSTANT, MUSAI_SESSION: ONE_SESSION },
+      extendEnv: false,
+    });
     const receipts = (await store.list("run")).filter((id) => !before.has(id)).sort();
-    return { head, committedAt, receipts };
+    return { ...(await scopeHead(workspace)), receipts };
   }
 
-  async function bookAndSoundcheckThroughMcp(
+  async function checkThroughMcp(
     workspace: string,
   ): Promise<{ head: string; committedAt: string; receipts: readonly RecordId[] }> {
     const client = new Client({ name: "musai-surface-parity-clock-test", version: "0.0.0" });
     await client.connect(
       new StdioClientTransport({
         command: "node",
-        args: [SERVER_PATH, "--workspace", workspace, "--scope", SCOPE, "--lab"],
-        env: { ...getDefaultEnvironment(), MUSAI_NOW: FIXED_INSTANT },
+        args: [SERVER_PATH, "--workspace", workspace, "--scope", SCOPE, "--json"],
+        cwd: workspace,
+        env: { ...getDefaultEnvironment(), MUSAI_NOW: FIXED_INSTANT, MUSAI_SESSION: ONE_SESSION },
       }),
     );
     try {
-      await client.callTool({ name: "case_book", arguments: { slug: SLUG, kind: "fixture-casebook/report" } });
-      const { head, committedAt } = await scopeHead(workspace);
       const store = storeAt(workspace);
       const before = new Set(await store.list("run"));
-      await client.callTool({ name: "case_soundcheck", arguments: { case: SLUG } });
+      await client.callTool({ name: "check_run", arguments: { statement: STATEMENT, command: PASSES } });
       const receipts = (await store.list("run")).filter((id) => !before.has(id)).sort();
-      return { head, committedAt, receipts };
+      return { ...(await scopeHead(workspace)), receipts };
     } finally {
       await client.close();
     }
   }
 
-  test("the two surfaces book and soundcheck one case to the same scope head and the same receipts", async () => {
+  test("the two surfaces check one sentence under one instant to the same receipts", async () => {
     const cliWorkspace = await freshWorkspace();
-    const mcpWorkspace = await freshWorkspace();
+    // A copy, since each init mints its own key and so its own trust commit.
+    const mcpWorkspace = await mkdtemp(join(tmpdir(), "musai-surface-parity-clock-"));
+    await cp(cliWorkspace, mcpWorkspace, { recursive: true });
     try {
-      const fromCli = await bookAndSoundcheckThroughCli(cliWorkspace);
-      const fromMcp = await bookAndSoundcheckThroughMcp(mcpWorkspace);
+      const fromCli = await checkThroughCli(cliWorkspace);
+      const fromMcp = await checkThroughMcp(mcpWorkspace);
 
       // Git dates commits to the second, so only the date shows the pinned instant was used.
       expect(new Date(fromCli.committedAt).toISOString()).toBe(FIXED_INSTANT);
       expect(fromCli.committedAt).toBe(fromMcp.committedAt);
-      expect(fromCli.head).toBe(fromMcp.head);
 
       expect(fromCli.receipts.length).toBeGreaterThan(0);
       expect(fromCli.receipts).toEqual(fromMcp.receipts);

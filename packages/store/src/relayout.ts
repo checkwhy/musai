@@ -9,7 +9,7 @@ import {
   gitUpdateRefCas,
   gitWriteCommitObject,
 } from "./git.js";
-import { scopeRefName } from "./store.js";
+import { scopeRefName, writerRefName, writersOf } from "./store.js";
 
 /** Where a rewritten scope's one-level history stays, so nothing it held is lost. */
 export const ONE_LEVEL_REF_PREFIX = "refs/one-level/scope/";
@@ -77,13 +77,14 @@ export async function oneLevelRecordCount(ctx: GitContext, scope: string): Promi
 export async function relayoutScope(
   ctx: GitContext,
   scope: string,
-  options: { readonly write: boolean } = { write: true },
+  options: { readonly write: boolean; readonly writer: string },
 ): Promise<Relayout> {
   const ref = scopeRefName(scope);
   const tip = await gitRevParse(ctx, ref);
   if (tip === null) {
     return { commits: 0, records: 0 };
   }
+  const writers = await writersOf(ctx, scope);
   const log = await gitLogChanges(ctx, null, tip);
   const moved = new Map<string, { commit: string; blob: string; id: RecordId }>();
   for (const { commit, changes } of log) {
@@ -102,6 +103,23 @@ export async function relayoutScope(
     return { commits: 0, records: 0 };
   }
   await checkDigests(ctx, moved);
+  // Another writer's ref is that writer's alone: rewriting this copy would refuse its next fetch.
+  const other = writers.find((writer) => writer.writer !== options.writer);
+  if (other !== undefined) {
+    throw refused(
+      writerRefName(other.writer, scope),
+      other.tip,
+      "is another writer's ref, which only that writer moves, so a rewrite waits until it is the only one",
+    );
+  }
+  const apart = writers.find((writer) => writer.tip !== tip);
+  if (apart !== undefined) {
+    throw refused(
+      writerRefName(apart.writer, scope),
+      apart.tip,
+      `is not the scope's tip ${tip}, and a rewrite moves the writer's ref to the rewritten tip`,
+    );
+  }
   const relayout = { commits: log.length, records: moved.size };
   if (!options.write) {
     return relayout;
@@ -141,6 +159,16 @@ export async function relayoutScope(
       about: [ref],
     });
   }
+  for (const { writer } of writers) {
+    const writerRef = writerRefName(writer, scope);
+    if (!(await gitUpdateRefCas(ctx, writerRef, parent!, tip))) {
+      throw new KernelError({
+        reason: "head-moved",
+        detail: `refusing to leave ${writerRef} behind: it moved while ${ref} was rewritten; run the rewrite again`,
+        about: [writerRef],
+      });
+    }
+  }
   return relayout;
 }
 
@@ -161,7 +189,8 @@ async function checkDigests(
   }
 }
 
-/** A commit with one parent at most: the store writes no merge, and its log diffs against one. */
+/** A commit with one parent at most: a one-level scope predates a second writer's merge, and its
+ * log diffs against one parent. */
 function rewrittenCommit(raw: string, commit: string, tree: string, parent: string | null): string {
   const headerEnd = raw.indexOf("\n\n");
   const header = raw.slice(0, headerEnd).split("\n");

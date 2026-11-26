@@ -1,14 +1,12 @@
 import { isRecordId, type RecordId } from "../canonical/canonicalize.js";
-import { parseReceiptsSection } from "./anchors.js";
 import type { RecordKind } from "./kinds.js";
 
-/** `grammar` names text the ids are read from: `receipts`, a trailing receipts section; `digest`, a
- * bare hex digest. */
+/** `grammar: "digest"` reads a bare hex digest as the id it names. */
 export interface Reference {
   readonly path: string;
   readonly kinds: readonly RecordKind[];
   readonly role: "citation" | "pin";
-  readonly grammar?: "receipts" | "digest";
+  readonly grammar?: "digest";
 }
 
 export interface Annotated {
@@ -30,20 +28,33 @@ export interface KindTable {
   readonly statements: readonly Annotated[];
 }
 
+/** A claim and the runs carrying its recipe are joined by the recipe's id, which no reference
+ * names; `claim.recipes` reads the recipes from the declarative rule's condition, JSON text. */
+export interface ReceiptRelation {
+  readonly claim: { readonly recipes: string };
+  readonly run: { readonly recipe: string };
+}
+
 const TEXT = "text a person or a model wrote";
 
 /** Every schema version's paths stay listed, since a verifier reads stored bytes and never
  * normalises. */
 export const REFERENCE_TABLE: {
   readonly idPattern: string;
+  readonly receipts: ReceiptRelation;
   readonly kinds: { readonly [K in RecordKind]: KindTable };
 } = {
   idPattern: "^sha256:[0-9a-f]{64}$",
+  receipts: {
+    claim: { recipes: "$.recipes[*].recipe" },
+    run: { recipe: "$.recipe" },
+  },
   kinds: {
     claim: {
       references: [
         { path: "$.evidence[*].run", kinds: ["run"], role: "citation" },
         { path: "$.supersedes[*]", kinds: ["claim"], role: "citation" },
+        { path: "$.conditions.defends", kinds: ["run"], role: "citation" },
       ],
       nonReferences: [
         { path: "$.slot", why: "the digest that makes two records one claim, never a record" },
@@ -58,28 +69,11 @@ export const REFERENCE_TABLE: {
       ],
       blobs: [],
       statements: [
-        { path: "$.about", why: "what the claim concerns, which joins it to a case" },
+        { path: "$.about", why: "what the claim concerns, in the pack's own naming" },
         { path: "$.canonical", why: "the claim's canonical form, which a second claim must spell alike" },
         { path: "$.conditions", why: "dimension names and values, which decide the slot" },
         { path: "$.rendering", why: "the sentence the claim states" },
       ],
-    },
-    argument: {
-      references: [
-        { path: "$.target", kinds: ["claim", "run", "argument"], role: "citation" },
-        { path: "$.evidence[*].run", kinds: ["run"], role: "citation" },
-        { path: "$.premises[*]", kinds: ["claim"], role: "citation" },
-        { path: "$.supersedes[*]", kinds: ["argument"], role: "citation" },
-      ],
-      nonReferences: [
-        { path: "$.evidence[*].item", why: "the content id of what a parser selected from a run's observation" },
-      ],
-      opaque: [
-        { path: "$.reason", why: TEXT },
-        { path: "$.evidence[*].selector", why: "a parser's own name and key" },
-      ],
-      blobs: [],
-      statements: [],
     },
     run: {
       references: [
@@ -106,9 +100,8 @@ export const REFERENCE_TABLE: {
     },
     ruling: {
       references: [
-        { path: "$.claim", kinds: ["claim"], role: "citation" },
         { path: "$.over.claim", kinds: ["claim"], role: "citation" },
-        { path: "$.brief", kinds: ["run"], role: "citation" },
+        { path: "$.reads[*]", kinds: ["claim", "run", "attestation"], role: "citation" },
         { path: "$.supersedes[*]", kinds: ["ruling"], role: "citation" },
       ],
       nonReferences: [],
@@ -126,28 +119,6 @@ export const REFERENCE_TABLE: {
       blobs: [],
       statements: [{ path: "$.scope", why: "dimension names and values the rule applies under" }],
     },
-    case: {
-      references: [
-        { path: "$.claims[*]", kinds: ["claim"], role: "citation" },
-        { path: "$.preset.moduleRecord", kinds: ["module"], role: "pin" },
-        { path: "$.supersedes[*]", kinds: ["case"], role: "citation" },
-      ],
-      nonReferences: [],
-      opaque: [{ path: "$.overrides", why: "slot assignments carried verbatim" }],
-      blobs: [],
-      statements: [{ path: "$.slug", why: "the name a case is booked and found under" }],
-    },
-    artifact: {
-      references: [
-        { path: "$.case", kinds: ["case"], role: "citation" },
-        { path: "$.content", kinds: [], role: "citation", grammar: "receipts" },
-        { path: "$.supersedes[*]", kinds: ["artifact"], role: "citation" },
-      ],
-      nonReferences: [],
-      opaque: [{ path: "$.content", why: TEXT }],
-      blobs: [],
-      statements: [],
-    },
     attestation: {
       references: [
         { path: "$.subject", kinds: [], role: "citation" },
@@ -156,10 +127,7 @@ export const REFERENCE_TABLE: {
       nonReferences: [],
       opaque: [],
       blobs: [],
-      statements: [
-        { path: "$.principal", why: "who speaks for the subject" },
-        { path: "$.audience", why: "who a release or a seal names" },
-      ],
+      statements: [{ path: "$.principal", why: "who speaks for the subject" }],
     },
     module: {
       references: [
@@ -170,6 +138,35 @@ export const REFERENCE_TABLE: {
       opaque: [{ path: "$.manifest", why: "the module's own contributions and schemas" }],
       blobs: [{ path: "$.bundle" }],
       statements: [],
+    },
+    reading: {
+      references: [],
+      nonReferences: [],
+      opaque: [{ path: "$.value", why: "the value a parser read, which may hold a digest of anything" }],
+      blobs: [],
+      statements: [{ path: "$.subject", why: "what was read and how, which two machines must spell alike" }],
+    },
+    refusal: {
+      references: [{ path: "$.supersedes[*]", kinds: ["refusal"], role: "citation" }],
+      nonReferences: [],
+      opaque: [
+        { path: "$.target", why: "what the actor asked to act on, by locator and digest" },
+        { path: "$.reason", why: TEXT },
+        { path: "$.policy", why: "the policy by locator and the digest of the trust branch it was read from" },
+      ],
+      blobs: [],
+      statements: [{ path: "$.actor", why: "who the policy refused" }],
+    },
+    adoption: {
+      references: [
+        { path: "$.claims[*].claim", kinds: ["claim"], role: "citation" },
+        { path: "$.claims[*].trace", kinds: ["reading"], role: "citation" },
+        { path: "$.supersedes[*]", kinds: ["adoption"], role: "citation" },
+      ],
+      nonReferences: [],
+      opaque: [],
+      blobs: [],
+      statements: [{ path: "$.claims[*].subjects", why: "what each claim reads, which two machines must spell alike" }],
     },
   },
 };
@@ -190,7 +187,7 @@ export interface RecordReferences {
 }
 
 /** `.name` steps into an object and `[*]` into every entry of an array. */
-function valuesAt(value: unknown, path: string): unknown[] {
+export function valuesAt(value: unknown, path: string): unknown[] {
   let reached: unknown[] = [value];
   for (const step of path.slice(1).match(/\.[^.[]+|\[\*\]/g) ?? []) {
     reached = reached.flatMap((current) => {
@@ -213,8 +210,6 @@ function idsIn(reference: Reference, value: unknown): RecordId[] {
     return [];
   }
   switch (reference.grammar) {
-    case "receipts":
-      return [...parseReceiptsSection(value).values()];
     case "digest": {
       const id = `sha256:${value}`;
       return isRecordId(id) ? [id] : [];

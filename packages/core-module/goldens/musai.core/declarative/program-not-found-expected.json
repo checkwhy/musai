@@ -1,0 +1,49 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "holds",
+    "reason": "r's exit code is 127 as expected"
+  },
+  "reads": [
+    "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(127)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":127}]}",
+    "evidence:sha256:9ca395c17e817069db5d02fb083f890c49defc3fa1dd1605aefed2c7969dda41"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "request",
+        "needs": [
+          {
+            "kind": "run",
+            "recipe": {
+              "command": [
+                "node",
+                "-e",
+                "process.exit(127)"
+              ],
+              "workingDirectory": "/",
+              "environment": {},
+              "declared": [],
+              "substrates": [],
+              "isolation": "hygiene"
+            }
+          }
+        ]
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(127)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":127}]}"
+      ]
+    },
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "holds",
+        "reason": "r's exit code is 127 as expected"
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(127)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":127}]}",
+        "evidence:sha256:9ca395c17e817069db5d02fb083f890c49defc3fa1dd1605aefed2c7969dda41"
+      ]
+    }
+  ]
+}

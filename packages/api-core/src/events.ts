@@ -56,8 +56,7 @@ export async function eventsSince(opened: Workspace, cursor?: Cursor): Promise<E
   return { events, cursor: folded };
 }
 
-/** Each name resolves to the module record the latest commit wrote, since an id says nothing of
- * which record is newer. */
+/** Each name resolves to its one live admitted module record; a forked name to none. */
 export async function installedModules(opened: Workspace): Promise<InstalledModules> {
   const byName = new Map<string, InstalledModuleEntry>();
   for (const installed of opened.index.installedModuleRecords()) {

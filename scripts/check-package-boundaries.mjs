@@ -545,6 +545,28 @@ async function barrelsCarryOnlyTheirOwnNames(
   return violations;
 }
 
+/** Each name a distribution's core goes by, its module's and its base claim type's, which no
+ * kernel-side source may spell. */
+const CORE_NAMES = ["musai.core", "triple@1"];
+
+/** Raw text, comments and strings included, since a slot id is a string and a reason in prose
+ * naming one couples the kernel as surely. @param {Package[]} packages */
+async function kernelSideNamesNoCoreModule(packages) {
+  /** @type {string[]} */
+  const violations = [];
+  for (const pkg of packages.filter((each) => each.role === "kernel-side")) {
+    for (const file of await filesUnderPackage(join(pkg.path, "src"))) {
+      const lines = (await readFile(file, "utf8")).split("\n");
+      lines.forEach((text, index) => {
+        for (const name of CORE_NAMES.filter((each) => text.includes(each))) {
+          violations.push(`${displayPath(file)}:${index + 1} names ${name}`);
+        }
+      });
+    }
+  }
+  return violations;
+}
+
 function layeredGraphComment() {
   const rows = [...LAYERS.entries()].map(
     ([name, layers]) => `${name} in the order ${layers.map((names) => names.join("|")).join(", ")}`,
@@ -592,6 +614,12 @@ const rules = [
     comment:
       "a kernel-side package is the foundation every distribution and surface builds on — it never declares or imports one back.",
     check: async () => reachesInto(packages, packagesByName, "kernel-side", new Set(["distribution", "surface"])),
+  },
+  {
+    name: "kernel-side-names-no-core-module",
+    comment:
+      "a kernel-side package holds no content: the slots, the declarative rule and the base claim types it reads are named by the core a distribution declares, so no file under its src/ names a core module, an id under one or a core's claim type.",
+    check: async () => kernelSideNamesNoCoreModule(packages),
   },
   {
     name: "surfaces-reach-no-distribution",

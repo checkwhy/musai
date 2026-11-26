@@ -13,7 +13,7 @@ describe("lab hook stop — against the built binary, as Claude Code calls it", 
 
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-cli-hook-"));
-    await execa("node", [CLI_PATH, "init", workspace]);
+    await execa("node", [CLI_PATH, "--workspace", workspace, "init"]);
     transcript = join(workspace, "transcript.jsonl");
     await writeFile(
       transcript,

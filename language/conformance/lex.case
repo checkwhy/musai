@@ -1,0 +1,70 @@
+=== case a-hash-after-whitespace-opens-a-comment-and-nowhere-else
+--- document reed.canon
+world reed uses musai.world@1
+predicate look many
+moment dawn
+@dawn
+  cass.look = tall # the comment
+  cass.look = c#d
+  cass.look = "red # inside quotes"
+--- expect
+cass.look = tall at story-time: dawn is holds
+cass.look = "c#d" at story-time: dawn is holds
+cass.look = "red # inside quotes" at story-time: dawn is holds
+count { v for v in cass.look } = 3 at story-time: dawn is holds
+
+=== case a-tab-is-refused-as-indentation-and-the-line-is-not-read
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@dawn
+	cass.in = Mill
+--- expect
+finding lex/tab-indent at reed.canon:5 edit reed.canon:5:1-2 "  "
+cass.in at story-time: dawn is fails
+
+=== case a-continued-line-keeps-the-number-of-its-first-line
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate pair(x: item, y: item) ; many
+--- document a.stave
+uses t@1
+in workspace(w)
+  pair(a,
+    b)
+  pair(c, d) ; nope
+--- expect
+pair(a, b) is holds
+finding type/undeclared-attribute at a.stave:5 edit a.stave:5:16-20 "note"
+
+=== case an-open-bracket-in-a-forms-free-text-does-not-swallow-the-next-line
+--- document reed.canon
+world reed uses musai.world@1
+predicate note moves
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.note = she left (for good
+@dusk
+  cass.note = back
+--- expect
+cass.note = "she left (for good" at story-time: dawn is holds
+cass.note = back at story-time: dusk is holds
+
+=== case a-core-item-left-open-at-the-end-of-its-block-is-found partial
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate pair(x: item, y: item) ; many
+--- document a.stave
+uses t@1
+in workspace(w)
+  pair(a,
+in workspace(v)
+  pair(c, d)
+--- expect
+finding lex/unclosed at a.stave:3

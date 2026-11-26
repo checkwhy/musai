@@ -1,5 +1,6 @@
 {
   "name": "@musai/lint-fixtures",
+  "description": "Files the repository's own lints are tested against.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

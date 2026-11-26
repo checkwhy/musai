@@ -56,10 +56,10 @@ async function checkMcpRegistration() {
     const args = Array.isArray(server.args) ? server.args : [];
     const entryArg = args.find(
       /** @param {unknown} arg */
-      (arg) => typeof arg === "string" && arg.includes("packages/distribution/dist/bin/mcp.js"),
+      (arg) => typeof arg === "string" && arg.includes("packages/distribution/dist/bin/cli.js"),
     );
     if (entryArg === undefined) {
-      fail(`.mcp.json's own "${name}" server does not name packages/distribution/dist/bin/mcp.js`);
+      fail(`.mcp.json's own "${name}" server does not name packages/distribution/dist/bin/cli.js`);
       continue;
     }
     const resolvedPath = resolve(resolveTemplatedPath(entryArg));
@@ -97,10 +97,10 @@ async function checkHooks() {
   const declared = JSON.parse(await readFile(hooksPath, "utf8"));
   const events = declared.hooks ?? declared;
   const eventNames = Object.keys(events);
-  const allowedEvents = new Set(["SessionStart", "PreToolUse", "Stop", "SubagentStop"]);
+  const allowedEvents = new Set(["SessionStart", "PreToolUse", "PostToolUse", "Stop", "SubagentStop"]);
   for (const eventName of eventNames) {
     if (!allowedEvents.has(eventName)) {
-      fail(`hooks.json declares ${eventName}, outside the four events DESIGN.md names`);
+      fail(`hooks.json declares ${eventName}, outside the five events DESIGN.md names`);
     }
   }
   for (const [eventName, matchers] of Object.entries(events)) {

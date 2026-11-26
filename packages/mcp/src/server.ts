@@ -1,22 +1,24 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
   type CallToolResult,
   ListToolsRequestSchema,
+  type Root,
+  RootsListChangedNotificationSchema,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
-  applyContributedOperation,
+  answerReader,
   assertHeadUnmovedFor,
-  clearanceNamedBy,
   clockFromEnvironment,
   closingWorkspaces,
   type Distribution,
-  type DraftAdmission,
   type Event,
   type EventsSinceResult,
   eventsSince,
@@ -24,29 +26,34 @@ import {
   installedManifests,
   invokeContribution,
   type JsonSchema,
+  locateWorkspace,
   type OperationContext,
   type OperationDescriptor,
   OperationError,
-  offeredUnderClearance,
   openWorkspace,
+  planAndApply,
   principalNameFromEnvironment,
+  renderContributedText,
   runHandler,
   type SubscriptionTrace,
+  sessionFromEnvironment,
+  startWorkspaceFor,
+  storageOf,
   validateAgainstSchema,
   type Workspace,
   type WorkspaceRefusal,
+  workspaceNaming,
 } from "@musai/api-core";
-import type { EnvelopeError, OperationPlan } from "@musai/modules";
+import type { EnvelopeError } from "@musai/modules";
 import {
+  type AttestingSession,
   canonicalBytes,
   exitCodeForClass,
   isKernelError,
   isOperationContribution,
   type KernelError,
   type OperationContributionEntry,
-  type Reason,
 } from "@musai/records";
-import { MUSAI_DIR, Store } from "@musai/store";
 import {
   appendCall,
   type CallLog,
@@ -73,10 +80,21 @@ import {
   type ProjectedContribution,
   type ToolNameCollision,
 } from "./project.js";
-import { registerPromptHandlers } from "./prompts.js";
 import { noWorkspaceRefusal, type ReadGuard, refusalCrossingAsRpcError, refusalText } from "./refusal.js";
 
+/** Every tool but a workspace maker takes it, stripped before the tool sees its arguments. */
+const DIRECTORY_FIELD = "directory";
+
+const DIRECTORY_PROPERTY = {
+  type: "string",
+  description:
+    "The directory this call stands in, whose git repository, or plain folder where there is none, it checks and reads; absent, the client's first root, else where this server started",
+};
+
 /** Stripped before validation, since no operation's input schema admits them. */
+/** What a distribution does with a pack's drafts before they are written. */
+type PackDrafts = Pick<Distribution, "admitDrafts" | "citeDrafts">;
+
 function splitEnvelopeFields(args: Record<string, unknown>): {
   readonly operationArgs: Record<string, unknown>;
   readonly plan: boolean;
@@ -96,8 +114,8 @@ function refusalToLogResponse(error: KernelError): CallLogResponse {
 
 /** Carries no `structuredContent`, which a client validates against the output schema even on an
  * error result. */
-function refusalResult(error: KernelError): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: refusalText(error) }] };
+function refusalResult(error: KernelError, json: boolean): CallToolResult {
+  return { isError: true, content: [{ type: "text", text: refusalText(error, json) }] };
 }
 
 /** No entry was found to name a kind and a version of its own. */
@@ -195,6 +213,14 @@ interface ExtensionTarget {
   readonly session: McpToolSession;
 }
 
+/** A read of claims where no workspace stands, answered that there are none. */
+interface EmptyReadTarget {
+  readonly kind: "empty-read";
+  readonly descriptor: OperationDescriptor;
+  readonly makers: readonly string[];
+  readonly json: boolean;
+}
+
 /** A name the session leaves out of its listing, answered with a refusal saying why. */
 interface WithheldTarget {
   readonly kind: "withheld";
@@ -202,24 +228,23 @@ interface WithheldTarget {
   loggedAs(args: Record<string, unknown>): CallLogRequest;
 }
 
-/** Unlisted, and dispatched through the kernel's own gate, so a call is refused in the order and
- * with the refusal the API gives it. */
-interface ClearedOutTarget {
-  readonly kind: "cleared-out";
-  readonly descriptor: OperationDescriptor;
-  readonly refusal: OperationError;
-}
+type DistributionTarget = OperationTarget | ContributionTarget | WithheldTarget;
 
-type DistributionTarget = OperationTarget | ClearedOutTarget | ContributionTarget | WithheldTarget;
-
-type ToolTarget = DistributionTarget | ExtensionTarget;
+type ToolTarget = DistributionTarget | ExtensionTarget | EmptyReadTarget;
 
 /** Built once per session; the contributions an install can change mid-session join it per
  * request, after `operations` and before `joining`, the names an extension holds alone. */
 interface SessionTools<T extends ToolTarget> {
   readonly operations: ReadonlyMap<string, T>;
   readonly joining: ReadonlyMap<string, T>;
-  readonly projectsContributions: boolean;
+  /** Every installed contribution projects, as under `lab`; else only those marked public. */
+  readonly projectsEveryContribution: boolean;
+  /** The operations, by `id@version`, that make this session's workspace where none stands yet. */
+  readonly startsWorkspace: ReadonlySet<string>;
+  /** The names a call runs by where no workspace stands: the makers and what reads none. */
+  readonly standWithoutWorkspace: ReadonlySet<string>;
+  /** Each answer carries its JSON as structured content, as `--json` asks. */
+  readonly json: boolean;
   /** Why each extension the session leaves out of `operations` and `joining` is left out. */
   readonly leftOut: ReadonlyMap<string, string>;
   reportCollision(collision: ToolNameCollision, refusal: OperationError): Promise<void>;
@@ -229,31 +254,29 @@ function operationCallRequest(descriptor: OperationDescriptor, input: Record<str
   return { contribution: "operation", id: descriptor.id, version: String(descriptor.version), input };
 }
 
-function operationTarget(descriptor: OperationDescriptor, context: OperationContext): DistributionTarget {
-  const offered = offeredUnderClearance(descriptor, context.clearance);
-  if (offered instanceof OperationError) {
-    return { kind: "cleared-out", descriptor, refusal: offered };
-  }
-  return { kind: "operation", tool: operationTool(offered), descriptor };
+function operationTarget(descriptor: OperationDescriptor): DistributionTarget {
+  return { kind: "operation", tool: operationTool(descriptor), descriptor };
 }
 
 /** Where `offered` names the operations a session offers, no contribution projects. */
 function distributionTools(
   distribution: Distribution,
-  context: OperationContext,
   offered: ReadonlySet<string> | undefined,
   reportCollision: SessionTools<DistributionTarget>["reportCollision"] = async () => {},
 ): SessionTools<DistributionTarget> {
   const operations = new Map<string, DistributionTarget>();
   for (const [name, { key, descriptor }] of operationProjections(distribution.registry)) {
     if (offered === undefined || offered.has(key)) {
-      operations.set(name, operationTarget(descriptor, context));
+      operations.set(name, operationTarget(descriptor));
     }
   }
   return {
     operations,
     joining: new Map(),
-    projectsContributions: offered === undefined,
+    projectsEveryContribution: offered === undefined,
+    startsWorkspace: new Set(),
+    standWithoutWorkspace: standingWithoutWorkspace(operations, new Set()),
+    json: false,
     leftOut: new Map(),
     reportCollision,
   };
@@ -291,28 +314,23 @@ function uncompilableTarget(name: string, why: string): WithheldTarget {
   };
 }
 
-/** An extension stands in the place of a target of its name, never of one the session withholds,
- * and adds a name of its own only where contributions project. */
+/** An extension stands in the place of a target of its name, and adds a name of its own only where
+ * contributions project. */
 function sessionTools(
   distribution: McpDistribution,
-  context: OperationContext,
-  lab: boolean,
+  options: McpServerOptions,
   extensions: SessionExtensions,
   session: McpToolSession,
   reportCollision: SessionTools<ToolTarget>["reportCollision"],
 ): SessionTools<ToolTarget> {
-  const offered = lab ? undefined : distribution.publicOperations;
-  const base = distributionTools(distribution, context, offered, reportCollision);
+  const offered = options.lab ? undefined : distribution.publicOperations;
+  const base = distributionTools(distribution, offered, reportCollision);
   const operations = new Map<string, ToolTarget>(base.operations);
   const joining = new Map<string, ToolTarget>();
   const leftOut = new Map<string, string>();
   for (const [name, extension] of extensions.tools) {
     const standsOver = operations.get(name);
-    if (standsOver?.kind === "cleared-out") {
-      leftOut.set(name, `it stands over ${name}, which this session withholds: ${standsOver.refusal.detail}`);
-      continue;
-    }
-    if (standsOver === undefined && !base.projectsContributions) {
+    if (standsOver === undefined && !base.projectsEveryContribution) {
       leftOut.set(name, `this session offers no operation named ${name} for it to stand over`);
       continue;
     }
@@ -323,7 +341,18 @@ function sessionTools(
         : uncompilableTarget(name, why);
     (standsOver === undefined ? joining : operations).set(name, target);
   }
-  return { ...base, operations, joining, leftOut };
+  const none: ReadonlySet<string> = new Set();
+  const startsWorkspace = distribution.startsWorkspace ?? none;
+  const standWithoutWorkspace = standingWithoutWorkspace(base.operations, startsWorkspace);
+  return {
+    ...base,
+    operations,
+    joining,
+    leftOut,
+    startsWorkspace,
+    standWithoutWorkspace,
+    json: options.json === true,
+  };
 }
 
 function collisionRefusal({ name, claimants }: ToolNameCollision): OperationError {
@@ -334,11 +363,32 @@ function collisionRefusal({ name, claimants }: ToolNameCollision): OperationErro
   });
 }
 
-/** Every other verb reads or writes a workspace, and would run unlogged before one stands. */
-function workspaceMakers<T extends ToolTarget>(operations: ReadonlyMap<string, T>): ReadonlyMap<string, T> {
-  return new Map(
-    [...operations].filter(([, target]) => "descriptor" in target && target.descriptor.makesWorkspace === true),
+function operationKey(descriptor: OperationDescriptor): string {
+  return `${descriptor.id}@${descriptor.version}`;
+}
+
+function makesWorkspace(target: ToolTarget, startsWorkspace: ReadonlySet<string>): boolean {
+  return (
+    "descriptor" in target &&
+    (target.descriptor.makesWorkspace === true || startsWorkspace.has(operationKey(target.descriptor)))
   );
+}
+
+function standingWithoutWorkspace(
+  operations: ReadonlyMap<string, ToolTarget>,
+  startsWorkspace: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const standing = [...operations].filter(
+    ([, target]) =>
+      makesWorkspace(target, startsWorkspace) ||
+      ("descriptor" in target && target.descriptor.needsNoWorkspace === true),
+  );
+  return new Set(standing.map(([name]) => name));
+}
+
+/** Every other verb reads or writes a workspace, and would run unlogged before one stands. */
+function workspaceMakers<T extends ToolTarget>(tools: SessionTools<T>): ReadonlyMap<string, T> {
+  return new Map([...tools.operations].filter(([, target]) => makesWorkspace(target, tools.startsWorkspace)));
 }
 
 /** Every name the session answers, in listing order, the installed set read afresh. */
@@ -348,29 +398,31 @@ async function allTargets<T extends ToolTarget>(
   context: OperationContext,
 ): Promise<ReadonlyMap<string, T | ContributionTarget | WithheldTarget>> {
   if (await noWorkspaceAt(context.workspace)) {
-    return workspaceMakers(tools.operations);
+    // A contribution is read from the workspace's modules, so none is listed before one stands.
+    return new Map([...tools.operations, ...tools.joining]);
   }
   const targets = new Map<string, T | ContributionTarget | WithheldTarget>(tools.operations);
-  if (tools.projectsContributions) {
-    const opened = await openWorkspace(context);
-    const { projected, collisions } = contributionProjections(distribution.registry, await installedManifests(opened));
-    for (const contribution of projected) {
-      const name = contribution.tool.name;
-      const target = { kind: "contribution" as const, tool: contribution.tool, projected: contribution, opened };
-      targets.set(name, tools.joining.get(name) ?? target);
+  const opened = await openWorkspace(context);
+  const { projected, collisions } = contributionProjections(distribution.registry, await installedManifests(opened));
+  for (const contribution of projected) {
+    if (!tools.projectsEveryContribution && contribution.entry.public !== true) {
+      continue;
     }
-    for (const collision of collisions) {
-      const refusal = collisionRefusal(collision);
-      await tools.reportCollision(collision, refusal);
-      // The operation of the name keeps it; a name contributions alone claim answers the refusal.
-      if (!targets.has(collision.name)) {
-        const withheld: WithheldTarget = {
-          kind: "withheld",
-          refusal,
-          loggedAs: (args) => unresolvedCallRequest(collision.name, args),
-        };
-        targets.set(collision.name, tools.joining.get(collision.name) ?? withheld);
-      }
+    const name = contribution.tool.name;
+    const target = { kind: "contribution" as const, tool: contribution.tool, projected: contribution, opened };
+    targets.set(name, tools.joining.get(name) ?? target);
+  }
+  for (const collision of collisions) {
+    const refusal = collisionRefusal(collision);
+    await tools.reportCollision(collision, refusal);
+    // The operation of the name keeps it; a name contributions alone claim answers the refusal.
+    if (!targets.has(collision.name)) {
+      const withheld: WithheldTarget = {
+        kind: "withheld",
+        refusal,
+        loggedAs: (args) => unresolvedCallRequest(collision.name, args),
+      };
+      targets.set(collision.name, tools.joining.get(collision.name) ?? withheld);
     }
   }
   for (const [name, target] of tools.joining) {
@@ -386,24 +438,43 @@ async function targetNamed<T extends ToolTarget>(
   distribution: Distribution,
   context: OperationContext,
   name: string,
-): Promise<T | ContributionTarget | WithheldTarget | undefined> {
-  if (await noWorkspaceAt(context.workspace)) {
-    const makers = workspaceMakers(tools.operations);
-    const maker = makers.get(name);
-    if (maker === undefined) {
-      throw noWorkspaceRefusal("unknown-operation", name, context.workspace, [...makers.keys()]);
-    }
-    return maker;
-  }
+): Promise<T | ContributionTarget | WithheldTarget | EmptyReadTarget | undefined> {
   const held = tools.operations.get(name) ?? tools.joining.get(name);
-  if (held !== undefined || !tools.projectsContributions) {
+  if (await noWorkspaceAt(context.workspace)) {
+    if (held !== undefined && tools.standWithoutWorkspace.has(name)) {
+      return held;
+    }
+    if (held !== undefined && "descriptor" in held && held.descriptor.readsClaims === true) {
+      return {
+        kind: "empty-read",
+        descriptor: held.descriptor,
+        makers: [...workspaceMakers(tools).keys()],
+        json: tools.json,
+      };
+    }
+    const reason = held === undefined ? "unknown-operation" : "workspace-incomplete";
+    throw noWorkspaceRefusal(reason, name, context.workspace, [...workspaceMakers(tools).keys()]);
+  }
+  if (held !== undefined) {
     return held;
   }
   return (await allTargets(tools, distribution, context)).get(name);
 }
 
+/** A maker's call stands nowhere yet, so only every other tool takes a directory. */
+function standingTool(tool: Tool): Tool {
+  const properties = { ...tool.inputSchema.properties, [DIRECTORY_FIELD]: DIRECTORY_PROPERTY };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties } };
+}
+
 function listedTools(targets: ReadonlyMap<string, ToolTarget>): Tool[] {
-  return [...targets.values()].flatMap((target) => ("tool" in target ? [target.tool] : []));
+  return [...targets.values()].flatMap((target) => {
+    if (!("tool" in target)) {
+      return [];
+    }
+    const maker = "descriptor" in target && target.descriptor.makesWorkspace === true;
+    return [maker ? target.tool : standingTool(target.tool)];
+  });
 }
 
 /** A refusal on the way is logged under the name as sent, since no target is known yet. */
@@ -417,7 +488,11 @@ async function resolveTarget<T>(
   try {
     const target = await found();
     if (target === undefined) {
-      throw new OperationError({ reason: "unknown-operation", about: [toolName], detail: `no tool named ${toolName}` });
+      throw new OperationError({
+        reason: "unknown-operation",
+        about: [toolName],
+        detail: `refusing ${toolName}: this server offers no tool by that name; list its tools to see the ones it offers`,
+      });
     }
     return target;
   } catch (error) {
@@ -440,13 +515,37 @@ async function callTarget(
       await logCall(log, context.workspace, target.loggedAs(args), refusalToLogResponse(target.refusal));
       throw target.refusal;
     case "operation":
-    case "cleared-out":
       return callOperation(target.descriptor, context, args, log);
     case "contribution":
-      return callContributionTool(context, target.opened, target.projected, args, log, distribution.admitDrafts);
+      return callContributionTool(context, target.opened, target.projected, args, log, distribution);
     case "extension":
-      return callExtensionTool(target.extension, target.session, args, log);
+      return callExtensionTool(target.extension, standingSession(target.session, context), args, log);
+    case "empty-read":
+      return emptyRead(target, context);
   }
+}
+
+/** That a read of claims where no workspace stands finds none; under `--json`, whose output
+ * schema nothing fits, a refusal saying the same. Nothing is created, so it logs nowhere. */
+function emptyRead(target: EmptyReadTarget, context: OperationContext): CallToolResult {
+  const named =
+    target.makers.length < 2
+      ? target.makers.join("")
+      : `${target.makers.slice(0, -1).join(", ")} or ${target.makers.at(-1)}`;
+  const makers = named === "" ? "" : `; ${named} makes the first, and the workspace with it`;
+  const text = `there are no claims here yet: nothing has been checked through musai where this call stands, since no workspace stands at ${context.workspace}${makers}`;
+  if (target.json) {
+    throw new OperationError({ reason: "workspace-incomplete", about: [target.descriptor.id], detail: text });
+  }
+  return { content: [{ type: "text", text }] };
+}
+
+/** The session an extension tool was built under, standing where this call does. */
+function standingSession(session: McpToolSession, context: OperationContext): McpToolSession {
+  if (context.checkout === session.context.checkout) {
+    return session;
+  }
+  return Object.freeze({ ...session, context: { ...session.context, checkout: context.checkout } });
 }
 
 async function callContributionTool(
@@ -455,11 +554,14 @@ async function callContributionTool(
   projected: ProjectedContribution,
   args: Record<string, unknown>,
   log: CallLogSource,
-  admitDrafts: DraftAdmission,
+  drafts: PackDrafts,
 ): Promise<CallToolResult> {
   const toolName = projected.tool.name;
   if (isOperationContribution(projected.entry)) {
-    return callContributedOperation(context, opened, projected, projected.entry, args, log, admitDrafts);
+    return callContributedOperation(context, opened, projected, projected.entry, args, log, drafts);
+  }
+  if (projected.entry.kind === "reader") {
+    return callReader(context, opened, projected, args, log);
   }
   const request = {
     contribution: projected.entry.kind,
@@ -508,12 +610,40 @@ async function callContributionTool(
   }
 }
 
-/** Any refusal but the boundary's own two names something the workspace could not answer with. */
-function reasonForEnvelopeRefusal(error: EnvelopeError): Reason {
-  return error.code === "invalid-input" || error.code === "invalid-output" ? error.code : "no-such-record";
+/** A reader answers in its own sentence, with its data as the structured content. */
+async function callReader(
+  context: OperationContext,
+  opened: Workspace,
+  projected: ProjectedContribution,
+  args: Record<string, unknown>,
+  log: CallLogSource,
+): Promise<CallToolResult> {
+  const { entry } = projected;
+  const request = { contribution: entry.kind, id: entry.id, version: entry.version, input: args };
+  try {
+    const inputValidation = validateAgainstSchema(entry.input as JsonSchema, args);
+    if (!inputValidation.ok) {
+      throw new OperationError({
+        reason: "invalid-input",
+        about: [projected.tool.name],
+        detail: inputValidation.errors,
+      });
+    }
+    const answer = await answerReader(opened, projected.moduleName, entry, args);
+    await logCall(log, context.workspace, request, { ok: true, output: answer, diagnostics: [] });
+    return {
+      content: [{ type: "text", text: answer.text }],
+      structuredContent: answer as unknown as Record<string, unknown>,
+    };
+  } catch (error) {
+    if (isKernelError(error)) {
+      await logCall(log, context.workspace, request, refusalToLogResponse(error));
+    }
+    throw error;
+  }
 }
 
-/** Hands the plan to `applyContributedOperation` whole, so the order of the gates is the kernel's
+/** Hands the call to `planAndApply` whole, so the order of the gates is the kernel's
  * and not this surface's to get right. */
 async function callContributedOperation(
   context: OperationContext,
@@ -522,10 +652,11 @@ async function callContributedOperation(
   entry: OperationContributionEntry,
   args: Record<string, unknown>,
   log: CallLogSource,
-  admitDrafts: DraftAdmission,
+  drafts: PackDrafts,
 ): Promise<CallToolResult> {
-  const { operationArgs, plan, expectHead } = splitEnvelopeFields(args);
-  const request = { contribution: entry.kind, id: entry.id, version: entry.version, input: operationArgs };
+  const { operationArgs: envelopeArgs, plan, expectHead } = splitEnvelopeFields(args);
+  const { readFrom, ...operationArgs } = envelopeArgs as { readFrom?: string[] } & Record<string, unknown>;
+  const request = { contribution: entry.kind, id: entry.id, version: entry.version, input: envelopeArgs };
   const callContext: OperationContext = {
     ...context,
     mode: plan ? "plan" : context.mode,
@@ -542,30 +673,27 @@ async function callContributedOperation(
         detail: inputValidation.errors,
       });
     }
-    const response = await invokeContribution(opened, projected.moduleName, entry, operationArgs);
-    if (!response.ok) {
-      envelopeRefusal = response.error;
-      throw new OperationError({
-        reason: reasonForEnvelopeRefusal(response.error),
-        about: [projected.tool.name],
-        detail: `${projected.tool.name} refused: ${JSON.stringify(response.error)}`,
-      });
-    }
-    const { id, version, effect, authority } = entry;
-    const applied = await applyContributedOperation(
-      response.output as OperationPlan,
-      { id, version, effect, authority },
+    const { applied, diagnostics } = await planAndApply(
       opened,
       callContext,
-      admitDrafts,
+      { moduleName: projected.moduleName, entry },
+      operationArgs,
+      readFrom,
+      drafts,
+      {
+        as: projected.tool.name,
+        seen: (refused: EnvelopeError) => {
+          envelopeRefusal = refused;
+        },
+      },
     );
     await logCall(log, context.workspace, request, {
       ok: true,
       output: applied,
-      diagnostics: response.diagnostics,
+      diagnostics,
     });
     return {
-      content: [{ type: "text", text: new TextDecoder().decode(canonicalBytes(applied)) }],
+      content: [{ type: "text", text: renderContributedText(applied) }],
       structuredContent: applied as unknown as Record<string, unknown>,
     };
   } catch (error) {
@@ -597,7 +725,7 @@ async function callOperation(
     });
     await logCall(log, context.workspace, request, { ok: true, output, diagnostics: [] });
     return {
-      content: [{ type: "text", text: new TextDecoder().decode(canonicalBytes(output)) }],
+      content: [{ type: "text", text: descriptor.renderText(output) }],
       structuredContent: output as Record<string, unknown>,
     };
   } catch (error) {
@@ -616,12 +744,32 @@ export function callTool(
   toolName: string,
   args: Record<string, unknown>,
   log: CallLogSource = async () => undefined,
-  tools: SessionTools<ToolTarget> = distributionTools(distribution, context, undefined),
+  tools: SessionTools<ToolTarget> = distributionTools(distribution, undefined),
 ): Promise<CallToolResult> {
   return closingWorkspaces(async () => {
     const found = () => targetNamed(tools, distribution, context, toolName);
     const target = await resolveTarget(found, context, toolName, args, log);
-    return callTarget(target, distribution, context, args, log);
+    const key = "descriptor" in target ? operationKey(target.descriptor) : undefined;
+    const started =
+      target.kind === "operation" && key !== undefined && tools.startsWorkspace.has(key)
+        ? await startWorkspaceFor(distribution, key, context.workspace, {
+            ...context,
+            mode: args["plan"] === true ? "plan" : context.mode,
+          })
+        : undefined;
+    const notices: string[] = [];
+    const noticing: OperationContext = {
+      ...context,
+      reportNotice: async (notice) => {
+        await context.reportNotice?.(notice);
+        notices.push(notice);
+      },
+    };
+    const result = await callTarget(target, distribution, noticing, args, log);
+    const content = [...result.content, ...notices.map((notice) => ({ type: "text" as const, text: notice }))];
+    return started === undefined
+      ? { ...result, content }
+      : { ...result, content: [{ type: "text", text: started }, ...content] };
   });
 }
 
@@ -633,12 +781,7 @@ function changesWhatAManifestProjects(events: readonly Event[]): boolean {
 /** The scope's ref is read before any fold is opened, since opening would make an empty fold of a
  * dropped name. */
 async function scopeHoldsRef(context: OperationContext): Promise<boolean> {
-  const store = new Store({
-    ctx: { gitDir: join(context.workspace, MUSAI_DIR) },
-    scope: context.scope,
-    now: context.now,
-  });
-  return (await store.tip()) !== null;
+  return (await storageOf(context).scope({ scope: context.scope, now: context.now }).tip()) !== null;
 }
 
 function droppedScopeRefusal(context: OperationContext): OperationError {
@@ -667,7 +810,7 @@ export async function checkForListChanges(
   try {
     read = await eventsSince(opened, cursor);
   } catch (error) {
-    // A seal can take the cursor's commit out of a cleared fold, and what it lists with it.
+    // A rewritten history can take the cursor's commit out of the fold, and what it listed with it.
     if (!isKernelError(error) || error.reason !== "stale") {
       throw error;
     }
@@ -679,15 +822,20 @@ export async function checkForListChanges(
     if (mountsResources) {
       await server.sendResourceListChanged();
     }
-    await server.sendPromptListChanged();
   }
   return read.cursor;
 }
 
 /** Channel `model`, since a relayed answer is the delegate's. A client names itself, so its
- * handshake name never stands for a principal. */
-function plainCallContext(context: OperationContext): OperationContext {
-  return { ...context, via: "model", ...principalNameFromEnvironment() };
+ * handshake name never stands for a principal, only for the harness of the session it acts in. */
+function plainCallContext(context: OperationContext, session: AttestingSession): OperationContext {
+  return { ...context, via: "model", session, ...principalNameFromEnvironment() };
+}
+
+/** The session the harness names, else this server's launch under the client's handshake name:
+ * a client launches one server per session. */
+function sessionOf(server: Server, launch: string): AttestingSession {
+  return sessionFromEnvironment() ?? { harness: server.getClientVersion()?.name || "mcp", id: launch };
 }
 
 /** Holds no reference a cast could reach the server or its handshake through. */
@@ -726,12 +874,46 @@ async function holdsLogOf(state: SessionLogState): Promise<boolean> {
   );
 }
 
+export interface McpServerOptions {
+  readonly lab: boolean;
+  /** Each answer carries its JSON as structured content, and each tool its output schema. */
+  readonly json?: boolean;
+}
+
+/** What a model reads: a client that finds structured content shows the model that JSON in place
+ * of the sentences, so only a client launching the server with `--json` is sent it. */
+function asOptioned(result: CallToolResult, json: boolean): CallToolResult {
+  if (json || result.structuredContent === undefined) {
+    return result;
+  }
+  const { structuredContent: _, ...text } = result;
+  return text;
+}
+
+function toolAsOptioned(tool: Tool, json: boolean): Tool {
+  if (json || tool.outputSchema === undefined) {
+    return tool;
+  }
+  const { outputSchema: _, ...described } = tool;
+  return described;
+}
+
+function withMeta(tool: Tool, meta: Readonly<Record<string, unknown>> | undefined): Tool {
+  return meta === undefined ? tool : { ...tool, _meta: { ...tool._meta, ...meta } };
+}
+
+/** The first `file:` root a client offers, the directory its session works in. */
+function firstFileRoot(roots: readonly Root[]): string | undefined {
+  const root = roots.find(({ uri }) => uri.startsWith("file:"));
+  return root === undefined ? undefined : fileURLToPath(root.uri);
+}
+
 /** Built on the SDK's low-level `Server`, not `McpServer`, so tool schemas stay the registry's JSON
  * Schema rather than a hand-kept Zod copy. */
 export function createMcpServer(
   distribution: McpDistribution,
   given: OperationContext,
-  options: { readonly lab: boolean },
+  options: McpServerOptions,
 ): Server {
   let current = freshLogState();
   // What each request began under, read by every entry it writes; an entry outside one is dropped.
@@ -758,6 +940,8 @@ export function createMcpServer(
 
   const context: OperationContext = {
     ...given,
+    store: given.store ?? distribution.store,
+    core: distribution.core,
     reportRefusal: async (refusal) => {
       await given.reportRefusal?.(refusal);
       const logged = requestState.getStore()?.foldRefusals;
@@ -784,12 +968,57 @@ export function createMcpServer(
   };
   const extensions = sessionExtensions(distribution.extensions?.mcp?.tools ?? []);
   const resources = distribution.extensions?.mcp?.resources;
+  const instructions = distribution.extensions?.mcp?.instructions;
+  const toolMeta = distribution.extensions?.mcp?.toolMeta ?? {};
   const server = new Server(
     { name: distribution.name, version: distribution.version },
-    { capabilities: { tools: {}, ...(resources === undefined ? {} : { resources: {} }), prompts: {} } },
+    {
+      capabilities: {
+        tools: { listChanged: true },
+        ...(resources === undefined ? {} : { resources: { listChanged: true } }),
+      },
+      ...(instructions === undefined ? {} : { instructions }),
+    },
   );
+  const launch = randomBytes(8).toString("hex");
+  let roots: Promise<string | undefined> | undefined;
+  server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    roots = undefined;
+  });
+  /** A failed listing is not kept, so the next call asks again. */
+  async function standingDirectory(): Promise<string | undefined> {
+    if (server.getClientCapabilities()?.roots === undefined) {
+      return given.checkout;
+    }
+    roots ??= server
+      .listRoots()
+      .then((listed) => firstFileRoot(listed.roots))
+      .catch(() => {
+        roots = undefined;
+        return undefined;
+      });
+    return (await roots) ?? given.checkout;
+  }
+  /** A relative `directory` stands under the one the call would stand in without it. */
+  async function callerDirectory(directory: unknown): Promise<string | undefined> {
+    const standing = await standingDirectory();
+    if (directory === undefined) {
+      return standing;
+    }
+    if (typeof directory !== "string" || directory === "") {
+      throw new OperationError({
+        reason: "invalid-input",
+        about: [DIRECTORY_FIELD],
+        detail: `refusing ${DIRECTORY_FIELD}: it names the directory a call stands in, as a path`,
+      });
+    }
+    return resolve(standing ?? given.workspace, directory);
+  }
   const resourceSession: McpResourceSession = Object.freeze({ distribution, context });
-  const toolSession: McpToolSession = Object.freeze({ ...resourceSession, server: extensionServerOf(server) });
+  const toolSession: McpToolSession = Object.freeze({
+    ...resourceSession,
+    server: extensionServerOf(server),
+  });
   async function logCollision(collision: ToolNameCollision, refusal: OperationError): Promise<void> {
     const logged = requestState.getStore()?.collisions;
     const key = JSON.stringify([collision.name, ...collision.claimants]);
@@ -800,7 +1029,7 @@ export function createMcpServer(
     await logCall(requestLog, context.workspace, request, refusalToLogResponse(refusal));
     logged.add(key);
   }
-  const tools = sessionTools(distribution, context, options.lab, extensions, toolSession, logCollision);
+  const tools = sessionTools(distribution, options, extensions, toolSession, logCollision);
 
   // Unset until the first check, which reads from the start, so a fresh session notifies once.
   let cursor: string | undefined;
@@ -840,7 +1069,7 @@ export function createMcpServer(
     }
   }
 
-  const makers = [...workspaceMakers(tools.operations).keys()];
+  const makers = [...workspaceMakers(tools).keys()];
   const guardRead: ReadGuard = (read) =>
     asRequest(async (stands) => {
       if (!stands) {
@@ -884,14 +1113,17 @@ export function createMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, () =>
     closingWorkspaces(() =>
-      refusalCrossingAsRpcError(() =>
+      refusalCrossingAsRpcError(options.json === true, () =>
         asRequest(async (stands) => {
           if (stands) {
             await refuseIfDropped();
           }
           await checkListChanges();
           await logWithheldTools();
-          return { tools: listedTools(await allTargets(tools, distribution, context)) };
+          const listed = listedTools(await allTargets(tools, distribution, context));
+          return {
+            tools: listed.map((tool) => withMeta(toolAsOptioned(tool, options.json === true), toolMeta[tool.name])),
+          };
         }),
       ),
     ),
@@ -914,26 +1146,55 @@ export function createMcpServer(
           unresolvedCallRequest(request.params.name, args),
           refusalToLogResponse(error),
         );
-        return refusalResult(error);
+        return refusalResult(error, options.json === true);
       }
       // A refusal from the list-change check concerns the session, so it stays a JSON-RPC error.
-      await checkListChanges();
+      await refusalCrossingAsRpcError(options.json === true, checkListChanges);
+      const { [DIRECTORY_FIELD]: directory, ...called } = args;
       try {
-        return await callTool(distribution, plainCallContext(context), request.params.name, args, requestLog, tools);
+        const checkout = await callerDirectory(directory);
+        const standing = {
+          ...plainCallContext(context, sessionOf(server, launch)),
+          ...(checkout === undefined ? {} : { checkout }),
+        };
+        try {
+          return asOptioned(
+            await callTool(distribution, standing, request.params.name, called, requestLog, tools),
+            options.json === true,
+          );
+        } finally {
+          // A call that made the workspace lists the rest of the tools, even when it then refused.
+          if (!stands) {
+            await checkListChanges();
+          }
+        }
       } catch (error) {
         // MCP gives a failed call a result of its own; a throw that is no refusal is a defect.
         if (isKernelError(error)) {
-          return refusalResult(error);
+          return refusalResult(error, options.json === true);
         }
         throw error;
       }
     }),
   );
 
-  if (resources !== undefined) {
-    registerResourceHandlers(server, resources, resourceSession, guardRead);
+  /** The context a resource read or a prompt stands in, as a tool call without `directory` does. */
+  async function standingContext(): Promise<OperationContext> {
+    const checkout = await standingDirectory();
+    return checkout === undefined || checkout === context.checkout ? context : { ...context, checkout };
   }
-  registerPromptHandlers(server, context, guardRead);
+  if (resources !== undefined) {
+    registerResourceHandlers(
+      server,
+      resources,
+      async () => {
+        const standing = await standingContext();
+        return standing === context ? resourceSession : Object.freeze({ ...resourceSession, context: standing });
+      },
+      guardRead,
+      options.json === true,
+    );
+  }
 
   return server;
 }
@@ -947,19 +1208,18 @@ export async function serveStdio(server: Server): Promise<void> {
 const SERVER_FLAGS: ReadonlyMap<string, boolean> = new Map([
   ["--workspace", true],
   ["--scope", true],
-  ["--clearance", true],
   ["--lab", false],
+  ["--json", false],
 ]);
 
-/** A flag deciding what a station sees must never fail open on its spelling, so an argument this
- * server does not read stops the launch. */
+/** An argument this server does not read stops the launch, so a misspelt flag never fails open. */
 function refuseUnreadArguments(args: readonly string[]): void {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const takesValue = SERVER_FLAGS.get(arg);
     if (takesValue === true) {
       index += 1;
-    } else if (takesValue === undefined && !arg.startsWith("--clearance=")) {
+    } else if (takesValue === undefined) {
       throw new OperationError({
         reason: "invalid-input",
         about: [arg],
@@ -969,59 +1229,29 @@ function refuseUnreadArguments(args: readonly string[]): void {
   }
 }
 
-/** The CLI reads its clearance from `MUSAI_CLEARANCE`; a launcher setting it for this server
- * would otherwise serve every record. */
-function refuseClearanceFromEnvironment(clearance: string | undefined): void {
-  if (clearance === undefined && process.env["MUSAI_CLEARANCE"] !== undefined) {
-    throw new OperationError({
-      reason: "invalid-input",
-      about: ["MUSAI_CLEARANCE"],
-      detail:
-        "MUSAI_CLEARANCE is set, and this server reads its clearance from --clearance alone: pass --clearance <audience>, or unset it to serve every record",
-    });
-  }
-}
-
-function flagValue(args: readonly string[], name: string, fallback: string): string {
+function flagValue(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
-  return index === -1 || index === args.length - 1 ? fallback : args[index + 1]!;
-}
-
-/** Every spelling of `--clearance`, its value or `""` where it has none, so a clearance spelled any
- * way is read and none is dropped. */
-function clearanceFlag(args: readonly string[]): string | undefined {
-  const given = args.flatMap((arg, index) => {
-    if (arg === "--clearance") {
-      return [args[index + 1] ?? ""];
-    }
-    return arg.startsWith("--clearance=") ? [arg.slice("--clearance=".length)] : [];
-  });
-  if (given.length > 1) {
-    throw new OperationError({
-      reason: "invalid-input",
-      about: ["--clearance"],
-      detail: `--clearance is given ${given.length} times: name the one audience this server is cleared to`,
-    });
-  }
-  return given[0];
+  return index === -1 || index === args.length - 1 ? undefined : args[index + 1]!;
 }
 
 /** `args` are the arguments after the script's own path. */
 export async function runMcpServer(distribution: McpDistribution, args: readonly string[]): Promise<void> {
-  const workspace = flagValue(args, "--workspace", process.cwd());
-  const scope = flagValue(args, "--scope", "default");
+  const workspace = await locateWorkspace(flagValue(args, "--workspace"), process.cwd());
+  const scope = flagValue(args, "--scope") ?? "default";
 
-  // A refused argument, MUSAI_NOW or clearance exits before serving; exitCode lets stderr drain.
+  // A refused argument, clock or module host exits before serving; stderr drains.
   let context: OperationContext | undefined;
   try {
     refuseUnreadArguments(args);
-    const named = clearanceFlag(args);
-    refuseClearanceFromEnvironment(named);
-    const clearance = clearanceNamedBy("--clearance", named);
-    context = { workspace, scope, now: clockFromEnvironment(), clearance };
-    if (context.clearance !== undefined) {
-      (await openWorkspace(context)).close();
-    }
+    const namedBy = workspaceNaming(flagValue(args, "--workspace"));
+    context = {
+      workspace,
+      ...(namedBy === undefined ? {} : { workspaceNamedBy: namedBy }),
+      checkout: process.cwd(),
+      scope,
+      now: clockFromEnvironment(),
+      core: distribution.core,
+    };
   } catch (error) {
     if (!isKernelError(error)) {
       throw error;
@@ -1031,6 +1261,9 @@ export async function runMcpServer(distribution: McpDistribution, args: readonly
     return;
   }
 
-  const server = createMcpServer(distribution, context, { lab: args.includes("--lab") });
+  const server = createMcpServer(distribution, context, {
+    lab: args.includes("--lab"),
+    json: args.includes("--json"),
+  });
   await serveStdio(server);
 }

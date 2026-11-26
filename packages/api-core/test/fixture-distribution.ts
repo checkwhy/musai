@@ -2,7 +2,14 @@ import { join } from "node:path";
 import type { OperationPlan } from "@musai/modules";
 import { type ClaimTypeDeclaration, DEPRECATED_REASONS, KernelError, timestamp, versionString } from "@musai/records";
 import { type GitContext, LOCAL_DIR, MUSAI_DIR, Store } from "@musai/store";
-import { fixedClock, fixtureRunRecord, makeFixtureRepo, writeTrustFile } from "@musai/test-support";
+import {
+  FIXTURE_CORE,
+  fixedClock,
+  fixtureRunRecord,
+  makeFixtureRepo,
+  type TestKey,
+  writeTrustFile,
+} from "@musai/test-support";
 import { writeSignerConfig } from "@musai/trust";
 import { expect, onTestFinished } from "vitest";
 import type { OperationContext } from "../src/context.js";
@@ -212,6 +219,7 @@ export function fixtureDistribution(extra: readonly OperationDescriptor[] = []):
     version: "1.0.0",
     registry: buildRegistry([...FIXTURE_OPERATIONS, ...extra], DEPRECATED_REASONS),
     admitDrafts: async () => {},
+    core: FIXTURE_CORE,
   };
 }
 
@@ -222,9 +230,11 @@ function gitContextOf(dir: string): GitContext {
 export interface FixtureWorkspaceOptions {
   /** Each seeded as a data-only module under its type's namespace. */
   readonly claimTypes?: readonly ClaimTypeDeclaration[];
-  /** Absent, the empty trust files grant every action to everyone. */
+  /** Each replaces its trust file whole; absent, the workspace's own key alone is listed, owner. */
   readonly roles?: string;
   readonly allowedSigners?: string;
+  /** The trust branch's `config.json`. */
+  readonly config?: string;
   /** The key this machine signs with in the workspace, as `init --key` configures it. */
   readonly signingKey?: string;
 }
@@ -232,6 +242,8 @@ export interface FixtureWorkspaceOptions {
 export interface FixtureWorkspace {
   readonly dir: string;
   readonly scope: string;
+  /** The workspace's own key, which a call relayed through a model or a process signs with. */
+  readonly key: TestKey;
   /** A performing context with `overrides` laid over it. */
   context(overrides?: Partial<OperationContext>): OperationContext;
   /** Knows no claim type beyond the kernel's own. */
@@ -254,13 +266,17 @@ export async function fixtureWorkspace(options: FixtureWorkspaceOptions = {}): P
   if (options.allowedSigners !== undefined) {
     await writeTrustFile(repo.ctx, "allowed-signers", options.allowedSigners);
   }
+  if (options.config !== undefined) {
+    await writeTrustFile(repo.ctx, "config.json", options.config);
+  }
   if (options.signingKey !== undefined) {
     await writeSignerConfig(join(dir, MUSAI_DIR, LOCAL_DIR), { keyPath: options.signingKey });
   }
   return {
     dir,
     scope,
-    context: (overrides = {}) => ({ workspace: dir, scope, now: FIXTURE_CLOCK, ...overrides }),
+    key: repo.key,
+    context: (overrides = {}) => ({ workspace: dir, scope, now: FIXTURE_CLOCK, core: FIXTURE_CORE, ...overrides }),
     store,
     head: () => store().tip(),
     keep: repo.keep,

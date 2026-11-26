@@ -1,20 +1,8 @@
-import { join } from "node:path";
 import type { OperationDescriptor } from "@musai/api-core";
-import { OperationError, openWorkspace } from "@musai/api-core";
-import type { buildModule, Mismatch, TemplateReference, TestReport } from "@musai/devkit";
-import { exitCodeForClass, isKernelError, versionString } from "@musai/records";
-import { commandLine } from "@musai/run";
-import { MUSAI_DIR, Store } from "@musai/store";
-import { defaultPluginDir, syncSkills } from "../plugin/sync.js";
-
-/** Parses `<module>/<contribution>` on the first slash, so a slashed contribution round-trips. */
-export function parseTemplateReference(value: string): TemplateReference {
-  const slash = value.indexOf("/");
-  if (slash === -1) {
-    throw new Error(`a template reference must be spelled <module>/<contribution>, got ${value}`);
-  }
-  return { module: value.slice(0, slash), contribution: value.slice(slash + 1) };
-}
+import { attestOwn, installRemedy, OperationError, openWorkspace, scopeStoreOf, signerFor } from "@musai/api-core";
+import type { buildModule, Mismatch, TestReport } from "@musai/devkit";
+import { ANY_SCOPE, exitCodeForClass, versionString } from "@musai/records";
+import { may } from "@musai/trust";
 
 const MISMATCH_IDENTITY = {
   module: { type: "string" },
@@ -79,71 +67,11 @@ const TEST_REPORT_SCHEMA = {
   },
 } as const;
 
-export interface ModuleNewInput {
-  readonly dir: string;
-  readonly template?: string;
-}
-
-export interface ModuleNewOutput {
-  readonly targetDir: string;
-  readonly created: boolean;
-  readonly testReport: TestReport | null;
-}
-
-/** `module.new@1`: scaffolds a complete module, built and tested on the spot. */
-export const moduleNew: OperationDescriptor<ModuleNewInput, ModuleNewOutput> = {
-  id: "module.new",
-  version: versionString("1"),
-  input: {
-    type: "object",
-    additionalProperties: false,
-    required: ["dir"],
-    properties: {
-      dir: { type: "string" },
-      template: { type: "string" },
-    },
-  },
-  output: {
-    type: "object",
-    additionalProperties: false,
-    required: ["targetDir", "created", "testReport"],
-    properties: {
-      targetDir: { type: "string" },
-      created: { type: "boolean" },
-      testReport: { oneOf: [{ type: "null" }, TEST_REPORT_SCHEMA] },
-    },
-  },
-  effect: "performs",
-  authority: null,
-  plans: false,
-  reasons: ["head-moved", "invalid-input"],
-  documentation:
-    "Scaffolds a complete module: writes its source, builds and tests it apart from any workspace, and names the build that installs it.",
-  paths: ["dir"],
-  cli: {
-    verb: "new",
-    positional: ["dir"],
-    flags: ["template"],
-    describe: "scaffold a complete module, built and tested apart from this workspace; module build installs it",
-    group: "module",
-  },
-  renderText: (output) =>
-    [
-      output.targetDir,
-      output.created ? "scaffolded, built and tested" : "already scaffolded by an earlier run",
-      `install it in this workspace: ${commandLine(["musai", "lab", "module", "build", output.targetDir])}`,
-    ].join("\n"),
-  exitCode: (output) => (output.testReport !== null && !output.testReport.ok ? exitCodeForClass("unheld") : 0),
-  async handler(input, context) {
-    const template = input.template === undefined ? undefined : parseTemplateReference(input.template);
-    const { scaffoldModule } = await import("@musai/devkit");
-    return scaffoldModule(input.dir, { template, now: context.now });
-  },
-};
-
 export interface ModuleBuildInput {
   readonly dir: string;
   readonly sourceGitDir?: string;
+  /** The private key the install is attested under, where the call names one. */
+  readonly key?: string;
 }
 
 export interface ModuleBuildOutput {
@@ -162,6 +90,7 @@ export const moduleBuild: OperationDescriptor<ModuleBuildInput, ModuleBuildOutpu
     properties: {
       dir: { type: "string" },
       sourceGitDir: { type: "string" },
+      key: { type: "string" },
     },
   },
   output: {
@@ -179,23 +108,30 @@ export const moduleBuild: OperationDescriptor<ModuleBuildInput, ModuleBuildOutpu
   reasons: ["head-moved", "invalid-input", "workspace-incomplete"],
   documentation:
     "Builds a module's source and installs it in this workspace: its bundle, a manifest nobody wrote, and a receipt.",
-  paths: ["dir", "sourceGitDir"],
+  paths: ["dir", "sourceGitDir", "key"],
   cli: {
     verb: "build",
     positional: ["dir"],
-    flags: ["sourceGitDir"],
+    flags: ["sourceGitDir", "key"],
     describe: "build a module's source and install it in this workspace, with a manifest nobody wrote and a receipt",
     group: "module",
   },
   renderText: (output) => `${output.moduleRecordId}\n${output.bundleId}`,
   exitCode: () => 0,
   async handler(input, context) {
-    const gitDir = join(context.workspace, MUSAI_DIR);
-    const store = new Store({ ctx: { gitDir }, scope: context.scope, now: context.now });
-    // Opened before the build, reporting nothing: the open after it reports every refusal once.
-    const opened = await openWorkspace({ ...context, reportRefusal: undefined });
+    const store = scopeStoreOf(context);
+    const opened = await openWorkspace(context);
     let result: Awaited<ReturnType<typeof buildModule>>;
     try {
+      // Refused before anything lands: an install no installer signs would never count.
+      const signer = await signerFor(opened, context, input.key);
+      if (!may(opened.matrix, signer.principal, "install", ANY_SCOPE)) {
+        throw new OperationError({
+          reason: "not-authorised",
+          about: [signer.principal, "install"],
+          detail: `refusing to install ${input.dir}: ${signer.principal}, the key this call signs with, holds no install grant, so its install would not count; ${installRemedy(opened.matrix)}`,
+        });
+      }
       const { buildModule } = await import("@musai/devkit");
       result = await buildModule(input.dir, store, {
         blobs: opened.blobs,
@@ -203,24 +139,9 @@ export const moduleBuild: OperationDescriptor<ModuleBuildInput, ModuleBuildOutpu
         sourceGitDir: input.sourceGitDir,
         now: context.now,
       });
+      await attestOwn(opened, context, result.moduleRecordId, "made", input.key);
     } finally {
       opened.close();
-    }
-
-    // A build is the install path, so a module's skill reaches the plugin as its build lands.
-    try {
-      const built = await openWorkspace(context);
-      try {
-        await syncSkills(built, defaultPluginDir(context.workspace));
-      } finally {
-        built.close();
-      }
-    } catch (error) {
-      throw new OperationError({
-        reason: isKernelError(error) ? error.reason : "workspace-incomplete",
-        about: [result.moduleRecordId],
-        detail: `built and installed ${input.dir} as ${result.moduleRecordId}, but syncing its skills into the plugin failed, so run \`plugin sync\` once the cause is fixed: ${error instanceof Error ? error.message : String(error)}`,
-      });
     }
 
     return { moduleRecordId: result.moduleRecordId, bundleId: result.bundleId };

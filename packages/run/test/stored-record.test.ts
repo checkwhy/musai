@@ -131,12 +131,11 @@ describe("readStoredRecord admits exactly what the store would have written", ()
   });
 
   test("a v2 run's read-set reads at the current version with its id as key", () => {
-    const read = rawId(new TextEncoder().encode("a record a brief showed"));
+    const read = rawId(new TextEncoder().encode("a record the run read"));
     const hex = read.slice("sha256:".length);
     const bytes = canonicalBytes({
       ...RECEIPT,
       schemaVersion: 2,
-      runKind: "brief",
       observation: { ...RECEIPT.observation, reads: [{ digest: { sha256: hex } }] },
     });
 

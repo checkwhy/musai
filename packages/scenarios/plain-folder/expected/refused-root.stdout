@@ -1,0 +1,1 @@
+{"about":["/"],"code":"invocation","detail":"refusing to check: / is a filesystem root outside any git repository, too wide a folder for a claim to stand on; run it from the project's own folder, a git repository or not","reason":"invalid-input"}

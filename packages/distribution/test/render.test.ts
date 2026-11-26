@@ -1,15 +1,16 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type OperationContext, openWorkspace, runHandler } from "@musai/api-core";
-import { type CaseRecord, CURRENT_SCHEMA_VERSIONS, type RecordId, recordId, versionString } from "@musai/records";
+import { type OperationContext, runHandler } from "@musai/api-core";
+import { sentenceBindingLine, sentenceDigest } from "@musai/records";
 import { MUSAI_DIR, Store } from "@musai/store";
 import { type Checkout, fixedClock, makeCheckout } from "@musai/test-support";
 import { afterEach, describe, expect, onTestFinished, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { checkRun } from "../src/ops/check.js";
 import { renderMarkdown } from "../src/ops/render.js";
+import { claimWhy } from "../src/ops/why.js";
 import { workspaceInit } from "../src/ops/workspace.js";
-import { renderDossier } from "../src/view/render.js";
 
 const scope = "default";
 const now = fixedClock("2026-10-01T00:00:00.000Z");
@@ -28,15 +29,37 @@ async function checkedRepository(
 ): Promise<{ dir: string; context: OperationContext; claim: string }> {
   const checkout = await makeCheckout("hello");
   checkouts.push(checkout);
-  const context: OperationContext = { workspace: checkout.dir, scope, now, principalName: "operator" };
+  const context: OperationContext = {
+    core: MUSAI_CORE,
+    workspace: checkout.dir,
+    scope,
+    now,
+    principalName: "operator",
+  };
   await runHandler(workspaceInit, { workspace: checkout.dir }, context);
   const checked = await runHandler(checkRun, { statement, command: TRACKED_IS_HELLO }, context);
   return { dir: checkout.dir, context, claim: checked.claim };
 }
 
+/** A receipts section citing `claim` under `label`, bound to `sentence`. */
+function boundReceipts(label: string, claim: string, sentence: string): string {
+  return `\n## Receipts\n\n[^${label}]: ${claim}\n${sentenceBindingLine(label, sentenceDigest(sentence))}\n`;
+}
+
 async function runCount(workspace: string): Promise<number> {
   return (await new Store({ ctx: { gitDir: join(workspace, MUSAI_DIR) }, scope, now }).list("run")).length;
 }
+
+describe("why over a name holding a #", () => {
+  test("why reads a name holding a # as a claim, so a check's sentence holding a # names it", async () => {
+    const { context } = await checkedRepository("Fixes #42 on 6.4.1");
+
+    const why = await runHandler(claimWhy, { claim: "Fixes #42 on 6.4.1" }, context);
+
+    expect(why).toMatchObject({ label: "holds", statement: "Fixes #42 on 6.4.1" });
+    expect(why).not.toHaveProperty("footnote");
+  }, 120_000);
+});
 
 describe("render: what the receipts say, marked, never performed", () => {
   test("render marks a moved tree's claim stale without running it", async () => {
@@ -114,7 +137,7 @@ describe("render: what the receipts say, marked, never performed", () => {
     onTestFinished(() => rm(notes, { recursive: true, force: true }));
     const file = join(notes, "NOTES.md");
     const body = `The tracked file says hello.[^${label}] Nothing else is claimed.[^ffffffffffff]\n`;
-    const receipts = `\n## Receipts\n\n[^${label}]: ${claim}\n`;
+    const receipts = boundReceipts(label, claim, "The tracked file says hello. Nothing else is claimed.");
     await writeFile(file, body + receipts);
 
     const rendered = await runHandler(renderMarkdown, { file }, context);
@@ -131,41 +154,34 @@ describe("render: what the receipts say, marked, never performed", () => {
     const notes = await mkdtemp(join(tmpdir(), "musai-render-notes-"));
     onTestFinished(() => rm(notes, { recursive: true, force: true }));
     const file = join(notes, "NOTES.md");
-    const receipts = `\n## Receipts\n\n[^${label}]: ${claim}\n`;
+    const receipts = boundReceipts(label, claim, "A stray [^ opens here; the tracked file says hello.");
     await writeFile(file, `A stray [^ opens here; the tracked file says hello.[^${label}]\n${receipts}`);
 
     const rendered = await runHandler(renderMarkdown, { file }, context);
 
     expect(rendered.markdown).toBe(`A stray [^ opens here; the tracked file says hello.✓[^${label}]\n${receipts}`);
   }, 120_000);
-});
 
-describe("the dossier: each claim's verdict beside what decided it", () => {
-  test("a checked claim reads as its receipts say, with the command that decided it, running nothing", async () => {
-    const { dir, claim } = await checkedRepository("the tracked file says hello");
-    const caseRecord: CaseRecord = {
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "checked-case",
-      claims: [claim as RecordId],
-      preset: { module: "musai.core", contribution: "musai.core/bare", moduleRecord: recordId({ marker: "dossier" }) },
-      projectCommit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    };
-    const store = new Store({ ctx: { gitDir: join(dir, MUSAI_DIR) }, scope, now });
-    const [caseId] = await store.putMany([{ kind: "case", value: caseRecord }]);
-    const runs = await runCount(dir);
-    const opened = await openWorkspace({ workspace: dir, scope, now });
-    try {
-      const dossier = await renderDossier(opened, caseId!, caseRecord, []);
+  test("a footnote whose sentence was rewritten, or that no line binds, carries the unchecked mark in place of its claim's", async () => {
+    const { context, claim } = await checkedRepository("the tracked file says hello");
+    const label = claim.slice("sha256:".length, "sha256:".length + 12);
+    const notes = await mkdtemp(join(tmpdir(), "musai-render-notes-"));
+    onTestFinished(() => rm(notes, { recursive: true, force: true }));
+    const rewritten = join(notes, "REWRITTEN.md");
+    const unbound = join(notes, "UNBOUND.md");
+    const rewrittenReceipts = boundReceipts(label, claim, "The tracked file says hello.");
+    const unboundReceipts = `\n## Receipts\n\n[^${label}]: ${claim}\n`;
+    await writeFile(rewritten, `The tracked file says goodbye.[^${label}]\n${rewrittenReceipts}`);
+    await writeFile(unbound, `The tracked file says hello.[^${label}]\n${unboundReceipts}`);
 
-      expect(dossier).toMatch(/^- the tracked file says hello — holds · `node -e '.+'`$/m);
-      expect(await runCount(dir)).toBe(runs);
-    } finally {
-      opened.close();
-    }
+    const marked = [
+      await runHandler(renderMarkdown, { file: rewritten }, context),
+      await runHandler(renderMarkdown, { file: unbound }, context),
+    ];
+
+    expect(marked.map((rendered) => rendered.markdown)).toEqual([
+      `The tracked file says goodbye.◇[^${label}]\n${rewrittenReceipts}`,
+      `The tracked file says hello.◇[^${label}]\n${unboundReceipts}`,
+    ]);
   }, 120_000);
 });

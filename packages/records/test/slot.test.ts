@@ -8,35 +8,56 @@ import { type ClaimTypeDeclaration, claimTypesFrom, slotFor } from "../src/recor
 
 const REPRODUCES: ClaimTypeDeclaration = {
   type: "bugs.reproduces@1",
-  identityDimensions: ["repository", "issue"],
+  identityDimensions: ["project", "issue"],
 };
 
 describe("claimTypesFrom", () => {
   test("a declared type answers with the identity dimensions it was declared under", () => {
     const claimTypes = claimTypesFrom([REPRODUCES]);
-    expect(claimTypes.get("bugs.reproduces@1")?.identityDimensions).toEqual(["repository", "issue"]);
+    expect(claimTypes.get("bugs.reproduces@1")?.identityDimensions).toEqual(["project", "issue"]);
   });
 
   test("a claim type declaring no identity dimensions is refused, naming the type", () => {
     expect(() => claimTypesFrom([{ type: "bugs.reproduces@1", identityDimensions: [] }])).toThrow(/bugs\.reproduces@1/);
   });
+
+  test("a claim type declaring the repository as an identity dimension is refused, since the kernel adds it", () => {
+    const declaring = { type: "bugs.reproduces@1", identityDimensions: ["repository", "issue"] };
+
+    expect(() => claimTypesFrom([declaring])).toThrow(
+      expect.objectContaining({
+        reason: "declaration-conflict",
+        detail: expect.stringMatching(/bugs\.reproduces@1.*declares repository.*the kernel adds/),
+      }),
+    );
+  });
 });
 
 describe("slotFor", () => {
   test("two records differing only in a context dimension produce the same slot", () => {
-    const first = slotFor(REPRODUCES, { repository: "acme/widget", issue: "42", platform: "linux" });
-    const second = slotFor(REPRODUCES, { repository: "acme/widget", issue: "42", platform: "windows" });
+    const first = slotFor(REPRODUCES, { project: "acme/widget", issue: "42", platform: "linux" });
+    const second = slotFor(REPRODUCES, { project: "acme/widget", issue: "42", platform: "windows" });
     expect(first).toBe(second);
   });
 
   test("a difference in an identity dimension produces a different slot", () => {
-    const first = slotFor(REPRODUCES, { repository: "acme/widget", issue: "42" });
-    const second = slotFor(REPRODUCES, { repository: "acme/widget", issue: "43" });
+    const first = slotFor(REPRODUCES, { project: "acme/widget", issue: "42" });
+    const second = slotFor(REPRODUCES, { project: "acme/widget", issue: "43" });
     expect(first).not.toBe(second);
   });
 
+  test("a claim's repository separates its slot though its type declares no such dimension", () => {
+    const check: ClaimTypeDeclaration = { type: "musai.core/check@1", identityDimensions: ["statement"] };
+    const here = slotFor(check, { statement: "tests pass", repository: "git:aaaa" });
+    const there = slotFor(check, { statement: "tests pass", repository: "git:bbbb" });
+    const nowhere = slotFor(check, { statement: "tests pass" });
+
+    expect(new Set([here, there, nowhere]).size).toBe(3);
+    expect(slotFor(check, { statement: "tests pass", repository: "git:aaaa", platform: "linux" })).toBe(here);
+  });
+
   test("the slot is a sha256 record id minted through the kernel canonicalizer", () => {
-    const slot = slotFor(REPRODUCES, { repository: "acme/widget", issue: "42" });
+    const slot = slotFor(REPRODUCES, { project: "acme/widget", issue: "42" });
     expect(slot).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
@@ -54,9 +75,9 @@ describe("slotFor", () => {
         `import { slotFor } from ${JSON.stringify(claimTypesModulePath)};`,
         "const declaration = {",
         '  type: "bugs.reproduces@1",',
-        '  identityDimensions: ["repository", "issue"],',
+        '  identityDimensions: ["project", "issue"],',
         "};",
-        'process.stdout.write(slotFor(declaration, { repository: "acme/widget", issue: "42" }));',
+        'process.stdout.write(slotFor(declaration, { project: "acme/widget", issue: "42" }));',
       ].join("\n"),
     );
 

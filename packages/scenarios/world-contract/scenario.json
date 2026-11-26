@@ -1,0 +1,360 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "storm",
+      "args": ["musai.world", "moment", "--name", "storm", "--on", "1911-10-03T22:00", "--world", "marsh"]
+    },
+    {
+      "id": "wake",
+      "args": ["musai.world", "moment", "--name", "wake", "--after", "storm", "--gap", "10h", "--world", "marsh"]
+    },
+    {
+      "id": "inquest",
+      "args": ["musai.world", "moment", "--name", "inquest", "--after", "wake", "--gap", "2h", "--world", "marsh"]
+    },
+    {
+      "id": "ride",
+      "args": ["musai.world", "moment", "--name", "ride", "--after", "inquest", "--gap", "3h", "--world", "marsh"]
+    },
+    {
+      "id": "confession",
+      "args": ["musai.world", "moment", "--name", "confession", "--after", "ride", "--gap", "1d", "--world", "marsh"]
+    },
+    {
+      "id": "moves",
+      "args": ["musai.world", "predicate", "--name", "in", "--kind", "moves", "--world", "marsh"]
+    },
+    {
+      "id": "roads",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "roads",
+        "--form",
+        "travel",
+        "--predicate",
+        "in",
+        "--routes",
+        "{\"from\": \"Saltmarsh\", \"to\": \"Greyhithe\", \"takes\": \"6h\"}",
+        "--routes",
+        "{\"from\": \"Greyhithe\", \"to\": \"Ferrow\", \"takes\": \"1d\"}",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "wren-saltmarsh",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "wren",
+        "--predicate",
+        "in",
+        "--value",
+        "Saltmarsh",
+        "--at",
+        "storm",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "teodor-owes",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "teodor",
+        "--predicate",
+        "owes",
+        "--value",
+        "forty crowns to the mill",
+        "--at",
+        "storm",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "ledger-burned",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "ledger",
+        "--predicate",
+        "state",
+        "--value",
+        "burned",
+        "--at",
+        "storm",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "setup-owes",
+      "args": [
+        "musai.world",
+        "setup",
+        "--subject",
+        "teodor",
+        "--predicate",
+        "owes",
+        "--at",
+        "storm",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "cause-burned",
+      "args": [
+        "musai.world",
+        "cause",
+        "--subject",
+        "ledger",
+        "--predicate",
+        "state",
+        "--value",
+        "burned",
+        "--at",
+        "storm",
+        "--because",
+        "teodor/owes",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "wren-learns",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "wren",
+        "--subject",
+        "teodor",
+        "--predicate",
+        "owes",
+        "--at",
+        "storm",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "oswin-learns",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "oswin",
+        "--subject",
+        "ledger",
+        "--predicate",
+        "state",
+        "--at",
+        "wake",
+        "--from",
+        "wren",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "coroner-learns",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "coroner",
+        "--subject",
+        "ledger",
+        "--predicate",
+        "state",
+        "--at",
+        "confession",
+        "--from",
+        "oswin",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "plan-wake",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "the-wake",
+        "--at",
+        "wake",
+        "--order",
+        "1",
+        "--before",
+        "wren/in=Saltmarsh",
+        "--after",
+        "oswin:ledger/state=burned",
+        "--after",
+        "wren/in=Greyhithe",
+        "--keeps",
+        "teodor/owes",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "plan-inquest",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "inquest",
+        "--at",
+        "inquest",
+        "--order",
+        "2",
+        "--before",
+        "wren/in=Saltmarsh",
+        "--relies",
+        "coroner:ledger/state=burned",
+        "--keeps",
+        "wren:teodor/owes",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "plan-ride",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "ride-north",
+        "--at",
+        "ride",
+        "--order",
+        "3",
+        "--before",
+        "wren/in=Ferrow",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "plan-confession",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "confession",
+        "--at",
+        "confession",
+        "--order",
+        "4",
+        "--after",
+        "ledger/state=burned",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "contract-wake",
+      "args": ["musai.world", "contract", "--scene", "the-wake", "--world", "marsh"]
+    },
+    {
+      "id": "contract-inquest",
+      "args": ["musai.world", "contract", "--scene", "inquest", "--world", "marsh"]
+    },
+    {
+      "id": "outline",
+      "args": ["musai.world", "contract", "--world", "marsh"]
+    },
+    {
+      "id": "brief-wake",
+      "args": ["musai.world", "brief", "--scene", "the-wake", "--world", "marsh"]
+    },
+    {
+      "id": "check-wake",
+      "args": [
+        "musai.world",
+        "check",
+        "--scene",
+        "the-wake",
+        "--text",
+        "Wren rode out to Greyhithe at dawn. Teodor owed the mill forty crowns, and everyone knew it.",
+        "--states",
+        "{\"sentence\": \"Wren rode out to Greyhithe at dawn.\", \"subject\": \"wren\", \"predicate\": \"in\", \"value\": \"Greyhithe\"}",
+        "--states",
+        "{\"sentence\": \"Teodor owed the mill forty crowns, and everyone knew it.\", \"subject\": \"teodor\", \"predicate\": \"owes\", \"value\": \"forty crowns to the mill\"}",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "no-contract",
+      "args": ["musai.world", "contract", "--scene", "the-wake-unplanned", "--world", "marsh"],
+      "exit": 2
+    },
+    {
+      "id": "bad-term",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "bad",
+        "--at",
+        "wake",
+        "--before",
+        "wren in Saltmarsh",
+        "--world",
+        "marsh"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "plan-owes",
+      "args": [
+        "musai.world",
+        "scene",
+        "--name",
+        "debt",
+        "--at",
+        "storm",
+        "--order",
+        "0",
+        "--after",
+        "teodor/owes",
+        "--world",
+        "marsh"
+      ]
+    },
+    {
+      "id": "outline-planted",
+      "args": ["musai.world", "contract", "--world", "marsh"]
+    },
+    {
+      "id": "outline-mcp",
+      "mcp": {
+        "tool": "musai_world_contract",
+        "arguments": {
+          "world": "marsh"
+        }
+      }
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

@@ -1,16 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DerivationJson } from "@musai/api-core";
 import { type OperationContext, runHandler } from "@musai/api-core";
-import type { DerivationJson } from "@musai/evaluate";
 import { timestamp } from "@musai/records";
 import { fixedClock, generateTestKey, type TestKey } from "@musai/test-support";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { briefRender } from "../src/ops/brief.js";
-import { caseBook } from "../src/ops/case.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { rulingMake } from "../src/ops/ruling.js";
 import { claimWhy } from "../src/ops/why.js";
 import { workspaceInit } from "../src/ops/workspace.js";
+import { checkedClaim } from "./checked-claim.js";
 
 const now = fixedClock(timestamp("2026-09-29T00:00:00.000Z"));
 
@@ -33,12 +33,17 @@ describe("why names a signer by the alias allowed-signers lists beside its key",
   });
 
   test("a ruling made with the registered key reads as its alias beside the key, which the record alone names", async () => {
-    const context: OperationContext = { workspace, scope: "default", now, via: "tty", principalName: "operator" };
+    const context: OperationContext = {
+      core: MUSAI_CORE,
+      workspace,
+      scope: "default",
+      now,
+      via: "tty",
+      principalName: "operator",
+    };
     await runHandler(workspaceInit, { workspace, key: key.keyPath }, context);
-    const booked = await runHandler(caseBook, { slug: "signed", about: ["https://example.test/signed"] }, context);
-    const claim = booked.minted.find((item) => item.kind === "claim")!.id;
-    const { brief } = await runHandler(briefRender, { claim }, context);
-    const ruled = await runHandler(rulingMake, { claim, verdict: "holds", reason: "the key decides", brief }, context);
+    const claim = await checkedClaim(context, "the signed claim holds");
+    const ruled = await runHandler(rulingMake, { claim, verdict: "holds", reason: "the key decides" }, context);
 
     const attestation = ruled.minted.find((item) => item.kind === "attestation")!.record as { principal: string };
     expect(attestation.principal).toBe(key.principal);
@@ -51,6 +56,7 @@ describe("why names a signer by the alias allowed-signers lists beside its key",
     const elsewhere = await mkdtemp(join(tmpdir(), "musai-why-signer-"));
     try {
       const context: OperationContext = {
+        core: MUSAI_CORE,
         workspace: elsewhere,
         scope: "default",
         now,
@@ -58,15 +64,9 @@ describe("why names a signer by the alias allowed-signers lists beside its key",
         principalName: "operator",
       };
       await runHandler(workspaceInit, { workspace: elsewhere, key: key.keyPath }, context);
-      const booked = await runHandler(
-        caseBook,
-        { slug: "contested", about: ["https://example.test/contested"] },
-        context,
-      );
-      const claim = booked.minted.find((item) => item.kind === "claim")!.id;
+      const claim = await checkedClaim(context, "the contested claim holds");
       for (const verdict of ["holds", "fails"] as const) {
-        const { brief } = await runHandler(briefRender, { claim }, context);
-        await runHandler(rulingMake, { claim, verdict, reason: `the key says ${verdict}`, brief }, context);
+        await runHandler(rulingMake, { claim, verdict, reason: `the key says ${verdict}` }, context);
       }
 
       const why = await runHandler(claimWhy, { claim, full: true }, context);

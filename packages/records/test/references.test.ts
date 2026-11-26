@@ -16,22 +16,6 @@ describe("the references a stored record makes", () => {
     expect(refs.blobs).toEqual([]);
   });
 
-  it("cites an artifact's case and every record its receipts section defines an anchor as", () => {
-    const content = [
-      "The crash reproduces.[^946cb831732c]",
-      "",
-      "## Receipts",
-      "",
-      `[^946cb831732c]: ${id("6")}`,
-      "[^aaaaaaaaaaaa]: not an id",
-    ].join("\n");
-    const refs = referencesOf({ kind: "artifact", case: id("7"), content, supersedes: [] });
-    expect(refs.citations.map((target) => [target.path, target.id])).toEqual([
-      ["$.case", id("7")],
-      ["$.content", id("6")],
-    ]);
-  });
-
   it("names a run's read-set as pins by their bare digests", () => {
     const refs = referencesOf({
       kind: "run",
@@ -54,21 +38,12 @@ describe("the references a stored record makes", () => {
     expect(stored("inline")).toEqual([]);
   });
 
-  it("reads a ruling's claim at the path either schema version stores it at", () => {
-    expect(referencesOf({ kind: "ruling", claim: id("b"), supersedes: [] }).citations.map((t) => t.id)).toEqual([
-      id("b"),
-    ]);
+  it("cites a ruling's claim and every record it was decided over", () => {
     expect(
-      referencesOf({ kind: "ruling", over: { claim: id("c") }, brief: id("d"), supersedes: [] }).citations.map(
+      referencesOf({ kind: "ruling", over: { claim: id("c") }, reads: [id("d")], supersedes: [] }).citations.map(
         (t) => t.id,
       ),
     ).toEqual([id("c"), id("d")]);
-  });
-
-  it("keeps a case's module pin apart from the claims it cites", () => {
-    const refs = referencesOf({ kind: "case", claims: [id("e")], preset: { moduleRecord: id("f") }, supersedes: [] });
-    expect(refs.citations.map((target) => target.id)).toEqual([id("e")]);
-    expect(refs.pins).toEqual([{ path: "$.preset.moduleRecord", id: id("f"), kinds: ["module"] }]);
   });
 
   it("names a module's bundle as a blob and its build run as a citation", () => {

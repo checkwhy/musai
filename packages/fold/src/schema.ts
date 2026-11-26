@@ -5,10 +5,7 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
     [
       `CREATE TABLE schema_meta (
         id INTEGER PRIMARY KEY CHECK (id = 0),
-        version INTEGER NOT NULL,
-        admission TEXT,
-        through TEXT,
-        trust TEXT
+        version INTEGER NOT NULL
       );`,
     ],
   ],
@@ -70,6 +67,19 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
     ],
   ],
   [
+    "claim_conditions",
+    [
+      `CREATE TABLE claim_conditions (
+        claim_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (claim_id, name)
+      );`,
+      "CREATE INDEX claim_conditions_by_value ON claim_conditions (type, name, value);",
+    ],
+  ],
+  [
     "evidence_edges",
     [
       `CREATE TABLE evidence_edges (
@@ -113,17 +123,6 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
     ],
   ],
   [
-    "arguments",
-    [
-      `CREATE TABLE arguments (
-        id TEXT PRIMARY KEY,
-        target TEXT NOT NULL,
-        record_json TEXT NOT NULL
-      );`,
-      "CREATE INDEX arguments_by_target ON arguments (target);",
-    ],
-  ],
-  [
     "refusals",
     [
       `CREATE TABLE refusals (
@@ -134,26 +133,6 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
         PRIMARY KEY (commit_sha, path)
       );`,
       "CREATE INDEX refusals_by_id ON refusals (id);",
-    ],
-  ],
-  [
-    "withdrawing_attestations",
-    [
-      `CREATE TABLE withdrawing_attestations (
-        id TEXT PRIMARY KEY,
-        subject TEXT NOT NULL,
-        record_json TEXT NOT NULL,
-        verified INTEGER
-      );`,
-      "CREATE INDEX withdrawing_attestations_by_subject ON withdrawing_attestations (subject);",
-    ],
-  ],
-  [
-    "withheld_replacements",
-    [
-      `CREATE TABLE withheld_replacements (
-        id TEXT PRIMARY KEY
-      );`,
     ],
   ],
   [
@@ -177,20 +156,9 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
       `CREATE TABLE receipts (
         recipe_id TEXT NOT NULL,
         record_id TEXT NOT NULL,
-        started_at TEXT NOT NULL,
+        started_at TEXT,
         record_json TEXT NOT NULL,
         PRIMARY KEY (recipe_id, record_id)
-      );`,
-    ],
-  ],
-  [
-    "artifact_anchors",
-    [
-      `CREATE TABLE artifact_anchors (
-        artifact_id TEXT NOT NULL,
-        label TEXT NOT NULL,
-        full_id TEXT NOT NULL,
-        PRIMARY KEY (artifact_id, label)
       );`,
     ],
   ],
@@ -207,6 +175,17 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
     ],
   ],
   [
+    "readings",
+    [
+      `CREATE TABLE readings (
+        id TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        record_json TEXT NOT NULL
+      );`,
+      "CREATE INDEX readings_by_subject ON readings (subject);",
+    ],
+  ],
+  [
     "succession",
     [
       `CREATE TABLE succession (
@@ -216,39 +195,6 @@ export const KERNEL_INDEX_TABLES: ReadonlyMap<string, readonly string[]> = new M
         PRIMARY KEY (predecessor, successor)
       );`,
       "CREATE INDEX succession_by_successor ON succession (successor);",
-    ],
-  ],
-  [
-    "cases",
-    [
-      `CREATE TABLE cases (
-        id TEXT PRIMARY KEY,
-        slug TEXT NOT NULL,
-        record_json TEXT NOT NULL
-      );`,
-      "CREATE INDEX cases_by_slug ON cases (slug);",
-    ],
-  ],
-  [
-    "case_claims",
-    [
-      `CREATE TABLE case_claims (
-        case_id TEXT NOT NULL,
-        claim_id TEXT NOT NULL,
-        PRIMARY KEY (case_id, claim_id)
-      );`,
-      "CREATE INDEX case_claims_by_claim ON case_claims (claim_id);",
-    ],
-  ],
-  [
-    "artifacts",
-    [
-      `CREATE TABLE artifacts (
-        id TEXT PRIMARY KEY,
-        case_id TEXT NOT NULL,
-        record_json TEXT NOT NULL
-      );`,
-      "CREATE INDEX artifacts_by_case ON artifacts (case_id);",
     ],
   ],
   [
@@ -315,9 +261,7 @@ export const QUERYABLE_KERNEL_TABLES: ReadonlySet<string> = new Set(
       name !== "walked" &&
       name !== "fold_tables" &&
       name !== "fold_refusals" &&
-      name !== "refusals" &&
-      name !== "withdrawing_attestations" &&
-      name !== "withheld_replacements",
+      name !== "refusals",
   ),
 );
 

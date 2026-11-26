@@ -1,0 +1,155 @@
+=== case a-finding-reports-what-holds-and-keeps-what-is-open-for-the-solver
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate up(x: item) ; assume open
+finding bad() -> (x: item)
+  where up(x)
+  says "{x} is up"
+--- document a.stave
+uses t@1
+in workspace(w)
+  up(t)
+  up(f) = false
+  o is item
+--- expect
+finding bad(t)
+no finding bad(o)
+no finding bad(f)
+possible finding bad(o)
+
+=== case a-query-declared-star-takes-its-free-variables-as-columns
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate edge(a: item, b: item) ; many
+finding one-way() -> *
+  where edge(?a, ?b) and not edge(?b, ?a)
+  says "{?a} reaches {?b} and not back"
+--- document a.stave
+uses t@1
+in workspace(w)
+  edge(a, b)
+  edge(b, a)
+  edge(b, c)
+--- expect
+finding one-way(b, c)
+no finding one-way(a, b)
+
+=== case a-scene-brief-gives-what-holds-and-what-the-point-of-view-believes
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade moves
+predicate in moves
+predicate kin fixed
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.trade = smuggler
+  cass.in = Mill
+  cass.kin = ivo
+  bram learns cass.trade = fisher
+  bram learns cass.in
+scene s1 at dusk order 1 pov bram
+  uses cass.trade, cass.in, cass.kin
+--- expect
+scene-brief(s1) has (cass, trade, smuggler, "other", fisher) is holds
+scene-brief(s1) has (cass, in, Mill, "same", Mill) is holds
+scene-brief(s1) has (cass, kin, ivo, "nothing", "") is holds
+
+=== case a-variable-written-twice-in-one-test-takes-one-value
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate link(a: item, b: item) ; many
+predicate colour(a: item, b: item) -> text ; one
+derive back(x: item, y: item) when link(y, x)
+finding loop() -> (x: item)
+  where link(x, x)
+  says "{x} links to itself"
+finding loop-back() -> (x: item)
+  where back(x, x)
+  says "{x} links back to itself"
+finding same-colour() -> (x: item)
+  where colour(x, x) = red
+  says "{x} is red with itself"
+--- document a.stave
+uses t@1
+in workspace(w)
+  link(a, b)
+  link(c, c)
+  colour(a, b) = red
+--- expect
+finding loop(c)
+no finding loop(a)
+no finding loop(b)
+finding loop-back(c)
+no finding loop-back(a)
+no finding loop-back(b)
+no finding same-colour
+some y: link(y, y) is holds
+some y: colour(y, y) = red is fails
+
+=== case a-hole-is-a-slot-a-finding-ranges-over-in-a-context-holding-nothing-else
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text
+finding red() -> (x: item)
+  where colour(x) = red
+  says "{x} is red"
+--- document a.stave
+uses t@1
+in sheet(s1)
+  hole colour(box) ; by ruling ann
+  hole colour(cup) ; by ruling ann
+  fill colour(cup) = red ; by ruling ann
+--- expect
+possible finding red(box)
+finding red(cup)
+
+=== case a-derives-own-variable-is-never-bound-by-a-callers-variable-of-the-same-name
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate link(a: item, b: item) ; many
+derive two-on(a: item, b: item) when link(a, ?j) and link(?j, b)
+finding far() -> (j: item, b: item)
+  where j is item and two-on(j, b)
+  says "{j} reaches {b} in two links"
+--- document a.stave
+uses t@1
+in workspace(w)
+  link(x, y)
+  link(y, z)
+  z is item
+--- expect
+finding far(x, z)
+no finding far(y)
+
+=== case a-question-naming-no-context-is-asked-in-the-workspace-whatever-block-comes-first
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+context mind(k: person) ; held by k
+predicate hue(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in mind(ann)
+  hue(box) = blue
+in workspace(w)
+  hue(box) = red
+--- expect
+hue(box) = red is holds
+hue(box) = blue is fails

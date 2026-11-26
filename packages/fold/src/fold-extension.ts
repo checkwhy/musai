@@ -73,11 +73,19 @@ export interface IndexedRecordInput {
   readonly position: number;
 }
 
+/** What a contributed row function reads of a record: never where or when it landed, so a module's
+ * rows are a function of the records alone. */
+export interface ContributedRecordInput {
+  readonly id: RecordId;
+  readonly kind: string;
+  readonly record: MusaiRecord;
+}
+
 /** `rows` raises `FoldRowRefusedError` for the declaration's own failure, which is remembered, and
  * anything else for this machine's, which is retried at the next open. */
 export interface FoldExtension {
   readonly table: FoldTable;
-  readonly rows: (record: IndexedRecordInput) => Promise<readonly FoldRow[]>;
+  readonly rows: (record: ContributedRecordInput) => Promise<readonly FoldRow[]>;
 }
 
 /** Read from contributions the fold holds, opening no bundle, so a second read costs a query. */

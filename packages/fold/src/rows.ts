@@ -1,14 +1,11 @@
 import type {
-  ArgumentRecord,
-  ArtifactRecord,
   AttestationRecord,
-  CaseRecord,
   ContributionEntry,
   DigestSet,
   EventKind,
-  FixedAttestation,
   ModuleRecord,
   MusaiRecord,
+  ReadingRecord,
   RecordId,
   RecordKind,
   RuleRecord,
@@ -81,31 +78,9 @@ export interface IndexedRulingOnSlot extends IndexedRuling {
   successors: IndexedSuccessor[];
 }
 
-export interface IndexedArgument {
-  id: RecordId;
-  record: ArgumentRecord;
-}
-
-export interface IndexedCase {
-  id: RecordId;
-  record: CaseRecord;
-}
-
-export interface IndexedArtifact {
-  id: RecordId;
-  record: ArtifactRecord;
-}
-
 export interface IndexedAttestation {
   id: RecordId;
   record: AttestationRecord;
-}
-
-/** `verified` is judged where the bytes are read, or `null` where a reader still reads them. */
-export interface IndexedWithdrawing {
-  id: RecordId;
-  record: FixedAttestation;
-  verified: boolean | null;
 }
 
 export interface IndexedSuccessor {
@@ -113,23 +88,22 @@ export interface IndexedSuccessor {
   kind: RecordKind;
 }
 
-/** A label an artifact's receipts section resolves, derived from its content and never stored. */
-export interface IndexedAnchor {
-  label: string;
-  fullId: RecordId;
-}
-
-/** A run keyed by its recipe id, so one run per recipe id per evaluation is a lookup. */
 /** A run that read a key, and the digest of what it consumed there. */
 export interface IndexedRead {
   reader: RecordId;
   consumed: DigestSet;
 }
 
+export interface IndexedReading {
+  id: RecordId;
+  record: ReadingRecord;
+}
+
 export interface IndexedReceipt {
   recipeId: RecordId;
   recordId: RecordId;
-  startedAt: Timestamp;
+  /** `null` for an untimed run: a deterministic run carries no instant, and landing is none. */
+  startedAt: Timestamp | null;
   record: RunRecord;
 }
 
@@ -161,8 +135,6 @@ export interface RefusedRecordPath {
   id: RecordId | null;
   path: string;
   reason: string;
-  /** What every version fixes of an attestation refused for a version later than the kernel's. */
-  later: FixedAttestation | null;
 }
 
 /** `position` is the record's index among its commit's record paths in byte order. */

@@ -40,13 +40,16 @@ test("a Check Run succeeds when every claim holds", () => {
 
 test("a Check Run names beside each checked claim's verdict the command that settled it", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "musai-check-run-"));
+  const home = await mkdtemp(join(tmpdir(), "musai-check-run-home-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const env = { ...process.env, ...COMMITTER };
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { MUSAI_WORKSPACE: _named, ...inherited } = process.env;
+  const env = { ...inherited, ...COMMITTER, HOME: home, USERPROFILE: home };
   await writeFile(join(dir, "README.md"), "hello\n");
   await run("git", ["init", "--quiet", dir], { env });
   await run("git", ["-C", dir, "add", "README.md"], { env });
   await run("git", ["-C", dir, "commit", "--quiet", "--message", "hello"], { env });
-  await run("node", [CLI, "init"], { cwd: dir, env });
+  await run("node", [CLI, "init", "."], { cwd: dir, env });
   await run("node", [CLI, "check", "tests pass", "--", "true"], { cwd: dir, env });
 
   const { stdout } = await run("node", [CLI, "render", "--json"], { cwd: dir, env });

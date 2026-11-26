@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readlinkSync, rmSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeclaredName, Reason } from "@musai/records";
 import { KernelError } from "@musai/records";
+import { onExit } from "signal-exit";
 
 /** Created eagerly, so a tool spawned under the scratch never finds a dangling path. */
 export const CREATED_SCRATCH_SUBDIRS = ["home", "tmp", "xdg-config", "xdg-cache", "xdg-data", "xdg-state"] as const;
@@ -20,6 +22,9 @@ const ASSIGNED_CHANNELS = [
   "SSH_AUTH_SOCK",
   "GIT_CONFIG_NOSYSTEM",
   "GIT_CONFIG_GLOBAL",
+  "LANG",
+  "LC_ALL",
+  "TZ",
 ] as const;
 
 /** Neutralised by absence: git reads each as set when present, the empty string included, so
@@ -63,13 +68,83 @@ export interface ScratchPaths {
   readonly root: string;
 }
 
-/** Scratch for exactly one run: nothing an earlier run left is visible, and nothing outlives it. */
+const SCRATCH_PREFIX = "musai-run-";
+
+/** Whose a run scratch is: a process by its pid, in the pid namespace and on the host named. */
+export interface ScratchOwner {
+  readonly host: string;
+  /** The pid namespace's inode, or "" where the platform names none. */
+  readonly space: string;
+  readonly pid: number;
+}
+
+/** Two containers sharing a temporary directory and a host name read pids in their own tables,
+ * so a pid is judged only by a process of the namespace it names. */
+export function scratchOwner(): ScratchOwner {
+  let space = "";
+  try {
+    space = /\[(\d+)\]/.exec(readlinkSync("/proc/self/ns/pid"))?.[1] ?? "";
+  } catch {}
+  return { host: hostname(), space, pid: process.pid };
+}
+
+/** The host in hex and the namespace in digits, so the `.` after them ends both. */
+export function scratchPrefix({ host, space, pid }: ScratchOwner): string {
+  return `${SCRATCH_PREFIX}${Buffer.from(host).toString("hex")}-${space}.${pid}.`;
+}
+
+/** Whether a process of this host's table answers to `pid`; one owned by another user does. */
+function processLives(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Whether this user owns `path`; on a platform without uids, every path is the user's. */
+async function ownedByThisUser(path: string): Promise<boolean> {
+  const uid = process.getuid?.();
+  return uid === undefined || (await lstat(path).catch(() => null))?.uid === uid;
+}
+
+/** Removes the run scratch this user's processes of this host and pid namespace left behind when
+ * killed outright; one it cannot remove stays, as a shared temporary directory may refuse it. */
+export async function sweepStaleScratch(parent: string = tmpdir(), owner = scratchOwner()): Promise<string[]> {
+  const host = Buffer.from(owner.host).toString("hex");
+  const ours = new RegExp(`^${SCRATCH_PREFIX}${host}-${owner.space}\\.(\\d+)\\.[^.]+$`);
+  const swept: string[] = [];
+  for (const name of await readdir(parent).catch(() => [])) {
+    const pid = ours.exec(name)?.[1];
+    const path = join(parent, name);
+    if (pid === undefined || Number(pid) === owner.pid || processLives(Number(pid)) || !(await ownedByThisUser(path))) {
+      continue;
+    }
+    if (
+      await rm(path, { recursive: true, force: true }).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      swept.push(name);
+    }
+  }
+  return swept;
+}
+
+/** Scratch for exactly one run: nothing an earlier run left is visible, and nothing outlives it,
+ * a run ended by a signal included. */
 export async function withScratch<T>(fn: (scratch: ScratchPaths) => Promise<T>): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "musai-run-"));
+  const owner = scratchOwner();
+  await sweepStaleScratch(tmpdir(), owner);
+  const root = await mkdtemp(join(tmpdir(), scratchPrefix(owner)));
+  const removeOnSignal = onExit(() => rmSync(root, { recursive: true, force: true }));
   try {
     await Promise.all(CREATED_SCRATCH_SUBDIRS.map((name) => mkdir(join(root, name), { recursive: true })));
     return await fn({ root });
   } finally {
+    removeOnSignal();
     await rm(root, { recursive: true, force: true });
   }
 }
@@ -98,6 +173,10 @@ function hygieneAssignments(at: ScratchPlace): Record<(typeof ASSIGNED_CHANNELS)
     SSH_AUTH_SOCK: "",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: at("unwritten-global-config"),
+    // The one locale and zone every machine has, so a run reads alike wherever it is rerun.
+    LANG: "C",
+    LC_ALL: "C",
+    TZ: "UTC",
   };
 }
 

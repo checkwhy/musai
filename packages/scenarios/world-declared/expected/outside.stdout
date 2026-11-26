@@ -1,0 +1,1 @@
+{"about":["../elsewhere"],"code":"invocation","detail":"refusing to read ../elsewhere: holds an empty, . or .. segment, and a read path is spelled one way, inside the tree","reason":"invalid-input"}

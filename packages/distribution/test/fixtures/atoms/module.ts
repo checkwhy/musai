@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "atoms";
@@ -27,6 +28,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     input: true,
     output: true,
     documentation: "reads the atoms its condition names, and holds while every one of them is present",
+    runsOnTree: "never",
   },
 ];
 

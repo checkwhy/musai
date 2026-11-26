@@ -1,0 +1,66 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a source and its docs"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$SCENARIO/modules/freshness", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "test",
+      "args": ["lab", "module", "test", "$SCENARIO/modules/freshness"]
+    },
+    {
+      "id": "check-src",
+      "args": ["check", "the answer is 42", "node", "src/check.js"]
+    },
+    {
+      "id": "check-docs",
+      "args": ["check", "the docs name the answer", "node", "docs/check.js"]
+    },
+    {
+      "id": "status-unchanged",
+      "args": ["status", "${check-src.short}"]
+    },
+    {
+      "id": "edit-docs",
+      "edit": {
+        "path": "$WORKSPACE/docs/README.md",
+        "append": "\nSee also the guide.\n"
+      }
+    },
+    {
+      "id": "render-moved",
+      "args": ["render"]
+    },
+    {
+      "id": "status-src",
+      "args": ["status", "${check-src.short}"]
+    },
+    {
+      "id": "why-src",
+      "args": ["why", "the answer is 42"]
+    },
+    {
+      "id": "check-probed",
+      "args": ["check", "the answer src reads is 42", "node", "src/check.js", "--input", "subtree:src"]
+    },
+    {
+      "id": "status-probed-planned",
+      "args": ["status", "${check-probed.short}", "--plan"]
+    }
+  ],
+  "replay": ["why-src"],
+  "holds": [],
+  "unrecorded": []
+}

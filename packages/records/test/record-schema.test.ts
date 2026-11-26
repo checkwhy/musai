@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { canonicalBytes, rawId, recordId } from "../src/canonical/canonicalize.js";
 import { exactDecimal, timestamp, versionString } from "../src/canonical/numbers.js";
-import { EVALUATOR_VERSION } from "../src/canonical/version.js";
+import { RUNNER_VERSION } from "../src/canonical/version.js";
 import type { Conditions } from "../src/conditions/condition-value.js";
 import { type ClaimTypeDeclaration, claimTypesFrom, NO_CLAIM_TYPES, slotFor } from "../src/record/claim-types.js";
 import type { ValidationOptions } from "../src/record/contract.js";
 import { renderSelector, type Selector } from "../src/record/evidence.js";
-import type { ArgumentRecord } from "../src/record/kinds/argument.js";
-import type { ArtifactRecord } from "../src/record/kinds/artifact.js";
+import type { AdoptionRecord } from "../src/record/kinds/adoption.js";
 import type { AttestationRecord } from "../src/record/kinds/attestation.js";
-import type { CaseRecord } from "../src/record/kinds/case.js";
 import type { ClaimRecord } from "../src/record/kinds/claim.js";
-import type { ModuleRecord } from "../src/record/kinds/module.js";
+import { type ModuleRecord, moduleContract } from "../src/record/kinds/module.js";
+import type { ReadingRecord } from "../src/record/kinds/reading.js";
+import type { RefusalRecord } from "../src/record/kinds/refusal.js";
 import type { RuleRecord } from "../src/record/kinds/rule.js";
-import { type RulingRecord, rulingContract } from "../src/record/kinds/ruling.js";
+import type { RulingRecord } from "../src/record/kinds/ruling.js";
 import { BRIEF_MEDIA_TYPE, CREW_MEDIA_TYPE, MODEL_MEDIA_TYPE, type RunRecord } from "../src/record/kinds/run.js";
 import { RECORD_KINDS, type RecordKind } from "../src/record/kinds.js";
+import { standingIn, TREE_SUBSTRATE_URI } from "../src/record/repository.js";
 import {
   CURRENT_SCHEMA_VERSIONS,
   KIND_CONTRACTS,
@@ -24,13 +25,11 @@ import {
   type ValidationResult,
   validateRecord,
 } from "../src/record/schema.js";
+import { namedSubject } from "../src/record/subject.js";
 
 const RUN_ID = recordId({ marker: "run" });
 const CLAIM_ID = recordId({ marker: "claim" });
-const CASE_ID = recordId({ marker: "case" });
 const ITEM_ID = recordId({ marker: "item" });
-const BRIEF_ID = recordId({ marker: "brief" });
-const PRESET_MODULE_RECORD_ID = recordId({ marker: "preset-module" });
 
 const CLAIM_TYPE = "musai.demo/claim@1";
 const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: CLAIM_TYPE, identityDimensions: ["subject"] };
@@ -66,18 +65,6 @@ function wellFormedClaim(): ClaimRecord {
   };
 }
 
-function wellFormedArgument(): ArgumentRecord {
-  return {
-    kind: "argument",
-    premises: [],
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.argument,
-    target: CLAIM_ID,
-    reason: "the receipt shows a different result",
-    evidence: [{ run: RUN_ID, selector: wellFormedSelector(), item: ITEM_ID }],
-  };
-}
-
 function wellFormedRun(): RunRecord {
   return {
     kind: "run",
@@ -85,7 +72,7 @@ function wellFormedRun(): RunRecord {
     schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
     runKind: "run",
     determinism: "nondeterministic",
-    performer: { kind: "runner", version: EVALUATOR_VERSION },
+    performer: { kind: "runner", version: RUNNER_VERSION },
     recipe: {
       command: ["true"],
       workingDirectory: "/work",
@@ -118,7 +105,7 @@ function wellFormedTestimonyRun(): RunRecord {
     schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
     runKind: "testimony",
     determinism: "nondeterministic",
-    performer: { kind: "runner", version: EVALUATOR_VERSION },
+    performer: { kind: "runner", version: RUNNER_VERSION },
     recipe: {
       command: ["ask", "musai.core/judge"],
       workingDirectory: "",
@@ -156,7 +143,7 @@ function wellFormedRuling(): RulingRecord {
     over: { claim: CLAIM_ID },
     verdict: "fails",
     reason: "the flaky run does not reflect the fix",
-    brief: BRIEF_ID,
+    reads: [CLAIM_ID],
   };
 }
 
@@ -172,33 +159,6 @@ function wellFormedRule(): RuleRecord {
   };
 }
 
-function wellFormedCase(): CaseRecord {
-  return {
-    kind: "case",
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug: "demo-case",
-    claims: [CLAIM_ID],
-    preset: { module: "musai.core", contribution: "musai.core/interactive", moduleRecord: PRESET_MODULE_RECORD_ID },
-    projectCommit: "0".repeat(40),
-    overrides: {},
-    evaluatorVersion: versionString("1"),
-  };
-}
-
-function wellFormedArtifact(): ArtifactRecord {
-  return {
-    kind: "artifact",
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-    case: CASE_ID,
-    lifecycle: "drafted",
-    content: "draft text",
-    format: "markdown",
-    supersedes: [],
-  };
-}
-
 function wellFormedAttestation(): AttestationRecord {
   return {
     kind: "attestation",
@@ -210,6 +170,7 @@ function wellFormedAttestation(): AttestationRecord {
     purpose: "made",
     supersedes: [],
     at: timestamp("2026-01-03T00:00:00.000Z"),
+    trust: "c".repeat(40),
   };
 }
 
@@ -249,13 +210,9 @@ function wellFormedDataOnlyModule(): ModuleRecord {
   return { ...wellFormedModule(), bundle: null, build: null };
 }
 
-describe("validateRecord accepts a well-formed example of each of the nine kinds", () => {
+describe("validateRecord accepts a well-formed example of each kind", () => {
   it("accepts a claim", () => {
     expect(validated(wellFormedClaim())).toMatchObject({ ok: true });
-  });
-
-  it("accepts an argument", () => {
-    expect(validated(wellFormedArgument())).toMatchObject({ ok: true });
   });
 
   it("accepts a run", () => {
@@ -270,20 +227,20 @@ describe("validateRecord accepts a well-formed example of each of the nine kinds
     expect(validated(wellFormedRule())).toMatchObject({ ok: true });
   });
 
-  it("accepts a case", () => {
-    expect(validated(wellFormedCase())).toMatchObject({ ok: true });
-  });
-
-  it("accepts an artifact", () => {
-    expect(validated(wellFormedArtifact())).toMatchObject({ ok: true });
-  });
-
   it("accepts an attestation", () => {
     expect(validated(wellFormedAttestation())).toMatchObject({ ok: true });
   });
 
   it("accepts a module", () => {
     expect(validated(wellFormedModule())).toMatchObject({ ok: true });
+  });
+
+  it("accepts a reading", () => {
+    expect(validated(wellFormedReading())).toMatchObject({ ok: true });
+  });
+
+  it("accepts a refusal", () => {
+    expect(validated(wellFormedRefusal())).toMatchObject({ ok: true });
   });
 });
 
@@ -298,7 +255,7 @@ describe("validateRecord rebuilds a record from an allow-list of its kind's own 
   });
 });
 
-describe("validateRecord refuses a kind outside the closed nine", () => {
+describe("validateRecord refuses a kind outside the closed set", () => {
   it("names the offending kind in its error", () => {
     const result = validated({ kind: "bogus-kind", value: 1 });
     expect(result.ok).toBe(false);
@@ -388,6 +345,19 @@ describe("what a claim's conditions and a rule's scope may hold", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain("a point is a bare string");
+    }
+  });
+
+  it("refuses a repository spelled as a scope, whatever the claim's type declares, since one repository has one slot", () => {
+    const claim = {
+      ...wellFormedClaim(),
+      conditions: { ...CLAIM_CONDITIONS, repository: { kind: "set", values: ["git:a", "git:b"] } },
+    };
+    const result = validated(claim);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("claim.conditions.repository");
+      expect(result.error).toContain("bare string");
     }
   });
 
@@ -600,6 +570,55 @@ describe("an attestation's principal class is required and closed", () => {
   });
 });
 
+describe("an attestation names the trust commit it was made under", () => {
+  it("accepts a SHA-1 or a SHA-256 commit in git's lowercase hex", () => {
+    for (const trust of ["d".repeat(40), "e".repeat(64)]) {
+      expect(validated({ ...wellFormedAttestation(), trust }).ok, trust).toBe(true);
+    }
+  });
+
+  it("refuses an attestation naming no trust commit, or one that is not a commit id", () => {
+    const { trust: _omitted, ...untrusted } = wellFormedAttestation();
+    for (const trust of [undefined, "D".repeat(40), "d".repeat(41), "main"]) {
+      const result = validated(trust === undefined ? untrusted : { ...untrusted, trust });
+      expect(result.ok, String(trust)).toBe(false);
+      expect(!result.ok && result.error).toContain("attestation.trust");
+    }
+  });
+});
+
+describe("a maker's or asserter's attestation may name the harness session its key acted for", () => {
+  const session = { harness: "claude-code", id: "0b6c-session" };
+
+  it("holds the session on a made or asserted attestation, and the id moves with it", () => {
+    const asserted = { ...wellFormedAttestation(), purpose: "asserted", session };
+
+    expect(validated(asserted)).toMatchObject({ ok: true, record: { session } });
+    expect(recordId(asserted)).not.toBe(recordId({ ...asserted, session: undefined }));
+  });
+
+  it("holds the model the harness ran beside the session", () => {
+    const named = { ...session, model: "claude-haiku-5-5" };
+    const asserted = { ...wellFormedAttestation(), purpose: "asserted", session: named };
+
+    expect(validated(asserted)).toMatchObject({ ok: true, record: { session: named } });
+  });
+
+  it.each([
+    ["no id", { harness: "claude-code" }],
+    ["an empty harness", { harness: "", id: "x" }],
+    ["a control character", { harness: "claude-code", id: "a\nb" }],
+    ["a field past the model", { ...session, model: "opus", host: "laptop" }],
+    ["an empty model", { ...session, model: "" }],
+    ["an over-long id", { harness: "claude-code", id: "x".repeat(201) }],
+  ])("refuses a session naming %s", (_what, named) => {
+    const result = validated({ ...wellFormedAttestation(), session: named });
+
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.error).toContain("attestation.session");
+  });
+});
+
 describe("no exported function widens the closed set of record kinds", () => {
   it("has no registerKind, addRecordKind or extendKinds export", async () => {
     const schemaModule = await import("../src/record/schema.js");
@@ -758,23 +777,61 @@ describe("a testimony run is a run of the same shape, its three roles enforced b
   });
 });
 
+function wellFormedReading(): ReadingRecord {
+  return {
+    kind: "reading",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.reading,
+    subject: namedSubject("musai.demo", "image", ["python:3.12"], "manifest-digest"),
+    value: `sha256:${"b".repeat(64)}`,
+  };
+}
+
+function wellFormedRefusal(): RefusalRecord {
+  return {
+    kind: "refusal",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.refusal,
+    action: "merge.floor@1",
+    rule: "floor.refs",
+    actor: `key:SHA256:${"a".repeat(43)}`,
+    target: { uri: "git:refs/pull/7/head", digest: { gitCommit: "7".repeat(40) } },
+    reason: "the merge floor admits only defended claims",
+    policy: { uri: "trust:policy/merge-floor.json", digest: { gitCommit: "c".repeat(40) } },
+    supersedes: [],
+  };
+}
+
+function wellFormedAdoption(): AdoptionRecord {
+  return {
+    kind: "adoption",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.adoption,
+    claims: [
+      {
+        claim: `sha256:${"c".repeat(64)}`,
+        subjects: [namedSubject("musai.demo", "subtree", { path: "src" }, "git-tree")],
+        trace: `sha256:${"d".repeat(64)}`,
+      },
+    ],
+    supersedes: [],
+  };
+}
+
 const WELL_FORMED_RECORDS: Record<RecordKind, () => MusaiRecord> = {
   claim: wellFormedClaim,
-  argument: wellFormedArgument,
   run: wellFormedRun,
   ruling: wellFormedRuling,
   rule: wellFormedRule,
-  case: wellFormedCase,
-  artifact: wellFormedArtifact,
   attestation: wellFormedAttestation,
   module: wellFormedModule,
+  reading: wellFormedReading,
+  refusal: wellFormedRefusal,
+  adoption: wellFormedAdoption,
 };
 
 const SALT = "5a".repeat(32);
 
-describe("a claim, an argument, a ruling, a case and an artifact may carry a salt", () => {
-  it("names those five kinds as the ones a writer may salt, and no other", () => {
-    expect(SALTABLE_KINDS).toEqual(["claim", "argument", "ruling", "case", "artifact"]);
+describe("a claim and a ruling may carry a salt", () => {
+  it("names those two kinds as the ones a writer may salt, and no other", () => {
+    expect(SALTABLE_KINDS).toEqual(["claim", "ruling"]);
   });
 
   for (const kind of SALTABLE_KINDS) {
@@ -793,18 +850,6 @@ describe("a claim, an argument, a ruling, a case and an artifact may carry a sal
         const result = validated({ ...WELL_FORMED_RECORDS[kind](), salt });
         expect(result).toMatchObject({ ok: false, error: expect.stringContaining(`${kind}.salt`) });
       }
-    });
-
-    it(`drops a salt from ${kind} records declaring a version before salts, as any field outside its contract`, () => {
-      const current = WELL_FORMED_RECORDS[kind]();
-      const previous = { ...current, schemaVersion: CURRENT_SCHEMA_VERSIONS[kind] - 1, salt: SALT };
-      expect(validated(previous)).toEqual({ ok: true, record: current });
-    });
-
-    it(`reads ${kind} records written at the version before salts as the same fields at the current version`, () => {
-      const current = WELL_FORMED_RECORDS[kind]();
-      const previous = { ...current, schemaVersion: CURRENT_SCHEMA_VERSIONS[kind] - 1 };
-      expect(validated(previous)).toEqual({ ok: true, record: current });
     });
   }
 
@@ -832,17 +877,21 @@ describe("every record kind carries an integer schema version, checked at one va
       }
     });
 
-    it(`refuses a ${kind} record naming no supersedes, since every kind says what it replaces`, () => {
-      const { supersedes: _omitted, ...withoutSuccession } = WELL_FORMED_RECORDS[kind]() as unknown as Record<
-        string,
-        unknown
-      >;
-      const result = validated(withoutSuccession);
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toContain(`${kind}.supersedes`);
-      }
-    });
+    // A reading is what was read, and a faulty one is answered by an argument, never a successor.
+    it.skipIf(kind === "reading")(
+      `refuses a ${kind} record naming no supersedes, since every kind says what it replaces`,
+      () => {
+        const { supersedes: _omitted, ...withoutSuccession } = WELL_FORMED_RECORDS[kind]() as unknown as Record<
+          string,
+          unknown
+        >;
+        const result = validated(withoutSuccession);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toContain(`${kind}.supersedes`);
+        }
+      },
+    );
 
     it(`refuses a ${kind} record declaring a schema version above the one this kernel writes, naming the kind and both versions`, () => {
       const current = CURRENT_SCHEMA_VERSIONS[kind];
@@ -861,25 +910,21 @@ describe("every record kind carries an integer schema version, checked at one va
   }
 
   it("normalises a record declared at a lower schema version into the current shape before the kind's own validator sees it", () => {
-    const OLDER_VERSION = 2;
-    const { verdict, reason, brief } = wellFormedRuling();
-    const olderRuling = { kind: "ruling", schemaVersion: OLDER_VERSION, claim: CLAIM_ID, verdict, reason, brief };
+    const { supersedes, ...current } = wellFormedModule();
+    const olderModule = { ...current, schemaVersion: 1 };
+    expect(supersedes).toEqual([]);
 
-    const result = validated(olderRuling);
-    expect(result).toMatchObject({
+    expect(validated(olderModule)).toMatchObject({
       ok: true,
-      record: { schemaVersion: CURRENT_SCHEMA_VERSIONS.ruling, over: { claim: CLAIM_ID }, supersedes: [] },
+      record: { schemaVersion: CURRENT_SCHEMA_VERSIONS.module, supersedes: [] },
     });
 
-    // Unnormalised, the old top-level `claim` is refused: the pipeline normalises first.
-    const unnormalised = rulingContract.validate(olderRuling, {
+    // Unnormalised, the missing `supersedes` is refused: the pipeline normalises first.
+    const unnormalised = moduleContract.validate(olderModule, {
       unregisteredClaimTypes: "refuse",
       claimTypes: NO_CLAIM_TYPES,
     });
     expect(unnormalised.ok).toBe(false);
-    if (!unnormalised.ok) {
-      expect(unnormalised.error).toContain("ruling.claim");
-    }
   });
 });
 
@@ -931,7 +976,7 @@ describe("a module record's manifest is validated at admission, never by running
     };
 
     it("accepts an operation contribution declaring both, carrying each through", () => {
-      for (const authority of [null, "publish"]) {
+      for (const authority of [null, "rule"]) {
         const result = validated(withContribution({ ...operation, effect: "write", authority }));
         expect(result).toMatchObject({ ok: true });
         const record = (result as { record: ModuleRecord }).record;
@@ -975,6 +1020,79 @@ describe("a module record's manifest is validated at admission, never by running
         expect(result).toMatchObject({ ok: false });
         expect((result as { error: string }).error).toContain("is not an operation contribution");
       }
+    });
+  });
+
+  describe("a rule contribution declares whether the runs it requests stand on the caller's working tree", () => {
+    function withRule(declared: Record<string, unknown>): unknown {
+      const module = wellFormedModule();
+      const rule = {
+        kind: "rule",
+        id: `${MODULE_NAME}/judges`,
+        version: versionString("1"),
+        input: true,
+        output: true,
+        documentation: "a rule contribution",
+        ...declared,
+      };
+      return { ...module, manifest: { ...module.manifest, contributions: [...module.manifest.contributions, rule] } };
+    }
+
+    it.each(["always", "never", "when-its-recipes-do"])(
+      "accepts a rule declaring %s, carrying it through",
+      (runsOnTree) => {
+        const result = validated(withRule({ runsOnTree }));
+        expect(result).toMatchObject({ ok: true });
+        const record = (result as { record: ModuleRecord }).record;
+        expect(record.manifest.contributions.find((entry) => entry.kind === "rule")).toMatchObject({ runsOnTree });
+      },
+    );
+
+    it.each([
+      ["no declaration", {}],
+      ["one outside the vocabulary", { runsOnTree: "sometimes" }],
+      ["a boolean", { runsOnTree: true }],
+    ])("refuses a rule carrying %s, naming the rule and the values", (_, declared) => {
+      const result = validated(withRule(declared));
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { error: string }).error).toContain(
+        `rule contribution ${MODULE_NAME}/judges must declare runsOnTree as one of always, never, when-its-recipes-do`,
+      );
+    });
+
+    it("refuses a contribution of any other kind declaring it", () => {
+      const module = wellFormedModule();
+      const [parser] = module.manifest.contributions;
+      const result = validated({
+        ...module,
+        manifest: { ...module.manifest, contributions: [{ ...parser!, runsOnTree: "never" }] },
+      });
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { error: string }).error).toContain("declares runsOnTree but is not a rule contribution");
+    });
+  });
+
+  describe("a contribution's public mark", () => {
+    it("keeps a contribution marked public through validation", () => {
+      const module = wellFormedModule();
+      const [parser] = module.manifest.contributions;
+      const result = validated({
+        ...module,
+        manifest: { ...module.manifest, contributions: [{ ...parser!, public: true }] },
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect((result as { record: ModuleRecord }).record.manifest.contributions[0]).toMatchObject({ public: true });
+    });
+
+    it("refuses a public mark that is anything but true", () => {
+      const module = wellFormedModule();
+      const [parser] = module.manifest.contributions;
+      const result = validated({
+        ...module,
+        manifest: { ...module.manifest, contributions: [{ ...parser!, public: false }] },
+      });
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { error: string }).error).toContain("public mark must be true or absent");
     });
   });
 
@@ -1124,63 +1242,7 @@ describe("an evidence edge's selector is stored as four named parts, never as on
   });
 });
 
-describe("a case names the commit, the preset and the overrides it was booked under, and stores no effective value", () => {
-  it("round-trips a case carrying its preset reference, trust-branch commit and overrides", () => {
-    const result = validated(wellFormedCase());
-    expect(result).toMatchObject({
-      ok: true,
-      record: {
-        preset: {
-          module: "musai.core",
-          contribution: "musai.core/interactive",
-          moduleRecord: PRESET_MODULE_RECORD_ID,
-        },
-        projectCommit: "0".repeat(40),
-        overrides: {},
-      },
-    });
-  });
-
-  it("refuses a case whose preset reference is missing its module record id", () => {
-    const kase = wellFormedCase();
-    const { moduleRecord: _omitted, ...presetWithoutModuleRecord } = kase.preset;
-    const invalidCase = { ...kase, preset: presetWithoutModuleRecord };
-    const result = validated(invalidCase);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("moduleRecord");
-    }
-  });
-
-  it("refuses a case carrying an effective slot value", () => {
-    const invalidCase = { ...wellFormedCase(), effective: { "musai.core/some-slot": "value" } };
-    const result = validated(invalidCase);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("effective");
-    }
-  });
-});
-
 describe("the shapes each record kind honours", () => {
-  it("accepts an argument resting on named claims, and refuses one whose premises are not record ids", () => {
-    expect(validated({ ...wellFormedArgument(), premises: [CLAIM_ID] })).toMatchObject({ ok: true });
-    const result = validated({ ...wellFormedArgument(), premises: ["not-a-record-id"] });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("argument.premises");
-    }
-  });
-
-  it("refuses an argument naming no premises, since an argument says what it rests on", () => {
-    const { premises: _omitted, ...withoutPremises } = wellFormedArgument() as unknown as Record<string, unknown>;
-    const result = validated(withoutPremises);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("argument.premises");
-    }
-  });
-
   it("accepts a ruling over one claim and a ruling over a type at a scope, and refuses an extent that is neither", () => {
     expect(validated(wellFormedRuling())).toMatchObject({ ok: true });
     expect(
@@ -1224,9 +1286,9 @@ describe("the shapes each record kind honours", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(Object.keys(result.record).sort()).toEqual([
-        "brief",
         "kind",
         "over",
+        "reads",
         "reason",
         "schemaVersion",
         "supersedes",
@@ -1259,40 +1321,6 @@ describe("the shapes each record kind honours", () => {
     if (!result.ok) {
       expect(result.error).toContain("via");
     }
-  });
-
-  it("accepts an artifact naming format markdown and an empty supersedes", () => {
-    const result = validated(wellFormedArtifact());
-    expect(result).toMatchObject({ ok: true, record: { format: "markdown", supersedes: [] } });
-  });
-
-  it("accepts an artifact whose supersedes names two parents", () => {
-    const parents = [recordId({ marker: "parent-a" }), recordId({ marker: "parent-b" })];
-    const result = validated({ ...wellFormedArtifact(), supersedes: parents });
-    expect(result).toMatchObject({ ok: true, record: { supersedes: parents } });
-  });
-
-  it("refuses an artifact naming no format", () => {
-    const { format: _omitted, ...withoutFormat } = wellFormedArtifact();
-    const result = validated(withoutFormat);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("format");
-    }
-  });
-
-  it("refuses a case record with no evaluator-version pin", () => {
-    const { evaluatorVersion: _omitted, ...withoutVersion } = wellFormedCase();
-    const result = validated(withoutVersion);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toContain("evaluatorVersion");
-    }
-  });
-
-  it("accepts a case record carrying a VersionString evaluator-version pin", () => {
-    const result = validated({ ...wellFormedCase(), evaluatorVersion: versionString("2.3.1") });
-    expect(result).toMatchObject({ ok: true, record: { evaluatorVersion: "2.3.1" } });
   });
 
   it("a manifest declaring a parser, kind or operation contribution loads", () => {
@@ -1348,6 +1376,94 @@ describe("validateClaim recomputes a claim's slot from its own type and conditio
       expect(result.error).toContain(declaredSlot);
       expect(result.error).toContain(genuineSlot);
     }
+  });
+});
+
+describe("a claim's recipes stand on a tree in the repository the claim stands in", () => {
+  const RULE = "fixture.core/interpreted";
+  const standing = (repository: string | undefined, tree: Record<string, unknown>) => {
+    const parameters = JSON.stringify({ recipes: [{ name: "check", recipe: { substrates: [tree] } }] });
+    const conditions = {
+      ...CLAIM_CONDITIONS,
+      [RULE]: parameters,
+      ...(repository === undefined ? {} : { repository }),
+    };
+    return validated({ ...wellFormedClaim(), conditions, slot: slotFor(CLAIM_DECLARATION, conditions) });
+  };
+  const tree = (repository?: string) => ({
+    name: "tree",
+    uri: TREE_SUBSTRATE_URI,
+    ...(repository === undefined ? {} : { annotations: { repository } }),
+  });
+
+  it("holds a claim whose recipe's tree names its repository, and one naming neither", () => {
+    expect(standing("git:a", tree("git:a"))).toMatchObject({ ok: true });
+    expect(standing(undefined, tree())).toMatchObject({ ok: true });
+  });
+
+  it("refuses a claim naming a repository whose recipe's tree names none, since the kernel annotates what it runs", () => {
+    const result = standing("git:a", tree());
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toBe(
+        `claim.conditions.${RULE} runs a recipe on a tree naming no repository, and the claim stands in "git:a"`,
+      );
+    }
+  });
+
+  it.each([
+    ["another repository than the claim's", "git:a"],
+    ["a repository where the claim names none", undefined],
+  ])("refuses a claim whose recipe's tree names %s, naming the condition", (_, repository) => {
+    const result = standing(repository, tree("git:b"));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain(`claim.conditions.${RULE}`);
+      expect(result.error).toContain('"git:b"');
+    }
+  });
+
+  it.each([
+    ["a member named twice", '{"recipes":[],"recipes":[]}', 'the member "recipes" twice'],
+    ["a member named twice, once escaped", '{"a":1,"\\u0061":2}', 'the member "a" twice'],
+    ["a member named twice in a nested object", '{"recipes":[{"name":"x","name":"y"}]}', 'the member "name" twice'],
+    ["an unpaired surrogate", '{"recipes":[],"note":"\\ud800"}', "an unpaired surrogate"],
+    ["an unpaired surrogate in a name", '{"\\udc00":1}', "an unpaired surrogate"],
+    ["a number past a double", '{"recipes":[],"bound":1e999}', "past the range of a double"],
+  ])("refuses a claim whose rule's parameters are JSON text holding %s, which RFC 7493 refuses", (_, text, why) => {
+    const conditions = { ...CLAIM_CONDITIONS, [RULE]: text };
+    const result = validated({ ...wellFormedClaim(), conditions, slot: slotFor(CLAIM_DECLARATION, conditions) });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain(`claim.conditions.${RULE} is JSON text that is not I-JSON`);
+      expect(result.error).toContain(why);
+    }
+  });
+
+  it.each([
+    ["text that is no JSON", "exits cleanly"],
+    ["one name in two sibling objects", '[{"name":"x"},{"name":"y"}]'],
+    ["a name that is a value elsewhere", '{"name":"name","list":["name","name"]}'],
+    ["a surrogate pair", '{"note":"\\ud83d\\ude00"}'],
+    ["a number that underflows to zero", '{"bound":1e-400}'],
+  ])("holds a claim whose rule's parameters are %s", (_, text) => {
+    const conditions = { ...CLAIM_CONDITIONS, [RULE]: text };
+    expect(validated({ ...wellFormedClaim(), conditions, slot: slotFor(CLAIM_DECLARATION, conditions) })).toMatchObject(
+      { ok: true },
+    );
+  });
+
+  it("writes the repository onto every tree a rule's recipes stand on, from the one condition", () => {
+    const parameters = JSON.stringify({
+      recipes: [{ name: "check", recipe: { substrates: [tree(), { name: "x" }] } }],
+    });
+    const conditions = standingIn({ statement: "tests pass", [RULE]: parameters }, "git:a");
+
+    expect(conditions["repository"]).toBe("git:a");
+    expect(JSON.parse(conditions[RULE]!)).toEqual({
+      recipes: [{ name: "check", recipe: { substrates: [tree("git:a"), { name: "x" }] } }],
+    });
   });
 });
 
@@ -1454,139 +1570,6 @@ describe("a run record splits into a recipe and an observation, every field requ
   });
 });
 
-describe("a release names an audience, an extent and terms, and a revocation names what it withdraws", () => {
-  const RELEASE_ID = recordId({ marker: "a release a revocation withdraws" });
-
-  function release(terms: Record<string, unknown> = {}, rest: Record<string, unknown> = {}): Record<string, unknown> {
-    return {
-      ...wellFormedAttestation(),
-      purpose: "released",
-      audience: "public",
-      extent: "closure",
-      terms: { form: "bytes", uses: ["review", "cite"], from: null, until: null, marking: null, ...terms },
-      ...rest,
-    };
-  }
-
-  function errorOf(fields: Record<string, unknown>): string {
-    const result = validated(fields);
-    expect(result.ok).toBe(false);
-    return result.ok ? "" : result.error;
-  }
-
-  it("accepts a release and a revocation of the shapes the kernel mints", () => {
-    expect(validated(release()).ok).toBe(true);
-    expect(validated({ ...wellFormedAttestation(), purpose: "revoked", supersedes: [RELEASE_ID] }).ok).toBe(true);
-  });
-
-  it("refuses a release whose uses grant republish without an spdx marking", () => {
-    expect(errorOf(release({ uses: ["review", "republish"] }))).toContain("spdx:");
-    expect(errorOf(release({ uses: ["review", "republish"], marking: "tlp:clear" }))).toContain("spdx:");
-    expect(validated(release({ uses: ["review", "republish"], marking: "spdx:CC-BY-4.0" })).ok).toBe(true);
-  });
-
-  it("refuses a release that grants no use, or grants one twice", () => {
-    expect(errorOf(release({ uses: [] }))).toContain("uses");
-    expect(errorOf(release({ uses: ["cite", "cite"] }))).toContain("uses");
-    expect(errorOf(release({ uses: ["cite", "review"] }))).toContain("uses");
-  });
-
-  it("refuses a revocation that supersedes nothing", () => {
-    expect(errorOf({ ...wellFormedAttestation(), purpose: "revoked", supersedes: [] })).toContain("supersedes");
-  });
-
-  it("refuses a revocation carrying an audience, an extent or terms", () => {
-    for (const field of ["audience", "extent", "terms"]) {
-      const revocation = { ...wellFormedAttestation(), purpose: "revoked", supersedes: [RELEASE_ID] };
-      expect(errorOf({ ...revocation, [field]: release()[field] }), field).toContain(field);
-    }
-  });
-
-  it("refuses an audience outside public, a key, an identity and a bare name", () => {
-    expect(errorOf(release({}, { audience: "Everyone!" }))).toContain("audience");
-  });
-
-  it("refuses a window whose from is not before its until", () => {
-    const at = "2026-03-01T00:00:00.000Z";
-    expect(errorOf(release({ from: at, until: at }))).toContain("until");
-    expect(validated(release({ from: at, until: "2026-04-01T00:00:00.000Z" })).ok).toBe(true);
-  });
-
-  it("a made attestation minted at version 3 reads at the current version unchanged", () => {
-    const made = { ...wellFormedAttestation(), schemaVersion: 3 };
-    const result = validated(made);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.record).toEqual({ ...made, schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation });
-    }
-  });
-
-  it("a release minted at version 3 is refused, naming the class it carries", () => {
-    const { audience: _a, extent: _e, terms: _t, ...rest } = release();
-    expect(errorOf({ ...rest, schemaVersion: 3, class: "public" })).toContain("class");
-  });
-
-  it("a release and a revocation minted at version 4 read at the current version unchanged", () => {
-    const revocation = { ...wellFormedAttestation(), purpose: "revoked", supersedes: [RELEASE_ID] };
-    for (const minted of [release(), revocation]) {
-      const result = validated({ ...minted, schemaVersion: 4 });
-      expect(result).toEqual({ ok: true, record: { ...minted, schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation } });
-    }
-  });
-});
-
-describe("a seal names the audience a record is sealed from, and no model relays one", () => {
-  function seal(rest: Record<string, unknown> = {}): Record<string, unknown> {
-    return { ...wellFormedAttestation(), purpose: "sealed", seal: { audience: "cast" }, ...rest };
-  }
-
-  function errorOf(fields: Record<string, unknown>): string {
-    const result = validated(fields);
-    expect(result.ok).toBe(false);
-    return result.ok ? "" : result.error;
-  }
-
-  it("accepts a seal of the shape the kernel mints", () => {
-    expect(validated(seal())).toEqual({ ok: true, record: seal() });
-  });
-
-  it("accepts a seal naming its closure, and keeps one naming no extent as it was minted", () => {
-    const closure = seal({ seal: { audience: "cast", extent: "closure" } });
-    expect(validated(closure)).toEqual({ ok: true, record: closure });
-    expect(validated(seal())).toEqual({ ok: true, record: seal() });
-  });
-
-  it("refuses a seal naming its record as its extent, which a seal naming none already says", () => {
-    expect(errorOf(seal({ seal: { audience: "cast", extent: "record" } }))).toContain("extent");
-  });
-
-  it("refuses a seal whose extent is neither the record nor its closure", () => {
-    expect(errorOf(seal({ seal: { audience: "cast", extent: "everything" } }))).toContain("extent");
-  });
-
-  it("refuses a seal naming no audience, or one outside the audience grammar", () => {
-    const { seal: _seal, ...unnamed } = seal();
-    expect(errorOf(unnamed)).toContain("seal");
-    expect(errorOf(seal({ seal: {} }))).toContain("audience");
-    expect(errorOf(seal({ seal: { audience: "Everyone!" } }))).toContain("audience");
-  });
-
-  it("refuses a seal carrying an audience, an extent or terms of a release", () => {
-    for (const field of ["audience", "extent", "terms"]) {
-      expect(errorOf(seal({ [field]: "public" })), field).toContain(field);
-    }
-  });
-
-  it("refuses a seal relayed through model, and takes one from a process on its signature", () => {
-    expect(errorOf(seal({ via: "model", principalClass: "agent" }))).toContain("model");
-    expect(validated(seal({ via: "process", principalClass: "agent" })).ok).toBe(true);
-  });
-
-  it("refuses a seal field on any attestation but a seal", () => {
-    expect(errorOf({ ...wellFormedAttestation(), seal: { audience: "cast" } })).toContain("seal");
-  });
-});
-
 describe("text a record states is composed, and text a record holds as data is kept as given", () => {
   const DECOMPOSED = "café";
 
@@ -1609,8 +1592,7 @@ describe("text a record states is composed, and text a record holds as data is k
     expect(!result.ok && result.error).toContain("$.scope");
   });
 
-  it("refuses a case slug and an attestation principal that are not in NFC", () => {
-    expect(validated({ ...wellFormedCase(), slug: DECOMPOSED }).ok).toBe(false);
+  it("refuses an attestation principal that is not in NFC", () => {
     expect(validated({ ...wellFormedAttestation(), schemaVersion: 5, principal: DECOMPOSED }).ok).toBe(false);
   });
 

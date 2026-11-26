@@ -1,0 +1,85 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "a project reading beyond its tree"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "check",
+      "args": [
+        "check",
+        "the app greets as its lockfile pins",
+        "--input",
+        "subtree:src",
+        "--input",
+        "lockfile:uv.lock",
+        "--input",
+        "pypi:tinyproject@file:index",
+        "node",
+        "check.js"
+      ]
+    },
+    {
+      "id": "relock",
+      "edit": {
+        "path": "$WORKSPACE/uv.lock",
+        "append": "# relocked\n"
+      }
+    },
+    {
+      "id": "check-relocked",
+      "args": [
+        "check",
+        "the app greets as its lockfile pins",
+        "--input",
+        "subtree:src",
+        "--input",
+        "lockfile:uv.lock",
+        "--input",
+        "pypi:tinyproject@file:index",
+        "node",
+        "check.js"
+      ],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "unknown-kind",
+      "args": ["check", "the image is pinned", "--input", "docker:redis", "node", "check.js"],
+      "exit": 2,
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "outside-tree",
+      "args": ["check", "the parent is pinned", "--input", "lockfile:../uv.lock", "node", "check.js"],
+      "exit": 2,
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "index-outside-tree",
+      "args": ["check", "the index is pinned", "--input", "pypi:tinyproject@file:///srv/pypi", "node", "check.js"],
+      "exit": 2,
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "why",
+      "args": ["why", "the app greets as its lockfile pins", "--full"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "render",
+      "args": ["render"],
+      "now": "2026-01-01T00:00:01.000Z"
+    }
+  ],
+  "replay": ["why", "render"],
+  "holds": ["why"],
+  "unrecorded": []
+}

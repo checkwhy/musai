@@ -2,12 +2,12 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CURRENT_SCHEMA_VERSIONS, recordId, versionString } from "@musai/records";
+import { CURRENT_SCHEMA_VERSIONS, exactDecimal } from "@musai/records";
 import { type FixtureRepo, makeFixtureRepo } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, describe, expect, test } from "vitest";
 import { gitRevParse, gitUpdateRefCas } from "../src/git.js";
-import { CasExhaustedError, DEFAULT_RETRY_POLICY, withCasRetry } from "../src/retry.js";
+import { CasExhaustedError, DEFAULT_RETRY_POLICY, PlannedTipMovedError, withCasRetry } from "../src/retry.js";
 import { Store, scopeRefName } from "../src/store.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -45,21 +45,14 @@ async function makeBarrierDir(): Promise<string> {
   return dir;
 }
 
-function caseValue(slug: string) {
+function ruleValue(name: string) {
   return {
-    kind: "case" as const,
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug,
-    claims: [],
-    preset: {
-      module: "musai.core",
-      contribution: "musai.core/race",
-      moduleRecord: recordId({ marker: "preset-module" }),
-    },
-    projectCommit: "0".repeat(40),
-    overrides: {},
-    evaluatorVersion: versionString("1"),
+    kind: "rule" as const,
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.rule,
+    name,
+    scope: { platform: "linux" },
+    weight: exactDecimal("1"),
+    contribution: null,
     supersedes: [],
   };
 }
@@ -101,13 +94,13 @@ describe("withCasRetry, bounded attempts and backoff", () => {
     repos.push(repo);
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
 
-    await store.putMany([{ kind: "case", value: caseValue("seed") }]);
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
 
-    const losing = store.putMany([{ kind: "case", value: caseValue("loser") }], {
+    const losing = store.putMany([{ kind: "rule", value: ruleValue("loser") }], {
       policy: { ...DEFAULT_RETRY_POLICY, maxAttempts: 1 },
       async beforeSwap() {
         // A concurrent writer lands before this lane swaps, so its swap must lose.
-        await store.putMany([{ kind: "case", value: caseValue("winner") }]);
+        await store.putMany([{ kind: "rule", value: ruleValue("winner") }]);
       },
     });
 
@@ -126,7 +119,7 @@ describe("withCasRetry, bounded attempts and backoff", () => {
       let callIndex = 0;
       let interference = 0;
 
-      await store.putMany([{ kind: "case", value: caseValue(`target-${Math.random()}`) }], {
+      await store.putMany([{ kind: "rule", value: ruleValue(`target-${Math.random()}`) }], {
         policy: { baseDelayMs: 10, growthFactor: 2, jitterFraction: 0.5, maxAttempts: 4 },
         random: () => randomValues[callIndex++ % randomValues.length]!,
         sleep: async () => {},
@@ -134,7 +127,7 @@ describe("withCasRetry, bounded attempts and backoff", () => {
         async beforeSwap(_tip, attemptNumber) {
           if (attemptNumber <= 3) {
             interference++;
-            await store.putMany([{ kind: "case", value: caseValue(`interference-${interference}-${Math.random()}`) }]);
+            await store.putMany([{ kind: "rule", value: ruleValue(`interference-${interference}-${Math.random()}`) }]);
           }
         },
       });
@@ -152,17 +145,45 @@ describe("withCasRetry, bounded attempts and backoff", () => {
   });
 });
 
+describe("withCasRetry, a write decided at a planned tip", () => {
+  test("lands on the tip it was planned at", async () => {
+    const repo = await makeFixtureRepo("planned");
+    repos.push(repo);
+    const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
+    const tip = await store.tip();
+    const [id] = await store.putMany([{ kind: "rule", value: ruleValue("planned") }], { planned: { tip } });
+    expect(await store.list("rule")).toContain(id);
+  });
+
+  test("refuses to land once another write moved the tip, rather than stacking on it", async () => {
+    const repo = await makeFixtureRepo("moved");
+    repos.push(repo);
+    const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
+    const planned = await store.tip();
+    const losing = store.putMany([{ kind: "rule", value: ruleValue("planned") }], {
+      planned: { tip: planned },
+      async beforeSwap() {
+        await store.putMany([{ kind: "rule", value: ruleValue("between") }]);
+      },
+    });
+    await expect(losing).rejects.toBeInstanceOf(PlannedTipMovedError);
+    expect(await store.list("rule")).toHaveLength(2);
+  });
+});
+
 describe("withCasRetry, a ref another process holds locked", () => {
   test("a write that finds the scope's ref locked retries, and lands once the lock is released", async () => {
     const repo = await makeFixtureRepo("locked");
     repos.push(repo);
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
-    await store.putMany([{ kind: "case", value: caseValue("seed") }]);
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
     const lock = join(repo.ctx.gitDir, `${scopeRefName(repo.scope)}.lock`);
     await writeFile(lock, "");
 
     let retries = 0;
-    const [id] = await store.putMany([{ kind: "case", value: caseValue("after-the-lock") }], {
+    const [id] = await store.putMany([{ kind: "rule", value: ruleValue("after-the-lock") }], {
       // The wait before a retry is where the other process lets go.
       sleep: () => rm(lock, { force: true }),
       onRetry: () => {
@@ -171,17 +192,17 @@ describe("withCasRetry, a ref another process holds locked", () => {
     });
 
     expect(retries).toBeGreaterThanOrEqual(1);
-    expect((await store.read(id!, "case")).kind).toBe("case");
+    expect((await store.read(id!, "rule")).kind).toBe("rule");
   });
 
   test("a lock that is never released exhausts the retry as contention, never as a raw failure", async () => {
     const repo = await makeFixtureRepo("stuck-lock");
     repos.push(repo);
     const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
-    await store.putMany([{ kind: "case", value: caseValue("seed") }]);
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
     await writeFile(join(repo.ctx.gitDir, `${scopeRefName(repo.scope)}.lock`), "");
 
-    const blocked = store.putMany([{ kind: "case", value: caseValue("behind-the-lock") }], {
+    const blocked = store.putMany([{ kind: "rule", value: ruleValue("behind-the-lock") }], {
       policy: { ...DEFAULT_RETRY_POLICY, maxAttempts: 3 },
       sleep: async () => {},
     });

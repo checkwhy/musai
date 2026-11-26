@@ -29,6 +29,15 @@ const parameterSchema = onFirstUse(() =>
     readonly statement: string;
     readonly tables: readonly string[];
     readonly properties: Record<string, unknown>;
+    readonly attested?: {
+      readonly record: string;
+      readonly principal: string;
+      readonly shown: string;
+      readonly actions: string;
+      readonly reviewed?: string;
+      readonly writings?: string;
+      readonly models?: string;
+    };
   }>(kernelPoint("query")!.input as Record<string, unknown> | boolean),
 );
 
@@ -320,6 +329,23 @@ export function queryDeclarationFromEntry(
     engine,
   );
   assertColumnsAnswerDeclaredRow(entry, columns, entry.output.properties.rows.items);
+  const attested = entry.input.attested;
+  const unprojected =
+    attested === undefined
+      ? []
+      : [
+          attested.record,
+          attested.principal,
+          attested.shown,
+          attested.actions,
+          ...[attested.reviewed, attested.writings, attested.models].filter((column) => column !== undefined),
+        ].filter((column) => !columns.includes(column));
+  if (unprojected.length > 0) {
+    throw new QueryRefusedError(
+      `refusing to register ${entry.id}: its attested columns ${unprojected.join(", ")} are no column its statement projects`,
+      [entry.id, ...unprojected],
+    );
+  }
   return {
     id: entry.id,
     version: entry.version,

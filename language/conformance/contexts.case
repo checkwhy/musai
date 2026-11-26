@@ -1,0 +1,519 @@
+=== case a-fork-hides-its-base-only-at-the-slots-it-states
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text ; one ; over step
+predicate tag(x: item) -> text ; many ; over step
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  p3 is point
+  after(p2) = p1
+  after(p3) = p2
+  base(f1) = w0
+in sheet(w0)
+  at step: p1
+    colour(box) = red
+  at step: p3
+    colour(box) = blue
+in sheet(f1)
+  at step: p1
+    colour(box) = white
+  at step: p2
+    colour(box) = green
+--- expect
+in sheet(f1): colour(box) = white at step: p1 is holds
+in sheet(f1): colour(box) = green at step: p2 is holds
+in sheet(f1): colour(box) = blue at step: p3 is holds
+in sheet(w0): colour(box) = red at step: p2 is holds
+--- after edit
++ a.stave:14 "    tag(box) = late"
+--- expect
+in sheet(f1): tag(box) has late at step: p3 is holds
+
+=== case two-bases-that-disagree-contest-the-slot
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text ; one
+predicate size(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in workspace(w)
+  base(both) = w0
+  base(both) = w1
+in sheet(w0)
+  colour(box) = red
+  size(box) = large
+in sheet(w1)
+  colour(box) = yellow
+  size(box) = large
+--- expect
+in sheet(both): colour(box) = red is open because contested
+in sheet(both): size(box) = large is holds
+
+=== case an-unsaid-slot-reads-empty-in-the-fork-and-stands-in-the-base
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text ; one ; over step
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  p3 is point
+  after(p2) = p1
+  after(p3) = p2
+  base(f3) = w0
+in sheet(w0)
+  at step: p1
+    colour(box) = red
+  at step: p3
+    colour(box) = blue
+in sheet(f3)
+  unsay colour(box) at step: p1
+--- expect
+in sheet(f3): colour(box) at step: p2 is fails
+in sheet(f3): colour(box) = blue at step: p3 is holds
+in sheet(w0): colour(box) = red at step: p2 is holds
+
+=== case a-learning-follows-the-author-and-a-borrowed-belief-keeps-its-error
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.in = Mill
+  bram learns cass.in
+  ivo learns cass.in = Quay
+  dora learns cass.in ; from ivo
+@dusk
+  cass.in = Quay
+--- expect
+bram believes cass.in = Mill at story-time: dusk is holds
+bram knows cass.in = Mill at story-time: dawn is holds
+bram knows cass.in = Quay at story-time: dusk is fails
+ivo knows cass.in = Quay at story-time: dawn is fails
+ivo knows cass.in = Quay at story-time: dusk is holds
+dora believes cass.in = Quay at story-time: dawn is holds
+finding foreknown(ivo, cass, in, Quay, dawn, dusk)
+--- after edit
+- reed.canon:6
++ reed.canon:6 "  cass.in = Docks"
+--- expect
+bram believes cass.in = Docks at story-time: dusk is holds
+dora believes cass.in = Quay at story-time: dawn is holds
+finding foreknown(ivo, cass, in, Quay, dawn, dusk)
+
+=== case a-finding-on-a-sealed-context-is-counted-for-whoever-it-is-sealed-from
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+context draft(d: item) ; held by ann ; sealed from bob
+predicate broken(x: item)
+finding bad() -> (x: item)
+  where broken(x)
+  says "{x} is broken"
+--- document a.stave
+uses t@1
+in draft(d1)
+  broken(vase)
+--- expect
+finding bad(vase)
+shown to ann finding bad(vase)
+shown to bob finding bad count 1
+
+=== case a-mind-holds-a-fixed-fact-only-from-when-it-learns-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate kin fixed
+predicate trade moves
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.kin = ivo
+  cass.trade = smuggler
+  secret blood: cass.kin ; keepers cass
+@dusk
+  bram learns cass.kin
+--- expect
+bram believes cass.kin = ivo at story-time: dawn is fails
+bram believes cass.kin = ivo at story-time: dusk is holds
+bram believes (cass.kin = ivo at story-time: dawn) at story-time: dusk is holds
+finding leak(blood, bram, dusk)
+no finding leak(blood, bram, dawn)
+
+=== case knowing-a-slot-is-believing-the-value-that-holds
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade fixed
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.trade = smuggler
+  secret cargo: cass.trade ; keepers cass
+  bram learns cass.trade = fisher
+  nell learns cass.trade = weaver
+  dora learns cass.trade = ferrier
+@dusk
+  ivo learns cass.trade
+--- expect
+bram knows cass.trade at story-time: dusk is fails
+no finding leak(cargo, bram)
+no finding leak(cargo, nell)
+no finding leak(cargo, dora)
+finding leak(cargo, ivo, dusk)
+
+=== case two-mind-kinds-share-a-scope-each-along-its-own-clock
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade fixed
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.trade = smuggler
+scene s1 at dusk order 1 pov bram
+  reveals cass.trade = smuggler
+scene s2 at dusk order 2 pov bram
+  relies cass.trade = smuggler
+--- expect
+no finding unprepared(s2)
+the-reader believes cass.trade = smuggler at telling: 1 is holds
+bram believes cass.trade = smuggler at story-time: dusk is fails
+
+=== case a-workspace-takes-a-personal-context-live-and-unsays-what-does-not-bind
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is principal ; open
+predicate colour(x: item) -> text
+predicate size(x: item) -> text
+--- document me.stave
+uses t@1
+in personal(ann)
+  colour(box) = red
+  size(box) = large
+  colour(cup) = blue
+--- document repo.stave
+uses t@1
+in workspace(repo)
+  bases(workspace(repo)) = personal(ann)
+  unsay cup
+  size(box) = small
+--- expect
+in workspace(repo): colour(box) = red is holds
+in workspace(repo): size(box) = small is holds
+in workspace(repo): colour(cup) = blue is fails
+--- after edit
+- me.stave:3
++ me.stave:3 "  colour(box) = green"
+--- expect
+in workspace(repo): colour(box) = green is holds
+
+=== case a-base-this-machine-does-not-hold-reads-as-nothing partial
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is principal ; open
+predicate colour(x: item) -> text
+--- document repo.stave
+uses t@1
+in workspace(repo)
+  bases(workspace(repo)) = personal(ann)
+  colour(box) = red
+--- expect
+finding type/absent-base
+in workspace(repo): colour(box) = red is holds
+
+=== case a-mind-holds-what-holds-of-itself-save-what-a-secret-keeps-from-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+predicate kind fixed
+moment dawn
+@dawn
+  bogdan.in = Mill
+  cass.kind = replica
+  secret made: cass.kind ; keepers ivo
+  lie cover: bogdan.in = Quay ; by bogdan ; to ana
+--- expect
+bogdan knows bogdan.in = Mill at story-time: dawn is holds
+no finding unknowing(cover)
+cass knows cass.kind at story-time: dawn is fails
+ivo knows cass.kind at story-time: dawn is fails
+
+=== case a-learning-with-a-value-keeps-it-and-records-who-said-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade moves
+predicate looks many
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.trade = smuggler
+  cass.looks = tall ; name tall-look
+  cass.looks = thin
+  nell learns cass.trade
+  nell learns cass.looks
+@dusk
+  bram learns cass.trade = fisher ; from nell
+  ivo learns @tall-look ; from nell
+  dora learns cass.trade ; from nell
+--- expect
+bram believes cass.trade = fisher at story-time: dusk is holds
+bram believes cass.trade = smuggler at story-time: dusk is fails
+told-by(bram, nell, cass, trade, dusk) is holds
+ivo believes cass.looks = tall at story-time: dusk is holds
+ivo believes cass.looks = thin at story-time: dusk is fails
+dora believes cass.trade = smuggler at story-time: dusk is holds
+
+=== case a-lies-listeners-hold-the-lie-and-not-each-others-beliefs
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+predicate trade moves
+moment dawn
+moment dusk after dawn
+@dawn
+  cass.in = Mill
+  cass.trade = smuggler
+  ana learns cass.trade = fisher
+@dusk
+  lie cover: cass.in = Quay ; by cass ; to ana, bram
+--- expect
+bram believes cass.in = Quay at story-time: dusk is holds
+ana believes cass.in = Quay at story-time: dusk is holds
+bram believes cass.trade = fisher at story-time: dusk is fails
+ana believes cass.trade = fisher at story-time: dusk is holds
+
+=== case two-faces-of-one-relation-hold-apart-and-its-members-are-filled
+--- document reed.canon
+world reed uses musai.world@1
+predicate bond moves
+moment dawn
+@dawn
+  tom+ana.bond = friends ; face public
+  ana+tom.bond = lovers ; face private
+--- expect
+"ana+tom".bond = friends at story-time: dawn, face: public is holds
+"ana+tom".bond = lovers at story-time: dawn, face: private is holds
+"ana+tom".member has tom is holds
+"ana+tom".member has ana is holds
+no finding forked-slot
+
+=== case an-inherited-mind-holds-what-the-dead-held-up-to-the-moment-and-nothing-after
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+predicate trade moves
+moment dawn
+moment noon after dawn
+moment dusk after noon
+@dawn
+  irina.in = Mill
+  cass.trade = smuggler
+  radu learns cass.trade
+@noon
+  irina.in = Quay
+  ra inherits irina, radu
+@dusk
+  irina.in = Docks
+--- expect
+ra believes (irina.in = Mill at story-time: dawn) at story-time: noon is holds
+ra believes cass.trade = smuggler at story-time: noon is holds
+ra believes cass.trade = smuggler at story-time: dawn is fails
+ra believes (irina.in = Docks at story-time: dusk) at story-time: dusk is fails
+
+=== case a-witness-learns-that-an-event-happened
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment fair
+@fair
+  cass.in = Quay
+event landing at fair in Quay
+  with cass
+--- expect
+cass believes landing.happens = fair at story-time: fair is holds
+nell believes landing.happens = fair at story-time: fair is fails
+
+=== case a-fork-reads-its-bases-unfilled-hole-as-open-and-their-fill-as-filled
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text
+--- document a.stave
+uses t@1
+in workspace(w)
+  base(f1) = w0
+  base(f2) = w0
+in sheet(w0)
+  hole colour(box) ; by ruling ann
+  hole colour(cup) ; by ruling ann
+  fill colour(cup) = red ; by ruling ann
+in sheet(f2)
+  unsay colour(box)
+--- expect
+in sheet(f1): colour(box) = red is open because hole
+in sheet(f1): colour(cup) = red is holds
+in sheet(f2): colour(box) = red is fails
+
+=== case a-forks-own-value-of-a-many-slot-stands-beside-its-bases-values
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate tag(x: item) -> text ; many
+predicate colour(x: item) -> text ; one
+--- document a.stave
+uses t@1
+in workspace(w)
+  base(f1) = w0
+in sheet(w0)
+  tag(box) = old
+  colour(box) = red
+in sheet(f1)
+  tag(box) = new
+  colour(box) = blue
+--- expect
+in sheet(f1): tag(box) has old is holds
+in sheet(f1): tag(box) has new is holds
+in sheet(f1): colour(box) = red is fails
+in sheet(f1): colour(box) = blue is holds
+
+=== case an-unsay-under-an-at-block-retracts-the-slot-at-that-point-only
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind sheet-name is party ; open
+  part base: many sheet-name
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+context sheet(s: sheet-name) over sheet(base(s)) ; held by s
+predicate colour(x: item) -> text ; one ; over step
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  p3 is point
+  after(p2) = p1
+  after(p3) = p2
+  base(f1) = w0
+in sheet(w0)
+  at step: p1
+    colour(box) = red
+  at step: p3
+    colour(box) = blue
+in sheet(f1)
+  at step: p1
+    unsay colour(box)
+--- expect
+in sheet(f1): colour(box) at step: p2 is fails
+in sheet(f1): colour(box) = blue at step: p3 is holds
+
+=== case a-later-learning-supersedes-a-belief-stated-earlier-and-a-belief-about-later-supersedes-along-it
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+predicate hears(k: person, s: item, p: predicate-name, v: value, m: point) ; many
+context mind(k: person, c: context) ; held by k ; mind along step
+  derive says(this, ?s, ?p, ?v) at step: ?m ; held ?m
+    when hears(k, ?s, ?p, ?v, ?m)
+predicate hue(a: item) -> text ; one ; over step
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  p3 is point
+  after(p2) = p1
+  after(p3) = p2
+  hears(bob, box, hue, green, p2)
+in mind(bob, workspace(w))
+  at step: p2
+    hue(box) = blue ; held p1
+in mind(ann, workspace(w))
+  at step: p1
+    hue(cup) = blue ; held p2
+  at step: p3
+    hue(cup) = red ; held p1
+--- expect
+(bob believes (hue(box) = blue)) at step: p1 is fails
+(bob believes (hue(box) = green)) at step: p2 is holds
+(bob believes (hue(box) = blue)) at step: p2 is fails
+(ann believes (hue(cup) = red)) at step: p3 is holds
+(ann believes (hue(cup) = blue)) at step: p2 is holds
+
+=== case knowing-an-open-slot-and-believing-a-slot-a-learning-may-contest-are-open
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind person is party ; open
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+predicate sees(k: person, s: item, p: predicate-name, m: point) ; many
+predicate hears(k: person, s: item, p: predicate-name, v: value, m: point) ; many
+context mind(k: person, c: context) ; held by k ; mind along step
+  derive says(this, ?s, ?p, ?v) at step: ?m ; held ?m
+    when sees(k, ?s, ?p, ?m) and says(c, ?s, ?p, ?v) at step: ?m
+  derive says(this, ?s, ?p, ?v) at step: ?m ; held ?m
+    when hears(k, ?s, ?p, ?v, ?m)
+predicate hue(a: item) -> text ; one ; over step
+predicate mood(a: item) -> text ; one ; assume open
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  hears(bob, box, hue, red, p1)
+  sees(bob, box, hue, p1)
+  at step: p1
+    hue(box) = blue
+    hue(box) = green
+--- expect
+(bob knows (mood(box))) at step: p1 is open
+(bob believes (hue(box) = red)) at step: p1 is open
+(bob believes (hue(box) = blue)) at step: p1 is open

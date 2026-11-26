@@ -1,5 +1,6 @@
 {
   "name": "@musai/records",
+  "description": "The canonical form, the nine record kinds and their declarations, the reason vocabulary, conditions and scopes, slots, dimensions, sealed values and paths.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

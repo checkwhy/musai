@@ -40,7 +40,8 @@ describe("an ssh-keygen that outlives its time limit", () => {
       principalClass: "person",
       via: "signature",
       purpose: "asserted",
-      at: timestamp("2026-01-01T00:00:00Z"),
+      at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: "a".repeat(40),
     });
     const allowedSignersPath = join(dir, "allowed_signers");
     await writeFile(allowedSignersPath, "");

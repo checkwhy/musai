@@ -1,0 +1,1 @@
+{"about":["lockfile:../uv.lock"],"code":"invocation","detail":"refusing to read ../uv.lock: an input's path is relative and stays inside the tree","reason":"invalid-input"}

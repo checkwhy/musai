@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { KernelError } from "@musai/records";
 import { execaSync } from "execa";
@@ -162,4 +162,44 @@ export function signalListed(entry: ListedProcess, signal: NodeJS.Signals): bool
   }
   signalIfLive(entry.pid, signal);
   return true;
+}
+
+/** What `pid`'s output descriptors name in Linux's `/proc`, as `socket:[inode]`, which every
+ * process holding the same end names alike; elsewhere, or once it has exited, none. */
+export function outputEnds(pid: number): ReadonlySet<string> {
+  if (process.platform !== "linux") {
+    return new Set();
+  }
+  const ends = new Set<string>();
+  for (const fd of ["1", "2"]) {
+    try {
+      ends.add(readlinkSync(join(PROCESS_TABLE, String(pid), "fd", fd)));
+    } catch {
+      // A process already gone leaves nothing to name.
+    }
+  }
+  return ends;
+}
+
+/** Every other process holding one of `ends`, read from Linux's `/proc`; elsewhere none, as no
+ * process table there names who holds a descriptor. */
+export function holdersOf(ends: ReadonlySet<string>, run: number): readonly number[] {
+  if (process.platform !== "linux" || ends.size === 0) {
+    return [];
+  }
+  const holders: number[] = [];
+  for (const entry of readdirSync(PROCESS_TABLE)) {
+    if (!/^\d+$/.test(entry) || Number(entry) === run || Number(entry) === process.pid) {
+      continue;
+    }
+    const dir = join(PROCESS_TABLE, entry, "fd");
+    try {
+      if (readdirSync(dir).some((fd) => ends.has(readlinkSync(join(dir, fd))))) {
+        holders.push(Number(entry));
+      }
+    } catch {
+      // A process that ended mid-scan, or one this user may not read, holds nothing reachable.
+    }
+  }
+  return holders;
 }

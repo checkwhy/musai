@@ -9,7 +9,7 @@ import { blobStoreOf, type FixtureRepo, fixedClock, foldedIndex, makeFixtureRepo
 import { execa } from "execa";
 import { afterEach, describe, expect, it } from "vitest";
 import { BuildRefusedError, buildModule, buildModuleArtefacts } from "../src/build.js";
-import { deriveManifest, ManifestError, MODULE_BUNDLE_GLOBAL, manifestBytes } from "../src/manifest.js";
+import { deriveManifest, ManifestError, MODULE_BUNDLE_GLOBAL } from "../src/manifest.js";
 import type { EsbuildMetafile } from "../src/metafile.js";
 import { bundleOwners, bundleProvenance, outsideModuleDirectory, PurlDerivationError } from "../src/purl.js";
 
@@ -108,7 +108,7 @@ describe("building the fixture module produces a manifest nobody wrote and a rec
 
     const firstRecord = (await store.read(first.moduleRecordId, "module")) as ModuleRecord;
     const secondRecord = (await store.read(second.moduleRecordId, "module")) as ModuleRecord;
-    expect(manifestBytes(secondRecord.manifest)).toEqual(manifestBytes(firstRecord.manifest));
+    expect(canonicalBytes(secondRecord.manifest)).toEqual(canonicalBytes(firstRecord.manifest));
   });
 
   it("names the source tree and both toolchain binaries by digest on the build's own receipt", async () => {
@@ -171,7 +171,7 @@ describe("producing a build's artefacts needs no workspace, and storing them mov
     expect(canonicalBytes(artefacts.buildReceipt)).toEqual(canonicalBytes(receipt));
 
     const record = (await store.read(result.moduleRecordId, "module")) as ModuleRecord;
-    expect(manifestBytes(artefacts.manifest)).toEqual(manifestBytes(record.manifest));
+    expect(canonicalBytes(artefacts.manifest)).toEqual(canonicalBytes(record.manifest));
     expect(artefacts.name).toBe(record.name);
     expect(artefacts.version).toBe(record.version);
 
@@ -235,8 +235,8 @@ describe("a build's recipe names nothing about where this checkout sits on disk"
 
     const recordHere = (await store.read(builtHere.moduleRecordId, "module")) as ModuleRecord;
     const recordThere = (await store.read(builtThere.moduleRecordId, "module")) as ModuleRecord;
-    expect(decoded(manifestBytes(recordThere.manifest)), "the derived manifest's canonical bytes").toBe(
-      decoded(manifestBytes(recordHere.manifest)),
+    expect(decoded(canonicalBytes(recordThere.manifest)), "the derived manifest's canonical bytes").toBe(
+      decoded(canonicalBytes(recordHere.manifest)),
     );
 
     expect(builtThere.moduleRecordId, "the module record id").toBe(builtHere.moduleRecordId);
@@ -402,7 +402,7 @@ describe("a manifest's contribution table does not depend on the order its typed
     );
 
     expect(manifestB.contributions.map((entry) => entry.id)).toEqual(manifestA.contributions.map((entry) => entry.id));
-    expect(manifestBytes(manifestB)).toEqual(manifestBytes(manifestA));
+    expect(canonicalBytes(manifestB)).toEqual(canonicalBytes(manifestA));
   });
 });
 
@@ -747,8 +747,8 @@ describe("a build draws from outside its module's directory only the packages th
 
     expect(byRealPath.manifest.packages).toEqual(["pkg:npm/%40acme/other@3.1.4"]);
     const decoded = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
-    expect(decoded(manifestBytes(byLinkedPath.manifest)), "the manifest built through the linked path").toBe(
-      decoded(manifestBytes(byRealPath.manifest)),
+    expect(decoded(canonicalBytes(byLinkedPath.manifest)), "the manifest built through the linked path").toBe(
+      decoded(canonicalBytes(byRealPath.manifest)),
     );
   });
 
@@ -1056,8 +1056,8 @@ describe("the one possible refusals a describe answer can still earn before any 
 });
 
 describe("the global a bundle assigns its exports onto", () => {
-  // Each host's call script cannot import this package, so it carries the name by value.
-  const carriedByValue = ["../../modules/src/module/host-child.ts", "../../modules/src/rule/sandbox-worker.ts"];
+  // The host's worker script cannot import this package, so it carries the name by value.
+  const carriedByValue = ["../../modules/src/rule/sandbox-worker.ts"];
 
   it.each(carriedByValue)("is spelled the same in %s as the bundler writes it", async (relativePath) => {
     const source = await readFile(fileURLToPath(new URL(relativePath, import.meta.url)), "utf8");

@@ -257,7 +257,7 @@ describe("performFetch: a citation is a run whose recipe is the locator and whos
 
 /** Assembled at run time, so no credential-shaped literal sits in this repository. */
 const CREDENTIAL_SHAPED: readonly { readonly shape: string; readonly text: string }[] = [
-  { shape: "a PEM private key", text: ["-----BEGIN OPENSSH ", "PRIVATE KEY-----"].join("") },
+  { shape: "a private key", text: ["-----BEGIN OPENSSH ", "PRIVATE KEY-----"].join("") },
   { shape: "an AWS access key id", text: ["AK", "IA", "Q".repeat(16)].join("") },
   { shape: "a GitHub token", text: ["gh", "p_", "a1".repeat(18)].join("") },
   { shape: "a GitHub token", text: ["github", "_pat_", "B2".repeat(11)].join("") },

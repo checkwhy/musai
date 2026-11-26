@@ -1,0 +1,1 @@
+{"decision":"block","reason":"You said \"all tests pass\" with no receipt minted this turn, and checking it would add pnpm to the workspace's tools. Mint one, or say what was not run: musai check 'all tests pass' --tool node --tool sh -- pnpm test"}

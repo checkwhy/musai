@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
-import { CURRENT_SCHEMA_VERSIONS, recordId, versionString } from "@musai/records";
+import { CURRENT_SCHEMA_VERSIONS, exactDecimal } from "@musai/records";
 import { fixedClock, SCENARIO_INSTANT } from "@musai/test-support";
 import type { GitContext } from "../../src/git.js";
 import { Store } from "../../src/store.js";
@@ -55,21 +55,14 @@ async function main(): Promise<void> {
   const ids = await store.putMany(
     [
       {
-        kind: "case",
+        kind: "rule",
         value: {
-          kind: "case",
-          schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-          type: null,
-          slug: `race-${lane}`,
-          claims: [],
-          preset: {
-            module: "musai.core",
-            contribution: "musai.core/race",
-            moduleRecord: recordId({ marker: "preset-module" }),
-          },
-          projectCommit: "0".repeat(40),
-          overrides: {},
-          evaluatorVersion: versionString("1"),
+          kind: "rule",
+          schemaVersion: CURRENT_SCHEMA_VERSIONS.rule,
+          name: `race-${lane}`,
+          scope: { platform: "linux" },
+          weight: exactDecimal("1"),
+          contribution: null,
           supersedes: [],
         },
       },

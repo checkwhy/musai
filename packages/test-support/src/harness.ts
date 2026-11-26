@@ -1,14 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  type Argument,
-  compareArguments,
-  type EvidenceHop,
-  type EvidenceKind,
-  type Ordering,
-  weakestLink,
-} from "@musai/evaluate";
-import { exactDecimal, type Scope } from "@musai/records";
+import { type Argument, type EvidenceHop, type EvidenceKind, readStatus, weakestLink } from "@musai/api-core";
+import { compareExactDecimal, exactDecimal, narrowerThan, type Scope } from "@musai/records";
 import { expect } from "vitest";
 
 interface OrderingFixtureArgument {
@@ -25,7 +18,7 @@ interface OrderingFixture {
   readonly arguments: readonly [OrderingFixtureArgument, OrderingFixtureArgument];
   readonly expected: {
     readonly winner: string;
-    readonly decidedBy: Ordering["decidedBy"];
+    readonly decidedBy: "evidence-kind" | "specificity" | "weight" | "equal";
   };
 }
 
@@ -58,13 +51,40 @@ function runOrderingFixture(file: string, fixture: OrderingFixture): void {
   const [rawFirst, rawSecond] = fixture.arguments;
   const first = toArgument(rawFirst);
   const second = toArgument(rawSecond);
-  const comparison = compareArguments(first, second);
-  const winnerId = comparison.winner === "a" ? first.id : comparison.winner === "b" ? second.id : "open";
-
   const context = `fixture ${file} (${fixture.source}): ${fixture.description}`;
-  expect(winnerId, `${context} — winner`).toBe(fixture.expected.winner);
-  expect(comparison.decidedBy, `${context} — justification`).toBe(fixture.expected.decidedBy);
+  expect(strongerOf(first, second), `${context} — winner`).toBe(fixture.expected.winner);
+  expect(stepDeciding(first, second), `${context} — justification`).toBe(fixture.expected.decidedBy);
 }
+
+/** The argument left standing when two challenge each other, or `open` where neither gives way. */
+export function strongerOf(a: Argument, b: Argument): string {
+  const read = readStatus({
+    claims: [],
+    arguments: new Map([
+      [a.id, a],
+      [b.id, b],
+    ]),
+    attacks: [
+      { attacker: a.id, target: b.id },
+      { attacker: b.id, target: a.id },
+    ],
+    rulings: [],
+  });
+  return read.label(a.id) === "in" ? a.id : read.label(b.id) === "in" ? b.id : "open";
+}
+
+/** The first step of the ordering on which two arguments differ. */
+function stepDeciding(a: Argument, b: Argument): FixtureJustification {
+  if (a.evidenceKind !== b.evidenceKind) {
+    return "evidence-kind";
+  }
+  if (narrowerThan(a.scope, b.scope) || narrowerThan(b.scope, a.scope)) {
+    return "specificity";
+  }
+  return compareExactDecimal(a.declaredWeight, b.declaredWeight) === 0 ? "equal" : "weight";
+}
+
+type FixtureJustification = OrderingFixture["expected"]["decidedBy"];
 
 function runWeakestLinkFixture(file: string, fixture: WeakestLinkFixture): void {
   if (fixture.expected.cappedKind === undefined || fixture.expected.cappedHopIndex === undefined) {

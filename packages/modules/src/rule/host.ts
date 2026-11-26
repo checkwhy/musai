@@ -7,7 +7,7 @@ import { setFlagsFromString } from "node:v8";
 import { Script } from "node:vm";
 import { Worker } from "node:worker_threads";
 import type { SlotRegistry } from "@musai/records";
-import { conditionReadText, KernelError, resolveSlot, type SlotLayers } from "@musai/records";
+import { conditionReadText, KernelError, resolveCoreSlot, type SlotLayers } from "@musai/records";
 import { packageRootFrom } from "@musai/store";
 import type { RuleInput, RuleOutput } from "./contract.js";
 import {
@@ -128,12 +128,10 @@ export interface InvocationLimits {
   readonly memoryLimitMb?: number;
 }
 
-export const INVOCATION_LIMITS_SLOT_ID = "musai.core/invocation-limits";
-
 /** The limits the registry resolves to through `layers`, resolved once by a caller and handed to
  * every host it invokes. */
 export function invocationLimitsFromSlots(registry: SlotRegistry, layers: SlotLayers = {}): InvocationLimits {
-  const resolution = resolveSlot(INVOCATION_LIMITS_SLOT_ID, registry, layers);
+  const resolution = resolveCoreSlot("invocationLimits", registry, layers);
   const value = resolution.value as { readonly timeLimitMs: number; readonly memoryLimitMb: number };
   return { timeLimitMs: value.timeLimitMs, memoryLimitMb: value.memoryLimitMb };
 }
@@ -288,12 +286,13 @@ export class InProcessHost {
     if (meta === undefined) {
       throw new TypeError("invoke was called with a handle this host did not load");
     }
+    const { entry, point } = contribution;
+    // A contribution whose work grows with what it reads declares more than the workspace's bound.
     const effectiveLimits: Required<InvocationLimits> = {
-      timeLimitMs: limits.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS,
-      memoryLimitMb: limits.memoryLimitMb ?? DEFAULT_MEMORY_LIMIT_MB,
+      timeLimitMs: Math.max(limits.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS, entry.limits?.timeLimitMs ?? 0),
+      memoryLimitMb: Math.max(limits.memoryLimitMb ?? DEFAULT_MEMORY_LIMIT_MB, entry.limits?.memoryLimitMb ?? 0),
     };
     const readLog = readLogForRequest(request);
-    const { entry, point } = contribution;
 
     if (request.contribution !== entry.kind) {
       return {

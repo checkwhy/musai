@@ -1,0 +1,7 @@
+{
+  "name": "session-receipt-fixture",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"process.exit(0)\""
+  }
+}

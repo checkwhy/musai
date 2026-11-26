@@ -1,0 +1,78 @@
+{
+  "steps": [
+    {
+      "id": "first-draft",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/first",
+        "message": "the weir as first drafted"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "declared",
+      "args": ["musai.world", "declare", "--world", "weir", "--sources", "canon"]
+    },
+    {
+      "id": "at-cut",
+      "args": ["musai.world", "at", "--world", "weir", "--at", "flood", "--subject", "mara"]
+    },
+    {
+      "id": "at-full",
+      "args": ["musai.world", "at", "--world", "weir", "--at", "flood", "--subject", "mara", "--full"]
+    },
+    {
+      "id": "orphaned-draft",
+      "copy": {
+        "from": "$SCENARIO/orphaned/canon",
+        "to": "$WORKSPACE/canon"
+      }
+    },
+    {
+      "id": "orphaned",
+      "args": ["musai.world", "build", "--world", "weir", "--sources", "canon"]
+    },
+    {
+      "id": "orphan-refused",
+      "args": ["musai.world", "declare", "--world", "weir", "--sources", "canon"],
+      "exit": 2
+    },
+    {
+      "id": "renamed-draft",
+      "copy": {
+        "from": "$SCENARIO/renamed/canon",
+        "to": "$WORKSPACE/canon"
+      }
+    },
+    {
+      "id": "renamed",
+      "args": ["musai.world", "build", "--world", "weir", "--sources", "canon"]
+    },
+    {
+      "id": "redeclared",
+      "args": ["musai.world", "declare", "--world", "weir", "--sources", "canon"]
+    },
+    {
+      "id": "settled",
+      "args": ["musai.world", "build", "--world", "weir", "--sources", "canon"]
+    },
+    {
+      "id": "timeline",
+      "args": ["musai.world", "timeline", "--world", "weir", "--subject", "mara"]
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "weir"]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

@@ -19,17 +19,9 @@ export {
   writeFixtureReceipt,
   writeGolden,
 } from "./fixtures.js";
-export { deriveManifest, ManifestError, MODULE_BUNDLE_GLOBAL, manifestBytes } from "./manifest.js";
+export { deriveManifest, ManifestError, MODULE_BUNDLE_GLOBAL } from "./manifest.js";
 export type { EsbuildMetafile, EsbuildMetafileImport, EsbuildMetafileInput } from "./metafile.js";
 export { bundleProvenance, PurlDerivationError } from "./purl.js";
-export {
-  DEFAULT_TEMPLATE,
-  type ScaffoldModuleOptions,
-  type ScaffoldModuleResult,
-  ScaffoldRefusedError,
-  scaffoldModule,
-  type TemplateReference,
-} from "./scaffold.js";
 export {
   type FixtureResult,
   type Mismatch,

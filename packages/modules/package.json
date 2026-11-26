@@ -1,5 +1,6 @@
 {
   "name": "@musai/modules",
+  "description": "The module envelope, the contribution points, the hosts that run a module, manifests, install and the registries read from them.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

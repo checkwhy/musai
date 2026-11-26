@@ -4,20 +4,11 @@ import { join } from "node:path";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { installedManifests, type OperationContext, openWorkspace } from "@musai/api-core";
 import { checkForListChanges } from "@musai/mcp";
-import {
-  type CaseRecord,
-  type ClaimRecord,
-  CURRENT_SCHEMA_VERSIONS,
-  claimTypesFrom,
-  recordId,
-  slotFor,
-  TRIPLE_CLAIM_TYPE,
-  TRIPLE_DECLARATION,
-  versionString,
-} from "@musai/records";
+import { type ClaimRecord, CURRENT_SCHEMA_VERSIONS, claimTypesFrom, slotFor } from "@musai/records";
 import { initWorkspace, MUSAI_DIR, Store } from "@musai/store";
-import { fixedClock, installEmptyModule } from "@musai/test-support";
+import { fixedClock, installEmptyModule, placeWorkspaceKey } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { TRIPLE_CLAIM_TYPE, TRIPLE_DECLARATION } from "../../src/core.js";
 
 const now = fixedClock("2026-01-01T00:00:00.000Z");
 
@@ -25,12 +16,11 @@ function stubServer() {
   return {
     sendToolListChanged: vi.fn().mockResolvedValue(undefined),
     sendResourceListChanged: vi.fn().mockResolvedValue(undefined),
-    sendPromptListChanged: vi.fn().mockResolvedValue(undefined),
   };
 }
 
-/** A case and its one base triple claim in one batch: no module record among them. */
-async function bookCaseOverAClaim(workspace: string, scope: string, slug: string): Promise<void> {
+/** One base triple claim: no module record. */
+async function putAClaim(workspace: string, scope: string, slug: string): Promise<void> {
   const store = new Store({
     ctx: { gitDir: join(workspace, MUSAI_DIR) },
     scope,
@@ -51,26 +41,7 @@ async function bookCaseOverAClaim(workspace: string, scope: string, slug: string
     evidence: [],
     exclusiveGroup: null,
   };
-  const caseRecord: CaseRecord = {
-    kind: "case",
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-    type: null,
-    slug,
-    claims: [recordId(claim)],
-    preset: {
-      module: "musai.core",
-      contribution: "musai.core/bare",
-      moduleRecord: recordId({ marker: "list-changed-test" }),
-    },
-    projectCommit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-    overrides: {},
-    evaluatorVersion: versionString("1"),
-  };
-  await store.putMany([
-    { kind: "claim", value: claim },
-    { kind: "case", value: caseRecord },
-  ]);
+  await store.putMany([{ kind: "claim", value: claim }]);
 }
 
 describe("checkForListChanges", () => {
@@ -80,7 +51,7 @@ describe("checkForListChanges", () => {
 
   beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-mcp-list-changed-"));
-    await initWorkspace(workspace, { now });
+    await placeWorkspaceKey((await initWorkspace(workspace, { now })).gitDir, now);
     context = { workspace, scope, now };
   });
 
@@ -93,7 +64,6 @@ describe("checkForListChanges", () => {
     const cursor = await checkForListChanges(server as unknown as Server, context, undefined, true);
     expect(server.sendToolListChanged).not.toHaveBeenCalled();
     expect(server.sendResourceListChanged).not.toHaveBeenCalled();
-    expect(server.sendPromptListChanged).not.toHaveBeenCalled();
 
     const second = await checkForListChanges(server as unknown as Server, context, cursor, true);
     expect(second).toBe(cursor);
@@ -109,7 +79,6 @@ describe("checkForListChanges", () => {
     const after = await checkForListChanges(server as unknown as Server, context, before, true);
     expect(server.sendToolListChanged).toHaveBeenCalledTimes(1);
     expect(server.sendResourceListChanged).toHaveBeenCalledTimes(1);
-    expect(server.sendPromptListChanged).toHaveBeenCalledTimes(1);
     expect(after).not.toBe(before);
 
     using opened = await openWorkspace({ workspace, scope, now });
@@ -129,16 +98,15 @@ describe("checkForListChanges", () => {
     expect(server.sendToolListChanged).toHaveBeenCalledTimes(1);
   });
 
-  test("a claim put and a case booked fire no list-changed notification, since neither changes an installed manifest", async () => {
+  test("a claim put fires no list-changed notification, since it changes no installed manifest", async () => {
     const before = await checkForListChanges(stubServer() as unknown as Server, context, undefined, true);
 
-    await bookCaseOverAClaim(workspace, scope, "no-manifest-changes");
+    await putAClaim(workspace, scope, "no-manifest-changes");
 
     const server = stubServer();
     const after = await checkForListChanges(server as unknown as Server, context, before, true);
     expect(after).not.toBe(before);
     expect(server.sendToolListChanged).toHaveBeenCalledTimes(0);
     expect(server.sendResourceListChanged).toHaveBeenCalledTimes(0);
-    expect(server.sendPromptListChanged).toHaveBeenCalledTimes(0);
   });
 });

@@ -12,17 +12,19 @@ export async function removeTrustFile(ctx: GitContext, filename: string): Promis
   await writeMainFiles(ctx, { [filename]: null }, fixedClock(SCENARIO_INSTANT));
 }
 
-/** The first record `mint` gives, a minute apart, whose id sorts before `rival`'s, for a test
- * that needs a hash order it cannot choose. */
-export function mintedSortingBefore<T extends { readonly id: string }>(
+/** The first record `mint` gives, a minute apart within one day, whose id sorts on `side` of
+ * `rival`'s, for a test that needs a hash order it cannot choose. */
+export function mintedSorting<T extends { readonly id: string }>(
+  side: "before" | "after",
   rival: { readonly id: string },
   mint: (at: Timestamp) => T,
 ): T {
-  for (let minute = 0; minute < 60; minute += 1) {
-    const minted = mint(timestamp(`2026-01-10T00:${String(minute).padStart(2, "0")}:00.000Z`));
-    if (minted.id < rival.id) {
+  for (let minute = 0; minute < 24 * 60; minute += 1) {
+    const at = new Date(Date.UTC(2026, 0, 10, 0, minute)).toISOString();
+    const minted = mint(timestamp(at));
+    if (side === "before" ? minted.id < rival.id : minted.id > rival.id) {
       return minted;
     }
   }
-  throw new RangeError(`no record minted within the hour sorts before ${rival.id}`);
+  throw new RangeError(`no record minted within the day sorts ${side} ${rival.id}`);
 }

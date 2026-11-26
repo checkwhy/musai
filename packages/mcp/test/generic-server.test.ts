@@ -6,7 +6,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   type CallToolResult,
-  PromptListChangedNotificationSchema,
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -14,10 +13,9 @@ import {
   type OperationContext,
   type OperationDescriptor,
   OperationError,
-  runHandler,
   type SubscriptionTrace,
 } from "@musai/api-core";
-import { type Audience, type ContributionEntry, recordId, recordPath, versionString } from "@musai/records";
+import { type ContributionEntry, recordId, recordPath, versionString } from "@musai/records";
 import { CALL_LOG_DIR, initWorkspace, LOCAL_DIR, MUSAI_DIR } from "@musai/store";
 import {
   commitAroundTheStore,
@@ -25,7 +23,8 @@ import {
   fixtureRunRecord,
   installEmptyModule,
   installModuleRecord,
-  writeTrustFile,
+  listedTool,
+  placeWorkspaceKey,
 } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { openCallLog } from "../src/call-log.js";
@@ -250,19 +249,14 @@ const PUBLIC_GREETING: McpDistribution = {
 
 const MOUNTING: McpDistribution = { ...BARE, extensions: { mcp: { tools: [WAVE], resources: RESOURCES } } };
 
-const keptRuns: string[] = [];
-
-/** Works in what the machine keeps for its author, so any clearance withholds it. */
 const KEEP: OperationDescriptor = {
   ...GREET,
   id: "fixture.keep",
   effect: "write",
-  authorOnly: true,
   documentation: "Answers from what the author keeps.",
   cli: { ...GREET.cli, verb: "keep", describe: "answer from what the author keeps" },
   renderText: () => "kept",
   handler: async () => {
-    keptRuns.push("ran");
     return { greeting: "kept", count: 0 };
   },
 };
@@ -291,8 +285,6 @@ const PUBLIC_KEEPING: McpDistribution = {
   publicOperations: new Set([`${GREET.id}@${GREET.version}`, `${KEEP.id}@${KEEP.version}`]),
   extensions: { mcp: { tools: [KEEP_INSTEAD] } },
 };
-
-const WRITER = "writer" as Audience;
 
 const namingToolSessions: McpToolSession[] = [];
 
@@ -399,12 +391,12 @@ describe("a server built from the distribution it is handed", () => {
     greetedInstead.length = 0;
     nodded.length = 0;
     keptInstead.length = 0;
-    keptRuns.length = 0;
     readUris.length = 0;
     namingToolSessions.length = 0;
     namingReadSessions.length = 0;
     workspace = await mkdtemp(join(tmpdir(), "musai-mcp-generic-server-"));
-    await initWorkspace(workspace, { now });
+    const { gitDir } = await initWorkspace(workspace, { now });
+    await placeWorkspaceKey(gitDir, now);
     context = { workspace, scope, now };
   });
 
@@ -415,8 +407,8 @@ describe("a server built from the distribution it is handed", () => {
     await rm(workspace, { recursive: true, force: true });
   });
 
-  async function connect(distribution: McpDistribution = FIXTURE, lab = false): Promise<void> {
-    server = createMcpServer(distribution, context, { lab });
+  async function connect(distribution: McpDistribution = FIXTURE, lab = false, json = true): Promise<void> {
+    server = createMcpServer(distribution, context, { lab, json });
     client = new Client({ name: "generic-server-client", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -429,7 +421,7 @@ describe("a server built from the distribution it is handed", () => {
     const { tools } = await client.listTools();
 
     expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet", "fixture_wave"]);
-    expect(tools[1]).toEqual(WAVE.tool);
+    expect(tools[1]).toEqual(listedTool(WAVE.tool));
     expect(client.getServerVersion()).toEqual({ name: "fixture", version: "1.2.3" });
   });
 
@@ -551,17 +543,14 @@ describe("a server built from the distribution it is handed", () => {
   test("declares no resources capability for a distribution whose extension brings no resources", async () => {
     await connect();
 
-    expect(client.getServerCapabilities()).toEqual({ tools: {}, prompts: {} });
+    expect(client.getServerCapabilities()).toEqual({ tools: { listChanged: true } });
   });
 
-  test("after an install, a session over a distribution with no resources sends the tools and prompts list-changed notifications and no resources one, and raises nothing", async () => {
+  test("after an install, a session over a distribution with no resources sends the tools list-changed notification and no resources one, and raises nothing", async () => {
     await installEmptyModule(workspace, scope, "generic-server-fixture", now);
     await connect();
     const received: string[] = [];
     client.setNotificationHandler(ToolListChangedNotificationSchema, (notification) => {
-      received.push(notification.method);
-    });
-    client.setNotificationHandler(PromptListChangedNotificationSchema, (notification) => {
       received.push(notification.method);
     });
     client.setNotificationHandler(ResourceListChangedNotificationSchema, (notification) => {
@@ -572,7 +561,7 @@ describe("a server built from the distribution it is handed", () => {
     await client.ping();
 
     expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet", "fixture_wave"]);
-    expect(received).toEqual(["notifications/tools/list_changed", "notifications/prompts/list_changed"]);
+    expect(received).toEqual(["notifications/tools/list_changed"]);
   });
 
   test("an extension tool sharing a projected tool's name stands in that tool's place, and its call reaches its own handler rather than the registry", async () => {
@@ -586,7 +575,7 @@ describe("a server built from the distribution it is handed", () => {
     const parted = (await client.callTool({ name: "fixture_part", arguments: {} })) as CallToolResult;
 
     expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet", "fixture_part"]);
-    expect(tools[0]).toEqual(GREET_INSTEAD.tool);
+    expect(tools[0]).toEqual(listedTool(GREET_INSTEAD.tool));
     expect(greeted.content).toEqual([{ type: "text", text: "greeted the fixture instead" }]);
     expect(greeted.structuredContent).toBeUndefined();
     expect(greetedInstead).toHaveLength(1);
@@ -604,7 +593,7 @@ describe("a server built from the distribution it is handed", () => {
     }
 
     expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet", "fixture_part"]);
-    expect(tools[0]).toEqual(GREET_WIDER.tool);
+    expect(tools[0]).toEqual(listedTool(GREET_WIDER.tool));
     expect(answers).toEqual([
       { greeting: "hello", count: 2, from: "the extension" },
       { greeting: "goodbye", count: 1 },
@@ -652,33 +641,7 @@ describe("a server built from the distribution it is handed", () => {
     expect(results).toEqual([undefined, undefined, undefined]);
   });
 
-  async function clearedToWriter(): Promise<void> {
-    await writeTrustFile({ gitDir: join(workspace, MUSAI_DIR) }, "audiences", `${WRITER}\n`);
-    context = { ...context, clearance: WRITER };
-  }
-
-  test.each([
-    ["outside lab", false],
-    ["in lab", true],
-  ])("%s, an extension over an operation the clearance withholds is neither listed nor callable", async (_, lab) => {
-    await clearedToWriter();
-    await connect(PUBLIC_KEEPING, lab);
-
-    const { tools } = await client.listTools();
-    const refused = (await client.callTool({ name: "fixture_keep", arguments: {} })) as CallToolResult;
-
-    expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet"]);
-    expect(refused.isError).toBe(true);
-    expect(JSON.parse((refused.content[0] as { text: string }).text)).toMatchObject({
-      reason: "invalid-input",
-      about: [`${KEEP.id}@${KEEP.version}`],
-      detail: expect.stringContaining(WRITER),
-    });
-    expect(keptInstead).toEqual([]);
-  });
-
   test("outside lab and in it, every name the listing holds is callable and every name it leaves out is refused", async () => {
-    await clearedToWriter();
     const answered: Record<string, boolean> = {};
     for (const lab of [false, true]) {
       await connect(PUBLIC_KEEPING, lab);
@@ -694,26 +657,6 @@ describe("a server built from the distribution it is handed", () => {
     }
 
     expect(Object.values(answered)).toEqual([true, true, true, true, true, true]);
-  });
-
-  test.each([
-    ["input its schema refuses", { stray: true }],
-    ["a head that has moved", { expectHead: "0".repeat(40) }],
-    ["input its schema admits", {}],
-  ])("a call with %s to an operation the clearance withholds is refused as the API refuses it", async (_, args) => {
-    await clearedToWriter();
-    await connect(PUBLIC_KEEPING, true);
-    const { expectHead, ...input } = args as { expectHead?: string };
-
-    const overMcp = (await client.callTool({ name: "fixture_keep", arguments: args })) as CallToolResult;
-    const overApi = await runHandler(KEEP, input, { ...context, ...(expectHead === undefined ? {} : { expectHead }) })
-      .then(() => undefined)
-      .catch((error: OperationError) => ({ reason: error.reason, about: error.about, detail: error.detail }));
-
-    expect(overMcp.isError).toBe(true);
-    expect(overApi).toBeDefined();
-    expect(JSON.parse((overMcp.content[0] as { text: string }).text)).toEqual(overApi);
-    expect(keptRuns).toEqual([]);
   });
 
   test("a contribution that collides with a listed name is withheld, and every other tool stays listed and callable", async () => {
@@ -845,17 +788,10 @@ describe("a server built from the distribution it is handed", () => {
     ).toHaveLength(1);
   });
 
-  test.each([
-    ["it stands over an operation the clearance withholds", true, "keeps for its author"],
-    ["outside lab, no public operation holds its name", false, "offers no operation named fixture_keep"],
-  ])("an uncompilable extension left out because %s is logged with that reason", async (_, cleared, reason) => {
-    if (cleared) {
-      await clearedToWriter();
-    }
+  test("an uncompilable extension left out because, outside lab, no public operation holds its name is logged with that reason", async () => {
     const unreached: unknown[] = [];
     const keepless = { ...PUBLIC_KEEPING, publicOperations: new Set([`${GREET.id}@${GREET.version}`]) };
-    const distribution = cleared ? PUBLIC_KEEPING : keepless;
-    await connect({ ...distribution, extensions: { mcp: { tools: [uncompilableTool("fixture_keep", unreached)] } } });
+    await connect({ ...keepless, extensions: { mcp: { tools: [uncompilableTool("fixture_keep", unreached)] } } });
 
     await client.listTools();
 
@@ -863,7 +799,7 @@ describe("a server built from the distribution it is handed", () => {
       (logged) => (logged["response"] as { error?: { code: string } }).error?.code === "schema-uncompilable",
     );
     const message = (row!["response"] as { error: { message: string } }).error.message;
-    expect(message).toContain(reason);
+    expect(message).toContain("offers no operation named fixture_keep");
     expect(message).not.toMatch(/^withheld from tools\/list: /);
     expect(unreached).toEqual([]);
   });
@@ -894,14 +830,21 @@ describe("a server built from the distribution it is handed", () => {
     });
   });
 
-  test("answers a refused prompt as a JSON-RPC error whose data is the refusal's reason, what it is about and its detail", async () => {
-    await connect(BARE);
+  test("answers a refused read without --json in the sentence a tool refusal ends with, its ids escaped, and no data", async () => {
+    await connect(REFUSING, false, false);
 
-    const refused = await client.getPrompt({ name: "fixture_unlisted" }).catch((caught: unknown) => caught);
+    const resource = await client.readResource({ uri: "fixture://nothing" }).catch((caught: unknown) => caught);
+    const escaped = await client
+      .readResource({ uri: "fixture://\u001b[2Jtwo\nlines" })
+      .catch((caught: unknown) => caught as { message: string; data?: unknown });
 
-    expect(refused).toMatchObject({
-      data: { reason: "no-such-record", about: ["fixture_unlisted"], detail: "no prompt named fixture_unlisted" },
-    });
+    expect((resource as Error).message).toContain(
+      "nothing is held at fixture://nothing\n(refused as no-such-record; it names fixture://nothing)",
+    );
+    expect((resource as { data?: unknown }).data).toBeUndefined();
+    expect((escaped as Error).message).toContain(
+      "(refused as no-such-record; it names fixture://\\u001b[2Jtwo\\u000alines)",
+    );
   });
 
   test("logs an extension tool's error result as a failed call carrying the content it answered", async () => {
@@ -1040,7 +983,7 @@ describe("a server built from the distribution it is handed", () => {
 
     expect(tools.map((tool) => tool.name)).toEqual(["fixture_greet"]);
     expect(greeted.structuredContent).toEqual({ greeting: "hello", count: 2 });
-    expect(client.getServerCapabilities()).toEqual({ tools: {}, prompts: {} });
+    expect(client.getServerCapabilities()).toEqual({ tools: { listChanged: true } });
   });
 
   test("a distribution whose extension brings resources declares the capability, lists them as it declares them, and routes every read to its reader under the session's context", async () => {
@@ -1050,7 +993,10 @@ describe("a server built from the distribution it is handed", () => {
     const { resourceTemplates } = await client.listResourceTemplates();
     const { contents } = await client.readResource({ uri: "fixture://anyone" });
 
-    expect(client.getServerCapabilities()).toEqual({ tools: {}, resources: {}, prompts: {} });
+    expect(client.getServerCapabilities()).toEqual({
+      tools: { listChanged: true },
+      resources: { listChanged: true },
+    });
     expect(resources).toEqual(RESOURCES.resources);
     expect(resourceTemplates).toEqual(RESOURCES.templates);
     expect(contents).toEqual([{ uri: "fixture://anyone", mimeType: "text/plain", text: "read fixture://anyone" }]);
@@ -1058,14 +1004,11 @@ describe("a server built from the distribution it is handed", () => {
     expect(readUris[0]!.session.context).toEqual(asServed(context));
   });
 
-  test("after an install, a session over a distribution with resources sends the tools, resources and prompts list-changed notifications", async () => {
+  test("after an install, a session over a distribution with resources sends the tools and resources list-changed notifications", async () => {
     await installEmptyModule(workspace, scope, "generic-server-fixture", now);
     await connect(MOUNTING);
     const received: string[] = [];
     client.setNotificationHandler(ToolListChangedNotificationSchema, (notification) => {
-      received.push(notification.method);
-    });
-    client.setNotificationHandler(PromptListChangedNotificationSchema, (notification) => {
       received.push(notification.method);
     });
     client.setNotificationHandler(ResourceListChangedNotificationSchema, (notification) => {
@@ -1075,11 +1018,7 @@ describe("a server built from the distribution it is handed", () => {
     await client.listTools();
     await client.ping();
 
-    expect(received).toEqual([
-      "notifications/tools/list_changed",
-      "notifications/resources/list_changed",
-      "notifications/prompts/list_changed",
-    ]);
+    expect(received).toEqual(["notifications/tools/list_changed", "notifications/resources/list_changed"]);
   });
 });
 
@@ -1098,7 +1037,8 @@ describe("a server whose distribution projects one tool name twice", () => {
       ]),
     };
 
-    const built = () => createMcpServer(colliding, { workspace: "unopened", scope: "default", now }, { lab: true });
+    const built = () =>
+      createMcpServer(colliding, { workspace: "unopened", scope: "default", now }, { lab: true, json: true });
 
     expect(built).toThrow(`${first.id}@${first.version}`);
     expect(built).toThrow(`${second.id}@${second.version}`);
@@ -1107,9 +1047,9 @@ describe("a server whose distribution projects one tool name twice", () => {
   test("two extension tools of one name refuse to build the server", () => {
     const twice: McpDistribution = { ...BARE, extensions: { mcp: { tools: [WAVE, { ...WAVE }] } } };
 
-    expect(() => createMcpServer(twice, { workspace: "unopened", scope: "default", now }, { lab: true })).toThrow(
-      WAVE.tool.name,
-    );
+    expect(() =>
+      createMcpServer(twice, { workspace: "unopened", scope: "default", now }, { lab: true, json: true }),
+    ).toThrow(WAVE.tool.name);
   });
 });
 

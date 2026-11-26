@@ -1,4 +1,3 @@
-import { ageLimitMsFromSlot, type NeedOutcome, satisfyNeeds } from "@musai/evaluate";
 import {
   invocationLimitsFromSlots,
   type Need,
@@ -9,30 +8,47 @@ import {
 import {
   ANY_SCOPE,
   type AttestationRecord,
+  CURRENT_SCHEMA_VERSIONS,
+  type IsolationLevel,
+  isComputedRun,
   isKernelError,
   isPlainObject,
   isRelayedChannel,
   type MusaiRecord,
-  PACK_ATTEST_PURPOSES,
-  PACK_IRREVERSIBLE_SLOT_ID,
   type PrincipalClass,
+  parseInvariance,
   type RecordId,
   type RecordKind,
+  type ResourceDescriptor,
   recordId,
-  resolveSlot,
+  repositoryNamedBy,
+  resolveCoreSlot,
   slotFor,
   type ViaChannel,
   validateRecord,
 } from "@musai/records";
-import { type PutItem, SLOTS_CONFIG_KEY } from "@musai/store";
-import { type Attestation, may, mintAttestation } from "@musai/trust";
+import { type CasRetryHooks, type PutItem, SLOTS_CONFIG_KEY } from "@musai/store";
+import {
+  type Attestation,
+  allow,
+  may,
+  mintAttestation,
+  POLICY_FILE,
+  type PolicyAction,
+  type PolicyRefusal,
+  receiptGrade,
+} from "@musai/trust";
 import { buildAdmissionWorkspace } from "./admission.js";
+import { ageLimitMsFromSlot, type NeedOutcome, satisfyNeeds } from "./claims/restart.js";
 import type { OperationContext } from "./context.js";
 import { OperationError } from "./errors.js";
 import { installedModules } from "./events.js";
-import { actingPrincipal, NO_PRINCIPAL_REMEDY, noPrincipal, type PrincipalSources } from "./principal.js";
+import { countingAttestations } from "./open-workspace.js";
+import { actorOf, signerFor } from "./principal.js";
 import type { OperationDescriptor } from "./registry.js";
+import { writerOf } from "./signature-check.js";
 import { signatureFor } from "./signing.js";
+import { standingDraft } from "./standing.js";
 import type { Workspace } from "./workspace.js";
 import type { MintedRecord, WriteResult } from "./write-result.js";
 
@@ -51,8 +67,8 @@ interface AttestingChannel {
   readonly principal: string;
 }
 
-/** No input field stands in for the channel the surface established or the principal resolved. */
-function attestingAs(via: ViaChannel | undefined, principal: string | undefined): AttestingChannel {
+/** No input field stands in for the channel the surface established. */
+function viaOf(via: ViaChannel | undefined): ViaChannel {
   if (via === undefined) {
     throw new OperationError({
       reason: "invalid-input",
@@ -61,34 +77,84 @@ function attestingAs(via: ViaChannel | undefined, principal: string | undefined)
         "this call asks for an attestation, and the surface it arrived through established no via to attest under",
     });
   }
+  return via;
+}
+
+/** `realisePlan` is exported, so a caller may hand it a plan that attests and no principal. */
+function principalOf(principal: string | undefined): string {
   if (principal === undefined) {
-    throw noPrincipal("principal");
+    throw new OperationError({
+      reason: "invalid-input",
+      about: ["principal"],
+      detail:
+        "this plan asks for an attestation, and no principal was resolved to attest under: resolve one with planPrincipal",
+    });
   }
-  return { via, principal };
+  return principal;
 }
 
 /** The channel and the principal an attestation is minted under, `named` being the key the call
  * names to sign with. */
 export async function establishedChannel(
   context: OperationContext,
-  view: PrincipalSources,
+  view: Workspace,
   named: string | undefined,
 ): Promise<AttestingChannel> {
-  return attestingAs(context.via, await actingPrincipal(view, context.principalName, named));
+  const via = viaOf(context.via);
+  return { via, principal: (await signerFor(view, { ...context, via }, named)).principal };
+}
+
+/** The caller's signed making or assertion of `subject`, written outside a plan; one this principal
+ * made in this session stands, so a repeat writes none. */
+export async function attestOwn(
+  view: Workspace,
+  context: OperationContext,
+  subject: RecordId,
+  purpose: "made" | "asserted",
+  key?: string,
+): Promise<RecordId> {
+  const via = viaOf(context.via);
+  const { principal } = await signerFor(view, { ...context, via }, key);
+  const { session } = context;
+  const own = view.index
+    .attestationsBySubject(subject, principal)
+    .filter(
+      ({ record }) =>
+        record.purpose === purpose &&
+        record.session?.harness === session?.harness &&
+        record.session?.id === session?.id,
+    );
+  const [held] = await countingAttestations(view, own);
+  if (held !== undefined) {
+    return held.id;
+  }
+  const attestation = mintAttestation({
+    subject,
+    principal,
+    principalClass: principalClassForVia(via),
+    via,
+    purpose,
+    at: view.now(),
+    trust: view.matrix.commit,
+    ...(session === undefined ? {} : { session }),
+  });
+  const signature = await signatureFor(view, { id: attestation.id, record: attestation.record }, key);
+  const [id] = await view.put([{ kind: "attestation", value: attestation.record, signature }]);
+  return id!;
 }
 
 /** The principal a plan acts as, resolved only where its authority or an attestation asks. */
 export async function planPrincipal(
   plan: OperationPlan,
   declaration: Pick<AdmittedDeclaration, "authority">,
-  view: PrincipalSources,
+  view: Workspace,
   context: OperationContext,
   named: string | undefined,
 ): Promise<string | undefined> {
   if (declaration.authority === null && plan.attest.length === 0) {
     return undefined;
   }
-  return actingPrincipal(view, context.principalName, named);
+  return (await signerFor(view, context, named)).principal;
 }
 
 export function invalidDraft(operation: string, index: number, kind: RecordKind, detail: string): OperationError {
@@ -116,7 +182,7 @@ export function draftRefusal(
 
 /** The n-th record this plan puts, or a record the store already holds. */
 function subjectOf(
-  subject: OperationPlan["attest"][number]["subject"],
+  { subject }: OperationPlan["attest"][number],
   putIds: readonly RecordId[],
   view: Workspace,
 ): RecordId {
@@ -135,10 +201,43 @@ function subjectOf(
   return id;
 }
 
-/** Derives a claim's missing slot as a booking's claims are; a slot the draft names is kept, so
- * the validator refuses a wrong one rather than silently correcting it. */
-function withDerivedSlot(entry: PlannedRecord, view: Workspace, operation: string, index: number): unknown {
+/** A drafted claim standing in its repository where it runs on a working tree; a slot it names
+ * that leaves out the repository the kernel adds is refused, saying so. */
+async function standingClaim(
+  entry: PlannedRecord,
+  view: Workspace,
+  operation: string,
+  index: number,
+): Promise<unknown> {
   const { value } = entry;
+  if (entry.kind !== "claim" || !isPlainObject(value) || !isPlainObject(value["conditions"])) {
+    return value;
+  }
+  const drafted = value["conditions"];
+  const refusing = `refusing ${operation}: it drafts a claim at put ${index} that runs on the working tree`;
+  const conditions = await standingDraft(drafted, view, refusing);
+  const added = repositoryNamedBy(drafted) === undefined ? repositoryNamedBy(conditions) : undefined;
+  const declaration = typeof value["type"] === "string" ? view.claimTypes.get(value["type"]) : undefined;
+  if (added !== undefined && declaration !== undefined && value["slot"] === slotFor(declaration, drafted)) {
+    throw invalidDraft(
+      operation,
+      index,
+      "claim",
+      `names the slot its type and conditions compute without the repository ${added}, which the kernel adds to both since the claim runs on its working tree: ${slotFor(declaration, conditions)}`,
+    );
+  }
+  return { ...value, conditions };
+}
+
+/** Derives a claim's missing slot from its type and conditions; a slot the draft names is kept, so
+ * the validator refuses a wrong one rather than silently correcting it. */
+function withDerivedSlot(
+  value: unknown,
+  entry: PlannedRecord,
+  view: Workspace,
+  operation: string,
+  index: number,
+): unknown {
   if (
     entry.kind !== "claim" ||
     !isPlainObject(value) ||
@@ -168,20 +267,6 @@ function withDerivedSlot(entry: PlannedRecord, view: Workspace, operation: strin
   return { ...value, slot: slotFor(declaration, conditions) };
 }
 
-/** A case's citations of the claims this plan salts, as their salted ids, so a pack names the
- * derivation it can compute. */
-function withSaltedCitations(
-  value: unknown,
-  entry: PlannedRecord,
-  saltedIds: ReadonlyMap<RecordId, RecordId>,
-): unknown {
-  if (entry.kind !== "case" || !isPlainObject(value) || !Array.isArray(value["claims"])) {
-    return value;
-  }
-  const cited = value["claims"].map((id) => (typeof id === "string" ? (saltedIds.get(id as RecordId) ?? id) : id));
-  return { ...value, claims: cited };
-}
-
 /** The draft, salted where it asks, keeping any salt it names, since the module boundary refuses a
  * pack's and a distribution's own verb salts only through the kernel. */
 async function draftedRecord(
@@ -201,16 +286,15 @@ async function draftedRecord(
   }
 }
 
-/** A salted claim's id is noted in `saltedIds` for the cases that cite it. */
 async function draftPut(
   entry: PlannedRecord,
   index: number,
   view: Workspace,
   operation: string,
-  saltedIds: Map<RecordId, RecordId>,
 ): Promise<MintedRecord> {
   // The store hashes the validated form, so the raw value would digest to an id never written.
-  const drafted = withSaltedCitations(withDerivedSlot(entry, view, operation, index), entry, saltedIds);
+  const standing = await standingClaim(entry, view, operation, index);
+  const drafted = withDerivedSlot(standing, entry, view, operation, index);
   const validation = validateRecord(drafted, {
     unregisteredClaimTypes: "refuse",
     claimTypes: view.claimTypes,
@@ -222,9 +306,6 @@ async function draftPut(
     throw invalidDraft(operation, index, entry.kind, `is a ${validation.record.kind} record`);
   }
   const record = await draftedRecord(entry, validation.record, view, operation, index);
-  if (entry.salt === true) {
-    saltedIds.set(recordId(validation.record), recordId(record));
-  }
   return { id: recordId(record), kind: entry.kind, record };
 }
 
@@ -238,55 +319,63 @@ export async function realisePlan(
   principal: string | undefined,
 ): Promise<AppliedPlan> {
   const put: MintedRecord[] = [];
-  const saltedIds = new Map<RecordId, RecordId>();
-  // A case follows the claims it cites, so their salted ids are known when it is drafted.
-  const order = [...plan.put.keys()].sort(
-    (a, b) => Number(plan.put[a]!.kind === "case") - Number(plan.put[b]!.kind === "case"),
-  );
-  let firstRefusal: { readonly index: number; readonly error: unknown } | undefined;
-  for (const index of order) {
-    // Only an earlier entry can still beat the refusal held, and a later draft may create the key.
-    if (firstRefusal !== undefined && index > firstRefusal.index) {
-      continue;
-    }
-    try {
-      put[index] = await draftPut(plan.put[index]!, index, view, operation, saltedIds);
-    } catch (error) {
-      if (firstRefusal === undefined || index < firstRefusal.index) {
-        firstRefusal = { index, error };
-      }
-    }
-  }
-  if (firstRefusal !== undefined) {
-    throw firstRefusal.error;
+  for (const [index, entry] of plan.put.entries()) {
+    put.push(await draftPut(entry, index, view, operation));
   }
   const putIds = put.map((entry) => entry.id);
 
   const attest: MintedRecord[] = [];
   if (plan.attest.length > 0) {
-    const attesting = attestingAs(context.via, principal);
+    const via = viaOf(context.via);
+    const attesting = principalOf(principal);
     for (const intent of plan.attest) {
+      const subject = subjectOf(intent, putIds, view);
       const attestation = mintAttestation({
-        subject: subjectOf(intent.subject, putIds, view),
-        principal: attesting.principal,
-        principalClass: principalClassForVia(attesting.via),
-        via: attesting.via,
+        subject,
+        principal: attesting,
+        principalClass: principalClassForVia(via),
+        via,
         purpose: intent.purpose,
         at: view.now(),
-        ...(intent.release === undefined ? {} : { release: intent.release }),
-        ...(intent.seal === undefined ? {} : { seal: intent.seal }),
+        trust: view.matrix.commit,
         ...(intent.supersedes === undefined ? {} : { supersedes: intent.supersedes }),
+        ...(context.session === undefined || !(context.trace ?? view.trace) ? {} : { session: context.session }),
       });
+      // A person reviews a held record by an act of their own, never by a plan that restates it.
+      if (
+        "record" in intent.subject &&
+        intent.purpose === "asserted" &&
+        (attestation.record.principalClass === "person" ||
+          (await writerHolds(view, subject as RecordId, attestation.record)))
+      ) {
+        continue;
+      }
       attest.push({ id: attestation.id, kind: "attestation", record: attestation.record });
     }
   }
 
+  if (put.length === 0 && attest.length === 0 && plan.attest.length > 0) {
+    throw new OperationError({
+      reason: "invalid-input",
+      about: [operation],
+      detail: `every record ${operation} names is held already, and this call adds no writer to any: nothing to land`,
+    });
+  }
   return { minted: [...put, ...attest], receipts: [] };
+}
+
+/** Asserting a held record again counts once per writer, so a repeat by the same one mints none. */
+async function writerHolds(view: Workspace, subject: RecordId, attestation: AttestationRecord): Promise<boolean> {
+  const writer = writerOf(attestation);
+  const own = view.index
+    .attestationsBySubject(subject, attestation.principal)
+    .filter(({ record }) => record.purpose === attestation.purpose && writerOf(record) === writer);
+  return (await countingAttestations(view, own)).length > 0;
 }
 
 /** The needs belong to no case, so every slot but the invocation limits takes its default. */
 async function performNeeds(needs: readonly Need[], view: Workspace): Promise<readonly RecordId[]> {
-  const slotRegistry = readSlotDeclarations(view.index);
+  const slotRegistry = readSlotDeclarations(view.index, view.core);
   const requirementRegistry = view.requirements();
   const admission = await buildAdmissionWorkspace(view, await installedModules(view));
   const outcomes = await satisfyNeeds({
@@ -294,6 +383,7 @@ async function performNeeds(needs: readonly Need[], view: Workspace): Promise<re
     index: view.index,
     store: view.store,
     localDir: view.localDir,
+    treeRoot: (await view.repository())?.top,
     layerDeclarations: view.layerDeclarations,
     fetchStore: view.fetchStore,
     evaluationOutcomes: new Map<string, NeedOutcome>(),
@@ -303,8 +393,8 @@ async function performNeeds(needs: readonly Need[], view: Workspace): Promise<re
     slotLayers: {},
     ageLimitMs: ageLimitMsFromSlot(slotRegistry, {}),
     modulePath: admission.modulePath,
+    moduleHost: admission.moduleHost,
     invocationLimits: invocationLimitsFromSlots(slotRegistry, { project: view.projectSlots }),
-    station: view.station,
   });
 
   const receipts: RecordId[] = [];
@@ -323,21 +413,6 @@ async function performNeeds(needs: readonly Need[], view: Workspace): Promise<re
   return receipts;
 }
 
-/** What `intent` asks that only a person may: to make a release or a seal, or to lift a seal the
- * fold holds. */
-function personsAct(intent: OperationPlan["attest"][number], view: Workspace): string | undefined {
-  if (intent.purpose === "released" || intent.purpose === "sealed") {
-    return `make a ${intent.purpose === "released" ? "release" : "seal"}`;
-  }
-  const liftsASeal =
-    intent.purpose === "revoked" &&
-    (intent.supersedes ?? []).some((id) => {
-      const held = view.index.recordById(id)?.record;
-      return held?.kind === "attestation" && held.purpose === "sealed";
-    });
-  return liftsASeal ? "lift a seal" : undefined;
-}
-
 /** The refusal of a person's act arriving through a relayed channel, or through none. */
 export function refusedThroughRelay(operation: string, act: string, why: string, channel: string): OperationError {
   return new OperationError({
@@ -353,13 +428,12 @@ export interface AdmittedDeclaration extends Pick<OperationDescriptor, "id" | "v
 
 const NEEDING_EFFECTS: ReadonlySet<AdmittedDeclaration["effect"]> = new Set(["performs", "irreversible"]);
 
-/** Checks the plan against its declared effect, a pack's irreversible effect against the project
- * slot, what each attestation may be over, then the authority `principal` holds; it only reads. */
+/** Checks the plan's declared effect, a pack's irreversible effect, what each attestation may be
+ * over, the authority `principal` holds, then the policy; it reads. */
 export function admitPlan(
   plan: OperationPlan,
   declaration: AdmittedDeclaration,
   view: Workspace,
-  context: OperationContext,
   principal: string | undefined,
 ): void {
   const operation = `${declaration.id}@${declaration.version}`;
@@ -382,44 +456,25 @@ export function admitPlan(
   }
 
   if (declaration.contributed && declaration.effect === "irreversible") {
-    const allowed = resolveSlot(PACK_IRREVERSIBLE_SLOT_ID, readSlotDeclarations(view.index), {
+    const allowed = resolveCoreSlot("packIrreversible", readSlotDeclarations(view.index, view.core), {
       project: view.projectSlots,
     });
     if (allowed.value !== true) {
       const moduleName = declaration.id.slice(0, declaration.id.indexOf("/"));
       throw new OperationError({
         reason: "not-authorised",
-        about: [operation, PACK_IRREVERSIBLE_SLOT_ID],
-        detail: `${operation}, contributed by module ${moduleName}, declares an irreversible effect, and ${PACK_IRREVERSIBLE_SLOT_ID} is not true for this project: only the project's own configuration grants it, as {"${SLOTS_CONFIG_KEY}": {"${PACK_IRREVERSIBLE_SLOT_ID}": true}} in the trust branch's config.json`,
+        about: [operation, allowed.id],
+        detail: `${operation}, contributed by module ${moduleName}, declares an irreversible effect, and ${allowed.id} is not true for this project: only the project's own configuration grants it, as {"${SLOTS_CONFIG_KEY}": {"${allowed.id}": true}} in the trust branch's config.json`,
       });
     }
   }
 
   for (const intent of plan.attest) {
-    const moves = !(PACK_ATTEST_PURPOSES as readonly string[]).includes(intent.purpose);
-    if (moves && declaration.authority !== "publish") {
-      const decides =
-        intent.purpose === "sealed" ? "decides what a station sees" : "moves a record across the export boundary";
-      throw new OperationError({
-        reason: "not-authorised",
-        about: [operation, "publish"],
-        detail: `${operation} asks for a ${intent.purpose} attestation, which ${decides}, and declares no publish authority`,
-      });
-    }
-    const act = context.via === "model" ? personsAct(intent, view) : undefined;
-    if (act !== undefined) {
-      throw refusedThroughRelay(
-        operation,
-        act,
-        "a release or a seal is a person's, signed, and never made or lifted by a model's relay",
-        "model",
-      );
-    }
-    if (!moves && "record" in intent.subject) {
+    if (intent.purpose !== "asserted" && "record" in intent.subject) {
       throw new OperationError({
         reason: "invalid-output",
         about: [operation, intent.subject.record],
-        detail: `${operation} asks for a ${intent.purpose} attestation over ${intent.subject.record}, a record its plan does not put: a making or an asserting is only over what the operation drafts`,
+        detail: `${operation} asks for a ${intent.purpose} attestation over ${intent.subject.record}, a record its plan does not put: a making is only over what the operation drafts, and a held record is only asserted again`,
       });
     }
   }
@@ -429,10 +484,155 @@ export function admitPlan(
       throw new OperationError({
         reason: "not-authorised",
         about: [principal ?? operation, declaration.authority],
-        detail: `${operation} needs ${declaration.authority}, and ${principal === undefined ? `no principal was established to hold it: ${NO_PRINCIPAL_REMEDY}` : `the role matrix does not grant it to ${principal}`}`,
+        detail: `${operation} needs ${declaration.authority}, and the role matrix does not grant it to ${principal ?? "a call naming no principal"}`,
       });
     }
   }
+
+  admitPolicy(plan, declaration, view);
+}
+
+/** A policy's no, carrying what the kernel records of it before the surface hears it. */
+export class PolicyRefusedError extends OperationError {
+  readonly operation: string;
+  readonly key: string;
+  readonly policyReason: string;
+  readonly target: ResourceDescriptor;
+
+  constructor(operation: string, refusal: PolicyRefusal, target: ResourceDescriptor, recorded?: RecordId) {
+    super({
+      reason: "not-authorised",
+      about: [operation, refusal.key, ...(recorded === undefined ? [] : [recorded])],
+      detail: `${operation} is refused by the trust branch's ${POLICY_FILE} at ${refusal.reason}${recorded === undefined ? "" : `; refusal ${recorded} records it`}`,
+    });
+    this.name = "PolicyRefusedError";
+    this.operation = operation;
+    this.key = refusal.key;
+    this.policyReason = refusal.reason;
+    this.target = target;
+  }
+}
+
+/** How the receipt's run was held, `null` for a computed run or anything not a run. */
+function isolationOf(id: RecordId, view: Workspace): IsolationLevel | null {
+  const record = view.index.recordById(id)?.record;
+  return record?.kind === "run" && !isComputedRun(record) ? record.observation.isolationHeld : null;
+}
+
+/** Whether a held invariance claim defends `id`, which then holds only as that argument does. */
+export function isDefended(id: RecordId, view: Workspace): boolean {
+  return view.index.claimsWithHexPrefix("").some(({ id: claimId }) => {
+    const claim = view.index.recordById(claimId)?.record;
+    if (claim?.kind !== "claim") {
+      return false;
+    }
+    const invariance = parseInvariance(claim.conditions);
+    return invariance?.ok === true && invariance.invariance.defends === id;
+  });
+}
+
+/** What the policy judges of a receipt offered to be counted at `ref`, or where it was not run. */
+export function floorAction(id: RecordId, view: Workspace, ref: string | null): PolicyAction {
+  return {
+    kind: "floor",
+    ref,
+    receipt: id,
+    grade: receiptGrade(isolationOf(id, view)),
+    defended: isDefended(id, view),
+  };
+}
+
+/** An action the policy judges, with what it would act on, as a refusal names it. */
+interface Policed {
+  readonly action: PolicyAction;
+  readonly target: ResourceDescriptor;
+}
+
+/** Every fetch a plan needs, in plan order, the one action of a plan the policy has a say over. */
+function policyActions(plan: OperationPlan, declaration: AdmittedDeclaration): Policed[] {
+  const actions: Policed[] = [];
+  const module = declaration.contributed ? declaration.id.slice(0, declaration.id.indexOf("/")) : null;
+  for (const need of plan.needs) {
+    if (need.kind === "fetch") {
+      actions.push({
+        action: { kind: "network", module, host: hostOf(need.recipe.locator) },
+        target: { uri: need.recipe.locator },
+      });
+    }
+  }
+  return actions;
+}
+
+/** A locator that parses as no URL is its own host, so a policy naming it still matches. */
+function hostOf(locator: string): string {
+  try {
+    return new URL(locator).host;
+  } catch {
+    return locator;
+  }
+}
+
+/** Refuses the plan's first action the trust branch's policy refuses; it only reads. */
+export function admitPolicy(plan: OperationPlan, declaration: AdmittedDeclaration, view: Workspace): void {
+  const operation = `${declaration.id}@${declaration.version}`;
+  for (const { action, target } of policyActions(plan, declaration)) {
+    const verdict = allow(view.policy, action);
+    if (!verdict.ok) {
+      throw new PolicyRefusedError(operation, verdict, target);
+    }
+  }
+}
+
+/** Admits a plan, minting the refusal record of a policy's no on a performing call before it
+ * reaches the surface, so the no can be cited; a preview writes nothing. */
+export async function admitPlanRecordingRefusal(
+  plan: OperationPlan,
+  declaration: AdmittedDeclaration,
+  view: Workspace,
+  context: OperationContext,
+  principal: string | undefined,
+): Promise<void> {
+  try {
+    admitPlan(plan, declaration, view, principal);
+  } catch (error) {
+    if (!(error instanceof PolicyRefusedError) || context.mode === "plan") {
+      throw error;
+    }
+    const recorded = await recordRefusal(error, view, context, principal);
+    throw new PolicyRefusedError(
+      error.operation,
+      { ok: false, key: error.key, reason: error.policyReason },
+      error.target,
+      recorded,
+    );
+  }
+}
+
+/** Always recorded: where no principal resolves, under the workspace's own pseudonym. */
+async function recordRefusal(
+  error: PolicyRefusedError,
+  view: Workspace,
+  context: OperationContext,
+  principal: string | undefined,
+): Promise<RecordId> {
+  const actor = principal ?? (await actorOf(view, context.principalName));
+  const [id] = await view.put([
+    {
+      kind: "refusal",
+      value: {
+        kind: "refusal",
+        schemaVersion: CURRENT_SCHEMA_VERSIONS.refusal,
+        action: error.operation,
+        rule: error.key,
+        actor,
+        target: error.target,
+        reason: error.policyReason,
+        policy: { name: POLICY_FILE, digest: { gitCommit: view.matrix.commit } },
+        supersedes: [],
+      },
+    },
+  ]);
+  return id!;
 }
 
 /** Takes the realised answer, so the ids and instants written are those a preview showed. Signs
@@ -442,6 +642,7 @@ export async function perform(
   needs: readonly Need[],
   view: Workspace,
   key?: string,
+  hooks?: CasRetryHooks,
 ): Promise<AppliedPlan> {
   const receipts = needs.length > 0 ? await performNeeds(needs, view) : [];
 
@@ -453,10 +654,9 @@ export async function perform(
         continue;
       }
       const attestation: Attestation = { id: item.id, record: item.record as AttestationRecord };
-      const signature = await signatureFor(view, attestation, key);
-      items.push({ kind: "attestation", value: item.record, ...(signature === undefined ? {} : { signature }) });
+      items.push({ kind: "attestation", value: item.record, signature: await signatureFor(view, attestation, key) });
     }
-    await view.put(items);
+    await view.put(items, hooks);
   }
 
   return { minted: realised.minted, receipts };

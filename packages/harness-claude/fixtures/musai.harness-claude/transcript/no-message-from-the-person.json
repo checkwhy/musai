@@ -1,0 +1,7 @@
+{
+  "version": "1",
+  "contribution": "parser",
+  "input": {
+    "transcript": "{\"type\":\"summary\",\"summary\":\"empty\",\"leafUuid\":\"u0\"}\n{\"parentUuid\":null,\"isSidechain\":false,\"userType\":\"external\",\"cwd\":\"/work/project\",\"sessionId\":\"5b0c1d2e-0000-4000-8000-000000000002\",\"version\":\"2.1.0\",\"uuid\":\"u1\",\"timestamp\":\"2026-10-05T12:00:00.000Z\",\"type\":\"assistant\",\"message\":{\"model\":\"claude-model\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Ready.\"}]}}\n"
+  }
+}

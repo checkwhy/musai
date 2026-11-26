@@ -1,0 +1,1 @@
+{"data":{"at":"evening","cause":null,"leads":[],"predicate":"location","subject":"apprentice","world":"mill"},"text":"No recorded cause for apprentice location at or before evening; it changes at dawn, evening: record one with cause --subject apprentice --predicate location --at <moment> --because <subject/predicate>"}

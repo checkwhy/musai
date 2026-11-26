@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { CURRENT_SCHEMA_VERSIONS, type RecordKind, type RunRecord, timestamp, versionString } from "@musai/records";
 import { RUNNER_PERFORMER } from "@musai/run";
 import { type GitContext, initWorkspace, Store } from "@musai/store";
-import { fixedClock } from "@musai/test-support";
+import { FIXTURE_CORE, fixedClock } from "@musai/test-support";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { assertHeadUnmoved, HeadMovedError } from "../src/expect-head.js";
 import { runHandler } from "../src/handler.js";
@@ -165,7 +165,7 @@ describe("runHandler's own head guard, wired through the write contract", () => 
   }
 
   test("a write result carries one entry per minted record, id and body, needing no second store read to assert on", async () => {
-    const output = await runHandler(writeOp, { label: "a" }, { workspace, scope, now });
+    const output = await runHandler(writeOp, { label: "a" }, { core: FIXTURE_CORE, workspace, scope, now });
     expect(output.minted).toHaveLength(1);
     expect(output.minted[0]!.kind).toBe("run");
     expect(output.minted[0]!.record).toMatchObject({ kind: "run" });
@@ -173,35 +173,34 @@ describe("runHandler's own head guard, wired through the write contract", () => 
 
   test("a write with no expectHead writes against the current tip, as today", async () => {
     const before = await storeAt().tip();
-    const output = await runHandler(writeOp, { label: "b" }, { workspace, scope, now });
+    const output = await runHandler(writeOp, { label: "b" }, { core: FIXTURE_CORE, workspace, scope, now });
     const after = await storeAt().tip();
     expect(after).not.toBe(before);
     expect(output.minted).toHaveLength(1);
   });
 
   test("a write whose expectHead matches the tip writes, and the returned records are the ones committed", async () => {
-    await runHandler(writeOp, { label: "seed" }, { workspace, scope, now });
+    await runHandler(writeOp, { label: "seed" }, { core: FIXTURE_CORE, workspace, scope, now });
     const tip = await storeAt().tip();
-    const output = await runHandler(writeOp, { label: "c" }, { workspace, scope, now, expectHead: tip! });
+    const output = await runHandler(
+      writeOp,
+      { label: "c" },
+      { core: FIXTURE_CORE, workspace, scope, now, expectHead: tip! },
+    );
     const committed = await storeAt().read(output.minted[0]!.id as never, output.minted[0]!.kind as RecordKind);
     expect(committed).toMatchObject(output.minted[0]!.record as object);
   });
 
   test("a write whose expectHead names a commit the tip has moved past refuses with the moved-head reason, naming both heads", async () => {
-    await runHandler(writeOp, { label: "seed" }, { workspace, scope, now });
+    await runHandler(writeOp, { label: "seed" }, { core: FIXTURE_CORE, workspace, scope, now });
     const staleTip = await storeAt().tip();
-    await runHandler(writeOp, { label: "mover" }, { workspace, scope, now });
+    await runHandler(writeOp, { label: "mover" }, { core: FIXTURE_CORE, workspace, scope, now });
     const movedTip = await storeAt().tip();
 
     const error: unknown = await runHandler(
       writeOp,
       { label: "loser" },
-      {
-        workspace,
-        scope,
-        now,
-        expectHead: staleTip!,
-      },
+      { core: FIXTURE_CORE, workspace, scope, now, expectHead: staleTip! },
     ).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(HeadMovedError);
@@ -209,18 +208,13 @@ describe("runHandler's own head guard, wired through the write contract", () => 
   });
 
   test("after such a refusal the store's tip is unchanged and no record was written", async () => {
-    await runHandler(writeOp, { label: "seed" }, { workspace, scope, now });
+    await runHandler(writeOp, { label: "seed" }, { core: FIXTURE_CORE, workspace, scope, now });
     const tipBefore = await storeAt().tip();
 
     await runHandler(
       writeOp,
       { label: "refused" },
-      {
-        workspace,
-        scope,
-        now,
-        expectHead: `sha256:${"0".repeat(64)}`,
-      },
+      { core: FIXTURE_CORE, workspace, scope, now, expectHead: `sha256:${"0".repeat(64)}` },
     ).catch(() => undefined);
 
     const tipAfter = await storeAt().tip();
@@ -228,8 +222,12 @@ describe("runHandler's own head guard, wired through the write contract", () => 
   });
 
   test("a read operation given an expectHead that has moved is unaffected — the guard applies to writes only", async () => {
-    await runHandler(writeOp, { label: "before-read" }, { workspace, scope, now });
-    const output = await runHandler(readOp, {}, { workspace, scope, now, expectHead: `sha256:${"0".repeat(64)}` });
+    await runHandler(writeOp, { label: "before-read" }, { core: FIXTURE_CORE, workspace, scope, now });
+    const output = await runHandler(
+      readOp,
+      {},
+      { core: FIXTURE_CORE, workspace, scope, now, expectHead: `sha256:${"0".repeat(64)}` },
+    );
     expect(output.tip).not.toBeNull();
   });
 });

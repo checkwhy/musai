@@ -1,0 +1,89 @@
+vocabulary musai.docs@1
+uses musai.kernel@1, musai.software@1
+
+# Docs that cannot lie: every code example on a page is a claim that it runs as the page shows,
+# on each version the docs speak for, settled by a runner that holds the product knowledge.
+
+kind page ; open
+kind example is excerpt
+  part page-of: one page
+  part lang: one text
+  part runner: one recipe
+
+predicate runs-as-shown(e: example) -> bool ; one ; over version ; settled by run runner(e)
+# What a runner printed beside its result, kept with the receipt for a person ruling on it.
+predicate runner-said(e: example) -> text ; many ; over version
+# A person's ruling on a failing example: the page is wrong, it fences its parts wrongly, or the
+# runner cannot run what the page means.
+predicate fault-of(e: example) -> text ; one ; settled by ruling author
+  ; candidates ["page", "fence", "runner"]
+
+derive held-on(e: example, v: version-name) when stated runs-as-shown(e) = true at version: v
+derive failed-on(e: example, v: version-name) when stated runs-as-shown(e) = false at version: v
+derive flagged(e: example) when some v: failed-on(e, v)
+
+finding fails-as-shown(e: example) -> ()
+  where flagged(e) and not (fault-of(e) = runner is holds) and not (fault-of(e) = fence is holds)
+    and no v: held-on(e, v)
+  says "{e} fails on every version it was run on"
+  severity error
+
+# A page that names no version and runs on one and not on another tells some of its readers
+# something false: where it stops running, or where it starts.
+finding breaks-from(e: example) -> (good: version-name, bad: version-name)
+  where held-on(e, good) and failed-on(e, bad) and good before bad
+    and not (fault-of(e) = runner is holds)
+    and no v: good before v and v before bad and (held-on(e, v) or failed-on(e, v))
+  says "{e} runs on {good} and fails from {bad} on"
+  severity error
+
+finding works-from(e: example) -> (bad: version-name, good: version-name)
+  where failed-on(e, bad) and held-on(e, good) and bad before good
+    and not (fault-of(e) = runner is holds)
+    and no v: bad before v and v before good and (held-on(e, v) or failed-on(e, v))
+  says "{e} fails on {bad} and runs from {good} on, and the page names no version"
+  severity error
+
+finding misfenced(e: example) -> ()
+  where flagged(e) and fault-of(e) = fence
+  says "{e} fences output as code, or code as output"
+  severity lint
+
+# A flag nobody has ruled on yet: every one is a page error until a person says otherwise.
+view unruled() -> (e: example)
+  where flagged(e) and not fault-of(e)
+  says "{e} fails and waits for a ruling"
+
+view held() -> (e: example)
+  where some v: held-on(e, v) and no w: failed-on(e, w)
+  says "{e} runs as shown"
+
+example an-example-that-fails-everywhere-is-a-page-error
+  in workspace(demo)
+    e1 is example
+    fill runs-as-shown(e1) = false at version: 6.5.1 ; by run sql
+    fill runs-as-shown(e1) = false at version: 5.10.16 ; by run sql
+  expect finding fails-as-shown(e1)
+  expect no finding breaks-from(e1)
+
+example an-example-that-breaks-on-a-newer-version-names-both
+  in workspace(demo)
+    e2 is example
+    fill runs-as-shown(e2) = true at version: 4.8.4 ; by run sql
+    fill runs-as-shown(e2) = false at version: 5.5.4 ; by run sql
+  expect finding breaks-from(e2, 4.8.4, 5.5.4)
+  expect no finding works-from(e2)
+  expect no finding fails-as-shown(e2)
+
+example an-unrun-example-is-open-and-no-finding
+  in workspace(demo)
+    e3 is example
+  expect runs-as-shown(e3) at version: 6.5.1 is open because hole
+  expect no finding fails-as-shown(e3)
+
+example a-ruling-that-the-runner-is-at-fault-clears-the-flag
+  in workspace(demo)
+    e4 is example
+    fill runs-as-shown(e4) = false at version: 6.5.1 ; by run sql
+    fill fault-of(e4) = runner ; by ruling author
+  expect no finding fails-as-shown(e4)

@@ -1,4 +1,4 @@
-import type { ClaimStatus } from "@musai/evaluate";
+import type { ClaimStatus } from "@musai/api-core";
 import { commandLine, printable } from "@musai/run";
 
 /** A record's text made safe for one line, reversibly, its backslashes doubled before
@@ -25,3 +25,6 @@ const MARKS: Readonly<Record<ClaimStatus["label"], string>> = { holds: "✓", fa
 export function markOf(label: ClaimStatus["label"]): string {
   return MARKS[label];
 }
+
+/** The mark of a footnote whose sentence is not the one it was bound to, whatever its claim's. */
+export const UNCHECKED_MARK = "◇";

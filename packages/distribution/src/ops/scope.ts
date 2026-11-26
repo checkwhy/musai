@@ -1,7 +1,6 @@
-import { join } from "node:path";
-import { type OperationDescriptor, openWorkspace } from "@musai/api-core";
+import { type OperationDescriptor, openWorkspace, scopeStoreOf, storageOf } from "@musai/api-core";
 import { type RecordId, versionString } from "@musai/records";
-import { assertScopeAt, dropScope, listScopes, MUSAI_DIR, type ScopeTip, Store } from "@musai/store";
+import type { ScopeTip } from "@musai/store";
 
 const SCOPE_TIP_SCHEMA = {
   type: "object",
@@ -9,10 +8,6 @@ const SCOPE_TIP_SCHEMA = {
   required: ["scope", "tip"],
   properties: { scope: { type: "string" }, tip: { type: "string" } },
 };
-
-function gitDirOf(workspace: string): { gitDir: string } {
-  return { gitDir: join(workspace, MUSAI_DIR) };
-}
 
 export type ScopeListInput = Record<string, never>;
 
@@ -33,7 +28,6 @@ export const scopeList: OperationDescriptor<ScopeListInput, ScopeListOutput> = {
   },
   effect: "read",
   authority: null,
-  authorOnly: true,
   plans: true,
   reasons: ["invalid-input"],
   documentation: "Lists every scope holding a ref, with the commit it is at.",
@@ -44,7 +38,7 @@ export const scopeList: OperationDescriptor<ScopeListInput, ScopeListOutput> = {
       : output.scopes.map((at) => `${at.scope} ${at.tip}`).join("\n"),
   exitCode: () => 0,
   async handler(_input, context) {
-    return { scopes: await listScopes(gitDirOf(context.workspace)) };
+    return { scopes: await storageOf(context).scopes() };
   },
 };
 
@@ -65,7 +59,6 @@ export const scopeFork: OperationDescriptor<ScopeForkInput, ScopeTip> = {
   output: SCOPE_TIP_SCHEMA,
   effect: "write",
   authority: null,
-  authorOnly: true,
   plans: true,
   reasons: ["invalid-input"],
   documentation: "Forks the scope named by --scope into a new one, with a copy of its fold.",
@@ -116,7 +109,6 @@ export const scopeMerge: OperationDescriptor<ScopeMergeInput, ScopeMergeOutput> 
   },
   effect: "write",
   authority: null,
-  authorOnly: true,
   plans: true,
   reasons: ["invalid-input", "no-such-record", "record-corrupted"],
   documentation: "Merges another scope into the scope named by --scope, whole or the records --only names.",
@@ -133,7 +125,7 @@ export const scopeMerge: OperationDescriptor<ScopeMergeInput, ScopeMergeOutput> 
       : `${output.commit === null ? "would merge" : "merged"} ${output.merged.length} record${output.merged.length === 1 ? "" : "s"}${output.commit === null ? "" : ` at ${output.commit}`}`,
   exitCode: () => 0,
   async handler(input, context) {
-    const store = new Store({ ctx: gitDirOf(context.workspace), scope: context.scope, now: context.now });
+    const store = scopeStoreOf(context);
     // A surface hands an absent repeated flag over as empty, so empty means the whole merge.
     const ids = input.only === undefined || input.only.length === 0 ? undefined : (input.only as readonly RecordId[]);
     if (context.mode === "plan") {
@@ -165,7 +157,6 @@ export const scopeDrop: OperationDescriptor<ScopeDropInput, ScopeTip> = {
   output: SCOPE_TIP_SCHEMA,
   effect: "irreversible",
   authority: null,
-  authorOnly: true,
   plans: true,
   reasons: ["head-moved", "invalid-input"],
   documentation: "Drops a scope's fold and its ref, refusing where it has moved past the tip given.",
@@ -173,8 +164,10 @@ export const scopeDrop: OperationDescriptor<ScopeDropInput, ScopeTip> = {
   renderText: (output) => `dropped ${output.scope}, which was at ${output.tip}`,
   exitCode: () => 0,
   async handler(input, context) {
-    const ctx = gitDirOf(context.workspace);
-    await (context.mode === "plan" ? assertScopeAt : dropScope)(ctx, input.name, input.tip);
+    const storage = storageOf(context);
+    await (context.mode === "plan"
+      ? storage.assertScopeAt(input.name, input.tip)
+      : storage.dropScope(input.name, input.tip));
     return { scope: input.name, tip: input.tip };
   },
 };

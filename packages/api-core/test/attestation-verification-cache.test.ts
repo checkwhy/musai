@@ -2,9 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Audience, rawId, recordId } from "@musai/records";
+import { rawId, recordId } from "@musai/records";
 import { readTrustBranch, scopeIndexPath, scopeVerificationCachePath, writeWhole } from "@musai/store";
-import { makeFixtureRepo, writeTrustFile } from "@musai/test-support";
+import { FIXTURE_CORE, makeFixtureRepo, writeTrustFile } from "@musai/test-support";
 import { AttestationVerificationCache, type VerifyResult } from "@musai/trust";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Workspace } from "../src/workspace.js";
@@ -92,10 +92,10 @@ describe("a workspace's attestation verification cache", () => {
   test("sits in the scope's own local directory beside its index, and is not the index", async () => {
     const repo = await makeFixtureRepo("verification-cache-home");
     cleanup = repo.cleanup;
-    using opened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+    using opened = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
     const id = attestationId("recorded through a workspace");
 
-    await opened.attestationVerification.record(id, GOOD);
+    await opened.history.tip.attestationVerification.record(id, GOOD);
 
     const signers = rawId(new TextEncoder().encode((await readTrustBranch(repo.ctx)).allowedSigners));
     const cachePath = scopeVerificationCachePath(repo.ctx.gitDir, repo.scope, signers);
@@ -103,29 +103,34 @@ describe("a workspace's attestation verification cache", () => {
     expect((await stat(cachePath)).isFile()).toBe(true);
     expect(dirname(cachePath)).toBe(dirname(indexPath));
     expect(cachePath).not.toBe(indexPath);
-    using reopened = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
-    expect(reopened.attestationVerification.has(id)).toBe(true);
+    using reopened = await Workspace.open({
+      core: FIXTURE_CORE,
+      dir: repo.workspace,
+      scope: repo.scope,
+      now: repo.now,
+    });
+    expect(reopened.history.tip.attestationVerification.has(id)).toBe(true);
   });
 
   test("what verified under one signers file and what verified under the next stand beside each other", async () => {
     const repo = await makeFixtureRepo("verification-cache-rotated");
     cleanup = repo.cleanup;
-    using author = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+    using author = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
     await writeTrustFile(repo.ctx, "allowed-signers", "# rotated\n");
-    const adopted = await author.atTrustTip("public" as Audience);
+    using rotated = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
     const before = attestationId("verified under the signers the workspace opened at");
     const after = attestationId("verified under the signers at the trust tip");
 
-    await author.attestationVerification.record(before, GOOD);
-    await adopted.attestationVerification.record(after, GOOD);
-    await author.attestationVerification.record(attestationId("verified again at the open"), GOOD);
+    await author.history.tip.attestationVerification.record(before, GOOD);
+    await rotated.history.tip.attestationVerification.record(after, GOOD);
+    await author.history.tip.attestationVerification.record(attestationId("verified again at the open"), GOOD);
 
-    using atTip = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
+    using atTip = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
     spawnSync("git", ["--git-dir", repo.ctx.gitDir, "update-ref", "refs/heads/main", author.matrix.commit]);
-    using atOpen = await Workspace.open({ dir: repo.workspace, scope: repo.scope, now: repo.now });
-    expect([atTip.attestationVerification.has(after), atOpen.attestationVerification.has(before)]).toEqual([
-      true,
-      true,
-    ]);
+    using atOpen = await Workspace.open({ core: FIXTURE_CORE, dir: repo.workspace, scope: repo.scope, now: repo.now });
+    expect([
+      atTip.history.tip.attestationVerification.has(after),
+      atOpen.history.tip.attestationVerification.has(before),
+    ]).toEqual([true, true]);
   });
 });

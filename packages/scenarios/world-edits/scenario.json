@@ -1,0 +1,151 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "import",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "ferry",
+        "--moments",
+        "{\"name\": \"dawn\"}",
+        "--moments",
+        "{\"name\": \"morning\", \"after\": [\"dawn\"]}",
+        "--moments",
+        "{\"name\": \"noon\", \"after\": [\"morning\"]}",
+        "--moments",
+        "{\"name\": \"afternoon\", \"after\": [\"noon\"]}",
+        "--moments",
+        "{\"name\": \"dusk\", \"after\": [\"afternoon\"]}",
+        "--moments",
+        "{\"name\": \"night\", \"after\": [\"dusk\"]}",
+        "--facts",
+        "{\"subject\": \"ledger\", \"predicate\": \"owner\", \"value\": \"Harrow\", \"at\": \"dawn\", \"source\": \"scene:the-ledger\"}",
+        "--facts",
+        "{\"subject\": \"ledger\", \"predicate\": \"owner\", \"value\": \"Harrow\", \"at\": \"dawn\", \"source\": \"scene:the-weather\"}",
+        "--facts",
+        "{\"subject\": \"harrow\", \"predicate\": \"owes\", \"value\": \"forty crowns\", \"at\": \"morning\", \"source\": \"scene:the-quarrel\"}",
+        "--facts",
+        "{\"subject\": \"letter\", \"predicate\": \"sender\", \"value\": \"Ivo\", \"at\": \"noon\", \"source\": \"scene:the-letter\"}",
+        "--facts",
+        "{\"subject\": \"ledger\", \"predicate\": \"owner\", \"value\": \"Ivo\", \"at\": \"noon\", \"source\": \"scene:the-letter\"}",
+        "--facts",
+        "{\"subject\": \"ivo\", \"predicate\": \"location\", \"value\": \"the far bank\", \"at\": \"noon\", \"source\": \"scene:the-letter\"}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"state\", \"value\": \"afloat\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"ferry\", \"predicate\": \"state\", \"value\": \"sunk\", \"at\": \"afternoon\", \"source\": \"scene:the-crossing\"}",
+        "--facts",
+        "{\"subject\": \"harrow\", \"predicate\": \"alive\", \"value\": \"alive\", \"at\": \"dawn\"}",
+        "--facts",
+        "{\"subject\": \"harrow\", \"predicate\": \"alive\", \"value\": \"dead\", \"at\": \"night\", \"source\": \"scene:the-shot\"}",
+        "--facts",
+        "{\"subject\": \"pistol\", \"predicate\": \"drawer\", \"value\": \"loaded\", \"at\": \"dawn\"}",
+        "--scenes",
+        "{\"name\": \"the-ledger\", \"at\": \"dawn\", \"order\": \"1/1\", \"pov\": \"nell\"}",
+        "--scenes",
+        "{\"name\": \"the-quarrel\", \"at\": \"morning\", \"order\": \"1/2\", \"pov\": \"nell\"}",
+        "--scenes",
+        "{\"name\": \"the-weather\", \"at\": \"morning\", \"order\": \"1/3\", \"pov\": \"tam\"}",
+        "--scenes",
+        "{\"name\": \"the-letter\", \"at\": \"noon\", \"order\": \"1/4\", \"pov\": \"nell\", \"relies\": [\"nell:harrow/owes\"]}",
+        "--scenes",
+        "{\"name\": \"the-crossing\", \"at\": \"afternoon\", \"order\": \"1/5\", \"pov\": \"nell\", \"reads\": [\"ivo/location\"]}",
+        "--scenes",
+        "{\"name\": \"the-search\", \"at\": \"dusk\", \"order\": \"1/6\", \"pov\": \"nell\", \"reads\": [\"letter/sender\", \"ledger/owner\"]}",
+        "--scenes",
+        "{\"name\": \"the-wake\", \"at\": \"dusk\", \"order\": \"1/7\", \"pov\": \"nell\"}",
+        "--scenes",
+        "{\"name\": \"the-shot\", \"at\": \"night\", \"order\": \"1/8\", \"pov\": \"nell\"}",
+        "--causes",
+        "{\"subject\": \"ferry\", \"predicate\": \"state\", \"value\": \"sunk\", \"at\": \"afternoon\", \"because\": [\"harrow/owes\"], \"note\": \"scuttled over the debt\", \"source\": \"scene:the-crossing\"}",
+        "--causes",
+        "{\"subject\": \"harrow\", \"predicate\": \"alive\", \"value\": \"dead\", \"at\": \"night\", \"because\": [\"pistol/drawer=loaded\"], \"source\": \"scene:the-shot\"}",
+        "--setups",
+        "{\"subject\": \"pistol\", \"predicate\": \"drawer\", \"value\": \"loaded\", \"at\": \"dawn\", \"note\": \"the pistol in the drawer\", \"source\": \"scene:the-ledger\"}",
+        "--learns",
+        "{\"knower\": \"nell\", \"subject\": \"harrow\", \"predicate\": \"owes\", \"value\": \"forty crowns\", \"from\": \"harrow\", \"at\": \"morning\", \"source\": \"scene:the-quarrel\"}"
+      ]
+    },
+    {
+      "id": "lint",
+      "args": ["musai.world", "lint", "--world", "ferry"]
+    },
+    {
+      "id": "lint-gap",
+      "args": ["musai.world", "lint", "--world", "ferry", "--gap", "2", "--kind", "dropped", "--kind", "idle"]
+    },
+    {
+      "id": "cut-quarrel",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-quarrel"]
+    },
+    {
+      "id": "cut-ledger",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-ledger"]
+    },
+    {
+      "id": "cut-weather",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-weather"]
+    },
+    {
+      "id": "cut-two",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-quarrel", "--scene", "the-letter"]
+    },
+    {
+      "id": "cut-letter",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-letter"]
+    },
+    {
+      "id": "move-letter-early",
+      "args": ["musai.world", "move", "--world", "ferry", "--scene", "the-letter", "--to", "1/1.5"]
+    },
+    {
+      "id": "move-shot-early",
+      "args": ["musai.world", "move", "--world", "ferry", "--scene", "the-shot", "--to", "1/0.5"]
+    },
+    {
+      "id": "cut-nowhere",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-ending"],
+      "exit": 2
+    },
+    {
+      "id": "cut-nothing",
+      "args": ["musai.world", "cut", "--world", "ferry"],
+      "exit": 2
+    },
+    {
+      "id": "retold",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ferry",
+        "--subject",
+        "harrow",
+        "--predicate",
+        "owes",
+        "--value",
+        "forty crowns",
+        "--at",
+        "morning",
+        "--source",
+        "scene:the-crossing"
+      ]
+    },
+    {
+      "id": "cut-quarrel-retold",
+      "args": ["musai.world", "cut", "--world", "ferry", "--scene", "the-quarrel"]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

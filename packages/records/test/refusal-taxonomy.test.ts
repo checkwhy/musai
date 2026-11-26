@@ -22,15 +22,14 @@ const BARE_THROW = /throw new Error\(/;
 const ERROR_SUBCLASS_ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ["records/reason/error.ts", "the base every refusal carries"],
   ["api-core/registry.ts", "two descriptors sharing one key, a defect in how a registry was built, class bug"],
+  ["stave/expr.ts", "a Stave expression that does not parse, which the loader turns into a finding at its line"],
+  ["stave/lex.ts", "a Stave line that does not lex, which the loader turns into a finding at its line"],
+  ["stave/solver.ts", "a spent budget, caught inside the solver and answered as open; it never leaves"],
 ]);
 
 /** Files allowed a bare `Error` throw, a defect no caller can act on. The count keeps a new throw
  * from passing under another's argument. */
 const BARE_THROW_ALLOWLIST: ReadonlyMap<string, { readonly throws: number; readonly argument: string }> = new Map([
-  [
-    "modules/module/host-child.ts",
-    { throws: 3, argument: "clock and randomness denials a module meets inside the sandbox" },
-  ],
   [
     "modules/rule/sandbox-worker.ts",
     { throws: 4, argument: "sandbox denials, and the worker entry point run outside a worker thread" },
@@ -42,10 +41,8 @@ const BARE_THROW_ALLOWLIST: ReadonlyMap<string, { readonly throws: number; reado
   [
     "fold/index-db.ts",
     {
-      throws: 2,
-      argument:
-        "a fold built under an admission, folded without it, and a query on an index already closed: " +
-        "defects in how a caller holds its index, class bug",
+      throws: 1,
+      argument: "a query on an index already closed: a defect in how a caller holds its index, class bug",
     },
   ],
   [

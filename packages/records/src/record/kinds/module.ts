@@ -5,6 +5,7 @@ import { ACTIONS, type Action, isAction } from "../actions.js";
 import type { DraftResult, KindContract } from "../contract.js";
 import { cloneDescriptor, isResourceDescriptor, type ResourceDescriptor } from "../descriptor.js";
 import { invalid, isStringArray, parseRecordIdList } from "../fields.js";
+import { isRunsOnTree, RUNS_ON_TREE, type RunsOnTree } from "../repository.js";
 
 /** The request a bundle answers with its own contribution table; no contribution may name it. */
 export const DESCRIBE_CONTRIBUTION = "describe";
@@ -16,12 +17,7 @@ export function isPointName(name: string): boolean {
   return POINT_NAME_PATTERN.test(name);
 }
 
-/** Marks a `template` contribution as a plugin skill, named as `lab plugin sync` writes it. */
-export interface SkillMarker {
-  name: string;
-}
-
-/** How an operation touches the world; every operation declares exactly one. */
+/** How far an operation reaches past reading; every operation declares exactly one. */
 export const EFFECT_CLASSES = ["read", "write", "performs", "irreversible"] as const;
 
 export type EffectClass = (typeof EFFECT_CLASSES)[number];
@@ -31,7 +27,7 @@ function isEffectClass(value: unknown): value is EffectClass {
 }
 
 /** One contribution a manifest declares. `kind` is an open point name; only an operation carries
- * `effect` and `authority`, and only a template a `skill`. */
+ * `effect` and `authority`, and only a rule, always, `runsOnTree`. */
 export interface ContributionEntry {
   kind: string;
   id: string;
@@ -39,9 +35,28 @@ export interface ContributionEntry {
   input: unknown;
   output: unknown;
   documentation: string;
-  skill?: SkillMarker;
   effect?: EffectClass;
   authority?: Action | null;
+  runsOnTree?: RunsOnTree;
+  limits?: ContributionLimits;
+  /** Listed by a surface outside `lab`, as a distribution's public verbs are. */
+  public?: true;
+}
+
+/** What one invocation of a contribution may take, where its work grows with what it reads. */
+export interface ContributionLimits {
+  readonly timeLimitMs: number;
+  readonly memoryLimitMb: number;
+}
+
+function isLimits(value: unknown): value is ContributionLimits {
+  const positive = (x: unknown): boolean => Number.isSafeInteger(x) && (x as number) > 0;
+  return (
+    isPlainObject(value) &&
+    Object.keys(value).every((k) => k === "timeLimitMs" || k === "memoryLimitMb") &&
+    positive(value["timeLimitMs"]) &&
+    positive(value["memoryLimitMb"])
+  );
 }
 
 export interface OperationContributionEntry extends ContributionEntry {
@@ -56,7 +71,7 @@ export function isOperationContribution(entry: ContributionEntry): entry is Oper
 
 /** Inputs only the surface or the invoking person supplies; `plan` and `expectHead` never reach
  * an operation. */
-const FORBIDDEN_OPERATION_INPUT_PROPERTIES = ["via", "principal", "key", "plan", "expectHead"] as const;
+const FORBIDDEN_OPERATION_INPUT_PROPERTIES = ["via", "principal", "key", "plan", "expectHead", "readFrom"] as const;
 
 /** Top-level keywords that let an input schema admit an argument its `properties` does not name. */
 const OPENING_KEYWORDS = ["$ref", "allOf", "anyOf", "oneOf", "not", "if", "patternProperties"] as const;
@@ -195,21 +210,6 @@ function validateModule(fields: Record<string, unknown>): DraftResult<ModuleDraf
       );
     }
     seenContributionIdentities.add(entryIdentity);
-    let entrySkill: SkillMarker | undefined;
-    if ("skill" in entry && entry["skill"] !== undefined) {
-      if (entryKind !== "template") {
-        return invalid(`contribution ${entryId} carries a skill marker but is not a template contribution`);
-      }
-      const skillCandidate = entry["skill"];
-      if (
-        !isPlainObject(skillCandidate) ||
-        typeof skillCandidate["name"] !== "string" ||
-        skillCandidate["name"] === ""
-      ) {
-        return invalid(`contribution ${entryId}'s skill marker must carry its own name as a non-empty string`);
-      }
-      entrySkill = { name: skillCandidate["name"] };
-    }
     let entryDeclaration: { effect: EffectClass; authority: Action | null } | undefined;
     if (entryKind === "operation") {
       const effect = entry["effect"];
@@ -234,6 +234,25 @@ function validateModule(fields: Record<string, unknown>): DraftResult<ModuleDraf
     } else if (entry["effect"] !== undefined || entry["authority"] !== undefined) {
       return invalid(`contribution ${entryId} declares an effect or an authority but is not an operation contribution`);
     }
+    const runsOnTree = entry["runsOnTree"];
+    if (entryKind === "rule" && !isRunsOnTree(runsOnTree)) {
+      return invalid(
+        `rule contribution ${entryId} must declare runsOnTree as one of ${RUNS_ON_TREE.join(", ")}: whether the runs it requests stand on the caller's working tree, which names the claim's repository`,
+      );
+    }
+    if (entryKind !== "rule" && runsOnTree !== undefined) {
+      return invalid(`contribution ${entryId} declares runsOnTree but is not a rule contribution`);
+    }
+    const limits = entry["limits"];
+    if (limits !== undefined && !isLimits(limits)) {
+      return invalid(
+        `contribution ${entryId}'s limits must hold a positive integer timeLimitMs and memoryLimitMb and nothing else`,
+      );
+    }
+    const entryPublic = entry["public"];
+    if (entryPublic !== undefined && entryPublic !== true) {
+      return invalid(`contribution ${entryId}'s public mark must be true or absent`);
+    }
     contributions.push({
       kind: entryKind,
       id: entryId,
@@ -241,8 +260,12 @@ function validateModule(fields: Record<string, unknown>): DraftResult<ModuleDraf
       input: entry["input"],
       output: entry["output"],
       documentation: entryDocumentation,
-      ...(entrySkill === undefined ? {} : { skill: entrySkill }),
       ...(entryDeclaration === undefined ? {} : entryDeclaration),
+      ...(isRunsOnTree(runsOnTree) ? { runsOnTree } : {}),
+      ...(limits === undefined
+        ? {}
+        : { limits: { timeLimitMs: limits.timeLimitMs, memoryLimitMb: limits.memoryLimitMb } }),
+      ...(entryPublic === true ? { public: true as const } : {}),
     });
   }
   for (let index = 1; index < contributions.length; index++) {

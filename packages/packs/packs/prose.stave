@@ -1,0 +1,478 @@
+vocabulary musai.prose@1
+uses musai.kernel@1
+
+# Rules over prose: limits per kind of text, banned patterns, required parts, repetitions, and
+# judgments a reader makes. A rule is a statement, not a declaration, so a vocabulary that uses
+# this one, a person's own context or a ruling in a workspace adds rules this file has never
+# seen, and the findings below check them unchanged.
+
+# ---------------------------------------------------------------------------------------------
+# Kinds of text
+
+kind text-kind ; open
+  part within: many text-kind             # a doc comment is within comment: comment's rules hold
+  part files: many text                   # globs, as **/*.ts, a reader takes passages from
+  part reader: one text ; candidates ["whole", "comments", "blocks", "markdown"]
+  part marker: many text                  # the comment marker, or a block's opener and closer
+  part abbreviation: many text            # a word ending in `.` that ends no sentence, as "e.g."
+  part read-from: one text-kind           # a kind selected from another kind's passages
+  part select: one text ; candidates ["line", "after-blank", "first", "last", "each", "section"]
+  part select-unit: one text ; candidates ["paragraph", "sentence", "list-item", "line"]
+  part select-line: one number
+  part select-heading: one pattern
+
+derive kind-under(a: text-kind, b: text-kind) when a = b
+derive kind-under(a: text-kind, b: text-kind) when some m in within(a): kind-under(m, b)
+
+query abbreviations(p: passage) -> (a: text)
+  where some k in text-kind: kind-under(kind-of(p), k) and abbreviation(k) has a
+
+# A passage is whole lines of a file, or a text with no file, as a commit message. What is not
+# its prose (a comment marker, fenced code, the text outside a selection, the lines a change did
+# not add) is masked to spaces, so a line and column of the body are the file's (spec §12.4).
+kind passage is excerpt ; open
+  part kind-of: one text-kind
+  part selected-from: one passage
+
+# ---------------------------------------------------------------------------------------------
+# Reading passages
+#
+# A reader states one passage per piece of text each of the kind's files holds:
+# whole: the file is one passage.
+# comments: each run of consecutive lines whose first non-space text is the marker; everything up
+#   to and including the marker, and one space after it, is masked.
+# blocks: each run from a line holding the opener to the next holding the closer; the delimiters,
+#   and a `*` that is a line's first non-space character, are masked.
+# markdown: the file is one passage, with front matter, fenced code and inline code masked.
+#
+# A selected kind (`read-from` another) is read from that kind's passages, by whatever states
+# them: a reader, a booker, `musai prose check`. Each selection is a passage named
+# `<passage>/<kind>/<n>`, whose body is its source's lines with all but the selection masked:
+# line n: that line, as a commit subject is line 1.
+# after-blank: the lines after the first blank line, as a commit body.
+# first, last, each: the first, the last or each unit of select-unit, as the closing line is the
+#   last sentence and a changelog entry each list item.
+# section: the lines under the first heading select-heading matches, to the next heading of the
+#   same or a higher level.
+operation read-passages(k: text-kind) -> many passage ; by musai.prose/read-passages
+  ; effect write
+# A change binds only what it adds: the files of k that the change touches, each line it did not
+# add masked, as `git diff --unified=0 --no-renames` lists them. The change is `<a>..<b>`,
+# `index` (what is staged) or `worktree` (what is not).
+operation read-change(k: text-kind, change: text) -> many passage ; by musai.prose/read-change
+  ; effect write
+
+# ---------------------------------------------------------------------------------------------
+# Rules
+
+kind rule ; open
+  part applies-to: many text-kind
+  part message: one text
+  part severity: one text ; candidates ["error", "warning", "lint"]
+  part unit: one text
+    ; candidates ["passage", "paragraph", "sentence", "line", "list-item", "heading", "section"]
+  part except-line: many pattern          # a line one of these matches is out of the rule
+kind limit is rule ; open
+  part counts: one text ; candidates ["chars", "width", "words", "lines", "sentences", "paragraphs"]
+  part at-most: one number
+  part at-least: one number
+kind ban is rule ; open
+  part pattern: one pattern
+  part replacement: one text              # what replaces a match: the finding's edit
+kind requirement is rule ; open
+  part pattern: one pattern
+  part follows: one requirement           # its first match comes after that one's
+kind repetition is rule ; open
+  part pattern: one pattern               # two units in a row whose first group agrees
+kind judgment is rule ; open
+  part question: one text                 # asked of a passage; yes means it holds
+
+derive applies(r: rule, p: passage) when some k in applies-to(r): kind-under(kind-of(p), k)
+
+# One finding a person accepts at one place. It is keyed by the file and the text the finding
+# covers, so it stays accepted when lines above it move, and lapses when that text changes.
+predicate accepted-at(r: rule, file: text, covers: text) ; many
+
+# The units a limit may count in: anything else is a type finding.
+derive measurable(m: text, u: text)
+  when (m = "chars" or m = "words")
+    and some x in ["passage", "paragraph", "sentence", "line", "list-item", "heading", "section"]:
+      x = u
+derive measurable(m: text, u: text)
+  when m = "width" and some x in ["passage", "paragraph", "line", "list-item", "section"]: x = u
+derive measurable(m: text, u: text)
+  when m = "lines" and some x in ["passage", "paragraph", "list-item", "section"]: x = u
+derive measurable(m: text, u: text)
+  when m = "sentences" and some x in ["passage", "paragraph", "section"]: x = u
+derive measurable(m: text, u: text)
+  when m = "paragraphs" and some x in ["passage", "section"]: x = u
+
+# ---------------------------------------------------------------------------------------------
+# Built-in functions, specified here so a second implementation computes them alike.
+#
+# Text is read by code point after NFC. A line ends at LF; a final LF opens no line. A blank line
+# holds only white space (Unicode White_Space). Lines and columns are the file's (spec §12.4).
+#
+# Structure. A heading is a line whose first non-space text is one to six `#` and a space. A list
+# item is a line whose first non-space text is `-`, `*` or `+`, or digits and `.` or `)`, then a
+# space, with the lines after it indented past its marker, up to a blank line or the next item;
+# its marker is not part of its text. A table row is a line whose first non-space character is
+# `|`. Each heading, list item and table row is a block of its own, inside no paragraph and no
+# sentence. A paragraph is a maximal run of non-blank lines that are none of those. A section is
+# a heading and the lines after it, to the next heading of the same or a higher level.
+#
+# Sentences. Inside a paragraph, a sentence ends after `.`, `!` or `?`, with any `"`, `'`, `)`,
+# U+201D or U+2019 after it, where white space or the paragraph's end follows, and at the
+# paragraph's end. A `.` does not end one when it ends a word that is one of the abbreviations
+# given (compared after Unicode simple case folding), or a word of digits and dots, as `5.1.`.
+#
+# The text of a unit. In a sentence, a paragraph, a list item or a section, a line break and the
+# white space around it read as one space; the text of a line or a heading is the line. A unit's
+# span runs from its first non-white-space character to the end of its last, and a line an
+# exception matches is out of every unit, as if blank.
+#
+# units(p, u, a) gives each unit of kind u in p, in order, as (i, prev, spot): its index from 1,
+# the index of the unit before it (0 for the first), and its span, whose text is the unit's.
+#
+# measure(p, m, u, a, e) gives, for each unit, (i, n, spot), n its count of m: chars, the code
+# points of its text; width, the greatest length of its lines, from column 1, trailing white
+# space removed; words, the maximal runs of non-white-space; lines, its non-blank lines; and the
+# sentences or paragraphs inside it.
+#
+# A pattern is a regular expression of this dialect: literals; `\` before any punctuation for that
+# character; `.`, any code point but LF; classes `[...]` and `[^...]` with ranges; `\d` (Unicode
+# Nd), `\w` (Unicode L, N and `_`), `\s` (White_Space) and their capitals as complements; `\b` and
+# `\B`, a boundary between \w and non-\w and its absence; `^` and `$`; groups `(...)` and
+# `(?:...)`; `|`; `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` and their lazy forms with `?`; and a
+# leading `(?i)` for Unicode simple case folding. Nothing else, so matching is linear in the
+# text: no backreference, no lookaround. Matching is leftmost-first, as in RE2, inside one unit's
+# text at a time, so no match crosses units; `^` and `$` are the unit's ends, and for the unit
+# `passage` a line's. Matches do not overlap, and an empty match advances one code point.
+#
+# matches(p, x, u, a, e) gives each match of x in each unit, as a span mapped back to the file,
+# in order. first(p, x, u, a) gives the first, or nothing. capture(t, x) gives the first group of
+# x's first match in t, case-folded, or nothing. whole(p) is p's span. place-of(p, q) is the span
+# of the first place p's text reads q, with any run of white space matching any run; the whole
+# passage when q is empty or not there.
+function units(p: passage, u: text, a: many text) -> many (i: number, prev: number, spot: span)
+  ; by musai.prose/units ; steps 1000000
+function measure(p: passage, m: text, u: text, a: many text, e: many pattern)
+  -> many (i: number, n: number, spot: span) ; by musai.prose/measure ; steps 1000000
+function matches(p: passage, x: pattern, u: text, a: many text, e: many pattern) -> many span
+  ; by musai.prose/matches ; steps 1000000
+function first(p: passage, x: pattern, u: text, a: many text) -> many span
+  ; by musai.prose/first ; steps 1000000
+function capture(t: text, x: pattern) -> many text ; by musai.prose/capture ; steps 100000
+function whole(p: passage) -> span ; by musai.prose/whole ; steps 100
+function place-of(p: passage, q: text) -> span ; by musai.prose/place-of ; steps 100000
+
+# ---------------------------------------------------------------------------------------------
+# Judgments: a question no function answers, put to a reader.
+#
+# Each (rule, passage) is a hole keyed by the digests of the rule's question and the passage's
+# text, so it is asked once for one text: an unchanged passage, or the same text moved to another
+# line or file, reads the fill it has, and a changed text or question asks again. A reader fills
+# it: a crew's proposal lands in its proposal context and shows as proposed, and a person's
+# ruling, or a policy a person set that adopts a crew's answers, fills it in the workspace. Until
+# then the finding is possible, so the hole reads open. A run asks one reader call per judgment
+# for each passage whose text it has not seen, and nothing for the rest.
+hole verdict(r: judgment, q: text, b: text) -> bool ; by proposal crew reader, ruling author
+  ; class judgment
+# What a reader quotes when it answers no: the finding's place.
+predicate quote(r: judgment, q: text, b: text) -> text
+
+# ---------------------------------------------------------------------------------------------
+# The findings every rule is checked by
+
+finding over-limit(p: passage) -> (r: limit, n: number, spot: span)
+  where r is limit and applies(r, p)
+    and measure(p, counts(r), unit(r), abbreviations(p), except-line(r)) has (_, n, spot)
+    and n > at-most(r) and not accepted-at(r, spot.file, spot.text)
+  located spot
+  says "{message(r)}: {n} {counts(r)} in a {unit(r)}, at most {at-most(r)}"
+  severity {severity(r)}
+
+finding under-limit(p: passage) -> (r: limit, n: number, spot: span)
+  where r is limit and applies(r, p)
+    and measure(p, counts(r), unit(r), abbreviations(p), except-line(r)) has (_, n, spot)
+    and n < at-least(r) and not accepted-at(r, spot.file, spot.text)
+  located spot
+  says "{message(r)}: {n} {counts(r)} in a {unit(r)}, at least {at-least(r)}"
+  severity {severity(r)}
+
+finding banned(p: passage) -> (r: ban, spot: span)
+  where r is ban and applies(r, p)
+    and matches(p, pattern(r), unit(r), abbreviations(p), except-line(r)) has spot
+    and not accepted-at(r, spot.file, spot.text)
+  located spot
+  says "{message(r)}: \"{spot.text}\""
+  severity {severity(r)}
+  edit replace spot: "{replacement(r)}"
+
+finding missing-part(p: passage) -> (r: requirement)
+  where r is requirement and applies(r, p)
+    and no s in first(p, pattern(r), unit(r), abbreviations(p)): true
+    and not accepted-at(r, whole(p).file, "")
+  located whole(p)
+  says "{message(r)}"
+  severity {severity(r)}
+
+finding out-of-order(p: passage) -> (r: requirement, q: requirement, spot: span)
+  where r is requirement and applies(r, p) and follows(r) = q
+    and first(p, pattern(r), unit(r), abbreviations(p)) has spot
+    and first(p, pattern(q), unit(q), abbreviations(p)) has b and spot before b
+  located spot
+  says "{message(r)}: it comes before {q}, which it follows"
+  severity {severity(r)}
+
+finding repeated(p: passage) -> (r: repetition, spot: span, w: text)
+  where r is repetition and applies(r, p)
+    and units(p, unit(r), abbreviations(p)) has (_, h, spot)
+    and units(p, unit(r), abbreviations(p)) has (h, _, prior)
+    and capture(spot.text, pattern(r)) has w and capture(prior.text, pattern(r)) has w
+    and not accepted-at(r, spot.file, spot.text)
+  located spot
+  says "{message(r)}: \"{w}\" again"
+  severity {severity(r)}
+
+finding judged(p: passage) -> (r: judgment)
+  where r is judgment and applies(r, p)
+    and verdict(r, digest(question(r)), digest(body(p))) = false
+  located place-of(p, quote(r, digest(question(r)), digest(body(p))))
+  says "{message(r)}"
+  severity {severity(r)}
+
+finding limit-measure(r: limit) -> () ; level types
+  where not measurable(counts(r), unit(r))
+  says "{r} counts {counts(r)} in a {unit(r)}, which has none to count"
+
+view rules(k: text-kind) -> (r: rule)
+  where r is rule and some j in applies-to(r): kind-under(k, j)
+  says "{r}: {message(r)}"
+
+# ---------------------------------------------------------------------------------------------
+# Forms: a rule is one line
+
+token where-found: {reader: name} ["marked" {marker: list of value}] ["in" {files: list of value}]
+token selection: ("line" {n: number} | "after blank":blank
+  | ("first" | "last" | "each"):pick {u: name} | "section" {h: pattern})
+
+form selected-text-line
+  pattern "text" {k: name} ["within" {within: list of name}] ":" {how: selection} "of"
+    {from: name}
+  means {k} is text-kind
+  means for each {w} in {within}: within({k}) = {w}
+  means read-from({k}) = {from}
+  means select({k}) = "line" when {how.n}
+  means select-line({k}) = {how.n}
+  means select({k}) = "after-blank" when {how.blank}
+  means select({k}) = "{how.pick}" when {how.pick}
+  means select-unit({k}) = {how.u}
+  means select({k}) = "section" when {how.h}
+  means select-heading({k}) = {how.h}
+
+form text-line
+  pattern "text" {k: name} ["within" {within: list of name}] [":" {how: where-found}]
+  means {k} is text-kind
+  means for each {w} in {within}: within({k}) = {w}
+  means reader({k}) = {how.reader}
+  means for each {x} in {how.marker}: marker({k}) = {x}
+  means for each {f} in {how.files}: files({k}) = {f}
+
+form abbreviations-line
+  pattern "abbreviations" {k: name} ":" {a: list of value}
+  means for each {x} in {a}: abbreviation({k}) = {x}
+
+form limit-line
+  pattern "limit" {r: name} ":" {to: list of name} ":" ("at most" | "at least"):bound {n: number}
+    {m: name} ["per" {u: name}] ["except" {except: list of pattern}] ["--" {msg: rest}]
+  attributes severity: text
+  table field by bound
+    "at most": at-most
+    "at least": at-least
+  means {r} is limit
+  means for each {k} in {to}: applies-to({r}) = {k}
+  means counts({r}) = {m}
+  means unit({r}) = {u}
+  means unit({r}) = "passage" unless {u}
+  means {field}({r}) = {n}
+  means for each {e} in {except}: except-line({r}) = {e}
+  means message({r}) = {msg}
+  means message({r}) = "{r}" unless {msg}
+  means severity({r}) = {severity}
+  means severity({r}) = "error" unless {severity}
+
+form ban-line
+  pattern "ban" {r: name} ":" {to: list of name} ":" {x: pattern} ["in" {u: name}]
+    ["=>" {with: value}] ["except" {except: list of pattern}] ["--" {msg: rest}]
+  attributes severity: text
+  means {r} is ban
+  means for each {k} in {to}: applies-to({r}) = {k}
+  means pattern({r}) = {x}
+  means unit({r}) = {u}
+  means unit({r}) = "line" unless {u}
+  means replacement({r}) = {with}
+  means for each {e} in {except}: except-line({r}) = {e}
+  means message({r}) = {msg}
+  means message({r}) = "{r}" unless {msg}
+  means severity({r}) = {severity}
+  means severity({r}) = "error" unless {severity}
+
+form require-line
+  pattern "require" {r: name} ":" {to: list of name} ":" {x: pattern} ["in" {u: name}]
+    ["after" {q: name}] ["--" {msg: rest}]
+  attributes severity: text
+  means {r} is requirement
+  means for each {k} in {to}: applies-to({r}) = {k}
+  means pattern({r}) = {x}
+  means unit({r}) = {u}
+  means unit({r}) = "line" unless {u}
+  means follows({r}) = {q}
+  means message({r}) = {msg}
+  means message({r}) = "{r} is missing" unless {msg}
+  means severity({r}) = {severity}
+  means severity({r}) = "error" unless {severity}
+
+form repeat-line
+  pattern "repeat" {r: name} ":" {to: list of name} ":" {x: pattern} ["in" {u: name}]
+    ["except" {except: list of pattern}] ["--" {msg: rest}]
+  attributes severity: text
+  means {r} is repetition
+  means for each {k} in {to}: applies-to({r}) = {k}
+  means pattern({r}) = {x}
+  means unit({r}) = {u}
+  means unit({r}) = "sentence" unless {u}
+  means for each {e} in {except}: except-line({r}) = {e}
+  means message({r}) = {msg}
+  means message({r}) = "{r}" unless {msg}
+  means severity({r}) = {severity}
+  means severity({r}) = "error" unless {severity}
+
+form judge-line
+  pattern "judge" {r: name} ":" {to: list of name} ":" {q: value} ["--" {msg: rest}]
+  attributes severity: text
+  means {r} is judgment
+  means for each {k} in {to}: applies-to({r}) = {k}
+  means question({r}) = {q}
+  means message({r}) = {msg}
+  means message({r}) = "{r}" unless {msg}
+  means severity({r}) = {severity}
+  means severity({r}) = "error" unless {severity}
+
+# A reader's answer, keyed by content: the fill records the digests, not the names.
+form answer-line
+  pattern "answer" {r: name} "on" {p: name} ":" ("holds" | "fails"):verdict [{q: value}]
+  attributes by: text
+  table truth by verdict
+    "holds": true
+    "fails": false
+  means fill verdict({r}, digest(question({r})), digest(body({p}))) = {truth} ; by {by}
+  means quote({r}, digest(question({r})), digest(body({p}))) = {q}
+
+form accept-line
+  pattern "accept" {r: name} "in" {f: value} ":" {t: value}
+  means accepted-at({r}, {f}, {t})
+
+# ---------------------------------------------------------------------------------------------
+# Examples, with sample rules
+
+example a-banned-word-is-found-where-it-stands-with-its-replacement
+  in workspace(demo)
+    text docs: markdown in "docs/**/*.md"
+    ban plain-words: docs: /(?i)\butili[sz]e\b/ => "use" -- say use ; severity lint
+    p1 is passage
+    kind-of(p1) = docs
+    file-of(p1) = "docs/intro.md"
+    first-line(p1) = 1
+    body(p1) = "We utilize the index.\nThe index is utilised once."
+  expect finding banned(p1, plain-words, docs/intro.md:1:4-11)
+    edit docs/intro.md:1:4-11 "use"
+  expect finding banned(p1, plain-words, docs/intro.md:2:14-22)
+    edit docs/intro.md:2:14-22 "use"
+
+example a-ban-in-a-sentence-reads-across-a-wrap
+  in workspace(demo)
+    text docs: markdown in "docs/**/*.md"
+    ban which-means: docs: /\bwhich means\b/ in sentence -- say what follows
+    p1 is passage
+    kind-of(p1) = docs
+    file-of(p1) = "docs/pool.md"
+    first-line(p1) = 10
+    body(p1) = "The lease lapses, which\nmeans the pool reconnects."
+  expect finding banned(p1, which-means, docs/pool.md:10:19-11:6)
+
+example a-rule-on-a-kind-holds-on-the-kinds-within-it
+  in workspace(demo)
+    text comment: comments marked "//" in "**/*.ts"
+    text doc-comment within comment: blocks marked "/**", "*/" in "**/*.ts"
+    limit comment-width: comment: at most 100 width per line -- a comment line fits in 100 columns
+    limit doc-length: doc-comment: at most 2 lines -- a doc comment is two lines at most
+    p1 is passage
+    kind-of(p1) = doc-comment
+    body(p1) = "    One sentence.\n    A second.\n    A third."
+  expect finding over-limit(p1, doc-length, 3, p1:1:5-3:14)
+  expect no finding over-limit(p1, comment-width)
+
+example parts-are-required-and-ordered
+  in workspace(demo)
+    text pr-body: whole
+    require summary: pr-body: /^## Summary$/
+    require test-plan: pr-body: /^## Test plan$/ after summary -- the test plan follows the summary
+    p1 is passage
+    kind-of(p1) = pr-body
+    body(p1) = "## Test plan\nRan it.\n## Summary\nA change."
+    p2 is passage
+    kind-of(p2) = pr-body
+    body(p2) = "## Summary\nA change."
+  expect finding out-of-order(p1, test-plan, summary)
+  expect finding missing-part(p2, test-plan)
+  expect no finding missing-part(p1)
+
+example two-sentences-in-a-row-that-open-alike
+  in workspace(demo)
+    text note
+    repeat same-opening: note: /^(\w+)/ -- two sentences in a row open with one word
+    p1 is passage
+    kind-of(p1) = note
+    body(p1) = "The pool leaks. The lease drops. A fix holds."
+  expect finding repeated(p1, same-opening, p1:1:17-33, "the")
+  expect no finding repeated(p1, same-opening, p1:1:34-46)
+
+example abbreviations-and-lists-end-no-sentence
+  in workspace(demo)
+    text note
+    abbreviations note: "e.g."
+    limit one-thought: note: at most 1 sentences per paragraph
+    p1 is passage
+    kind-of(p1) = note
+    body(p1) = "Use a pool, e.g. the shared one."
+    p2 is passage
+    kind-of(p2) = note
+    body(p2) = "- a pool\n- a lease\n- a fix"
+  expect no finding over-limit(p1)
+  expect no finding over-limit(p2)
+
+example a-judgment-reads-open-until-a-reader-answers
+  in workspace(demo)
+    text pr-body
+    judge answer-first: pr-body: "Does it open with what the change does?" -- the answer comes first
+    p1 is passage
+    kind-of(p1) = pr-body
+    body(p1) = "This took a while to find.\nIt keeps the lease on reconnect."
+  expect possible finding judged(p1, answer-first)
+
+example a-reader-answer-places-the-finding-on-its-quote
+  in workspace(demo)
+    text pr-body
+    judge answer-first: pr-body: "Does it open with what the change does?" -- the answer comes first
+    p1 is passage
+    kind-of(p1) = pr-body
+    body(p1) = "This took a while to find.\nIt keeps the lease on reconnect."
+    answer answer-first on p1: fails "This took a while to find." ; by ruling author
+  expect finding judged(p1, answer-first) at p1:1
+
+example a-measure-a-unit-cannot-hold-is-a-type-finding
+  in workspace(demo)
+    text note
+    limit odd: note: at most 1 sentences per sentence
+  expect finding type/limit-measure(odd)

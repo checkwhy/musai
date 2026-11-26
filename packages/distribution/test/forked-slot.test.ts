@@ -17,16 +17,26 @@ import {
   versionString,
 } from "@musai/records";
 import { RUNNER_PERFORMER } from "@musai/run";
-import { initWorkspace, Store } from "@musai/store";
-import { declareClaimTypes, fixedClock } from "@musai/test-support";
+import { initWorkspace, readTrustTip, Store, writeMainFiles } from "@musai/store";
+import {
+  allowedSignersLine,
+  declareClaimTypes,
+  fixedClock,
+  generateTestKey,
+  placeWorkspaceKey,
+  type TestKey,
+} from "@musai/test-support";
+import { mintAttestation, signAttestation } from "@musai/trust";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { shortIdOf } from "../src/claim-ref.js";
+import { MUSAI_CORE } from "../src/core.js";
 import { claimStatus } from "../src/ops/claim.js";
 import { doctorRun } from "../src/ops/doctor.js";
 import { forkKeep } from "../src/ops/keep.js";
 import { moduleBuild } from "../src/ops/module.js";
 import { scopeFork, scopeMerge } from "../src/ops/scope.js";
 import { claimWhy } from "../src/ops/why.js";
+import { installerKey, installerLines, vouchForModules } from "./vouch.js";
 
 const CLAIM_DECLARATION: ClaimTypeDeclaration = { type: "musai.forked-slot-test/claim@1", identityDimensions: ["id"] };
 const CLAIM_TYPES = claimTypesFrom([CLAIM_DECLARATION]);
@@ -93,14 +103,15 @@ describe("a slot whose live claims are judged differently", () => {
   let workspace: string;
   let gitDir: string;
   let store: Store;
-  const context = () => ({ workspace, scope, now });
+  const context = () => ({ core: MUSAI_CORE, workspace, scope, now });
 
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-forked-slot-"));
     ({ gitDir } = await initWorkspace(workspace, { now }));
+    await placeWorkspaceKey(gitDir, now);
     store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
     await declareClaimTypes(store, [CLAIM_DECLARATION]);
-    await runHandler(moduleBuild, { dir: CORE_MODULE_DIR }, context());
+    await runHandler(moduleBuild, { dir: CORE_MODULE_DIR }, { ...context(), via: "tty", principalName: "builder" });
   });
 
   afterAll(async () => {
@@ -113,7 +124,7 @@ describe("a slot whose live claims are judged differently", () => {
     return claim!;
   }
 
-  test("a slot two live claims judged differently read as forked, not by hash order", async () => {
+  test("a slot two live claims judged differently read as forked, naming them by id however they landed", async () => {
     const pairs = [
       [await landed("forked-one", "one"), await landed("forked-one", "two")],
       [await landed("forked-two", "two"), await landed("forked-two", "one")],
@@ -123,7 +134,7 @@ describe("a slot whose live claims are judged differently", () => {
     for (const [index, id] of ["forked-one", "forked-two"].entries()) {
       const status = await runHandler(claimStatus, { claim: slotOf(id) }, context());
       const why = await runHandler(claimWhy, { claim: slotOf(id), full: true }, context());
-      const named = pairs[index]!.map(shortIdOf).join(", ");
+      const named = [...pairs[index]!].sort().map(shortIdOf).join(", ");
 
       expect(status).toMatchObject({ label: "open", reason: "forked-slot" });
       expect(status.detail).toContain(named);
@@ -133,6 +144,23 @@ describe("a slot whose live claims are judged differently", () => {
         expect.objectContaining({ name: "forked-slots", ok: false, detail: expect.stringContaining(named) }),
       );
     }
+  });
+
+  test("a slot where one live claim names an exclusive group and another names none reads forked", async () => {
+    const ungrouped = await landed("grouped-and-not", "one");
+    const [grouped] = await store.putMany([
+      { kind: "claim", value: { ...claimJudgedBy("grouped-and-not", "one", []), exclusiveGroup: "a-menu" } },
+    ]);
+    const named = [ungrouped, grouped!].sort().map(shortIdOf).join(", ");
+
+    const status = await runHandler(claimStatus, { claim: slotOf("grouped-and-not") }, context());
+    const doctor = await runHandler(doctorRun, {}, context());
+
+    expect(status).toMatchObject({ label: "open", reason: "forked-slot" });
+    expect(status.detail).toContain(named);
+    expect(doctor.local).toContainEqual(
+      expect.objectContaining({ name: "forked-slots", ok: false, detail: expect.stringContaining(named) }),
+    );
   });
 
   test("every contributor at a forked slot resolves by its own id", async () => {
@@ -173,10 +201,10 @@ describe("a slot whose live claims are judged differently", () => {
     const status = await runHandler(claimStatus, { claim: slotOf("merged-in") }, context());
 
     expect(status).toMatchObject({ label: "open", reason: "forked-slot" });
-    expect(status.detail).toContain([before, after!].map(shortIdOf).join(", "));
+    expect(status.detail).toContain([before, after!].sort().map(shortIdOf).join(", "));
   });
 
-  test("the author closes a fork at a pack-kind slot, and the slot holds the successor alone", async () => {
+  test("the author closes a fork at a slot of a pack's claim type, superseding its claims by id, and the slot holds the successor alone", async () => {
     const kept = await landed("kept", "one");
     const other = await landed("kept", "two");
 
@@ -189,8 +217,8 @@ describe("a slot whose live claims are judged differently", () => {
     const status = await runHandler(claimStatus, { claim: slotOf("kept") }, context());
     const doctor = await runHandler(doctorRun, {}, context());
 
-    expect([...successor.supersedes].sort()).toEqual([kept, other].sort());
-    expect([...supersedes].sort()).toEqual([kept, other].sort());
+    expect(successor.supersedes).toEqual([kept, other].sort());
+    expect(supersedes).toEqual([kept, other].sort());
     expect(successor).toMatchObject({ slot: slotOf("kept"), conditions: { id: "kept", by: "one" } });
     expect(successor.evidence).toEqual(evidence);
     expect(live).toEqual([claim]);
@@ -198,7 +226,7 @@ describe("a slot whose live claims are judged differently", () => {
     expect(JSON.stringify(doctor.local)).not.toContain(shortIdOf(slotOf("kept")));
   });
 
-  test("a fork at a pack-kind slot names the keep that closes it, never check --replace", async () => {
+  test("a fork at a slot of a pack's claim type names the keep that closes it, never check --replace", async () => {
     await landed("remedied", "one");
     await landed("remedied", "two");
     const status = await runHandler(claimStatus, { claim: slotOf("remedied") }, context());
@@ -224,10 +252,10 @@ describe("a slot whose live claims are judged differently", () => {
     expect(live).toEqual([alone]);
   });
 
-  test("keeping a name that is no record id is refused, naming the claim or case keep takes", async () => {
+  test("keeping a name that is no record id is refused, naming the claim keep takes", async () => {
     await expect(runHandler(forkKeep, { record: "remedied" }, context())).rejects.toMatchObject({
       reason: "invalid-input",
-      message: expect.stringContaining("names no claim or case to keep"),
+      message: expect.stringContaining("names no claim to keep"),
     });
   });
 
@@ -261,5 +289,106 @@ describe("a slot whose live claims are judged differently", () => {
     expect([...supersedes].sort()).toEqual([kept!, other!].sort());
     expect(keptMenu.sort()).toEqual([successor, sibling!].sort());
     expect(otherMenu).toEqual([]);
+  });
+});
+
+describe("keeping a contributor retires the others under the author's grants", () => {
+  let workspace: string;
+  let gitDir: string;
+  let store: Store;
+  /** The workspace's own key, which a keep acts under. */
+  let author: TestKey;
+  let station: TestKey;
+  const context = () => ({ core: MUSAI_CORE, workspace, scope, now });
+
+  beforeAll(async () => {
+    workspace = await mkdtemp(join(tmpdir(), "musai-forked-slot-grants-"));
+    ({ gitDir } = await initWorkspace(workspace, { now }));
+    author = await placeWorkspaceKey(gitDir, now);
+    station = await generateTestKey("a-station");
+    store = new Store({ ctx: { gitDir }, scope, now, claimTypes: CLAIM_TYPES });
+    await declareClaimTypes(store, [CLAIM_DECLARATION]);
+    await runHandler(moduleBuild, { dir: CORE_MODULE_DIR }, { ...context(), via: "tty" });
+  });
+
+  afterAll(async () => {
+    await rm(workspace, { recursive: true, force: true });
+    await rm(station.dir, { recursive: true, force: true });
+  });
+
+  async function granted(role: string): Promise<void> {
+    const installer = await installerLines();
+    await writeMainFiles(
+      { gitDir },
+      {
+        "allowed-signers": `${allowedSignersLine(author)}${allowedSignersLine(station)}${installer.signers}`,
+        roles: `${author.principal} ${role} any\n${installer.roles}`,
+      },
+      now,
+    );
+    await vouchForModules(store, await installerKey(), now());
+  }
+
+  async function attested(subject: RecordId, by: TestKey, purpose: "made" | "asserted"): Promise<void> {
+    const attestation = mintAttestation({
+      subject,
+      principal: by.principal,
+      principalClass: "person",
+      via: "tty",
+      purpose,
+      at: FIXED_INSTANT,
+      trust: await readTrustTip({ gitDir }),
+    });
+    const signature = await signAttestation({ attestation, keyPath: by.keyPath });
+    await store.putMany([{ kind: "attestation", value: attestation.record, signature }]);
+  }
+
+  /** A claim at `id`'s slot judged by `by`, made by `maker`, or by none. */
+  async function made(id: string, by: string, maker: TestKey | null): Promise<RecordId> {
+    const [claim] = await store.putMany([{ kind: "claim", value: claimJudgedBy(id, by, []) }]);
+    if (maker !== null) {
+      await attested(claim!, maker, "made");
+    }
+    return claim!;
+  }
+
+  test("keeping over contributors the author made, or no one attests, asks no set-aside grant", async () => {
+    await granted("delegate");
+    const kept = await made("own", "one", author);
+    const others = [await made("own", "two", author), await made("own", "three", null)];
+
+    const { supersedes } = await runHandler(forkKeep, { record: kept }, context());
+
+    expect([...supersedes].sort()).toEqual([kept, ...others].sort());
+  });
+
+  test("keeping over another principal's contributor is refused without set-aside, naming the grant, and allowed with it", async () => {
+    await granted("delegate");
+    const kept = await made("anothers", "one", author);
+    const theirs = await made("anothers", "two", station);
+
+    const refused = await runHandler(forkKeep, { record: kept }, context()).catch((error: unknown) => error);
+    const opened = await openWorkspace(context());
+    const live = opened.index.contributorsAtSlot(slotOf("anothers")).map(({ id }) => id);
+    opened.close();
+    await granted("maintainer");
+    const { supersedes } = await runHandler(forkKeep, { record: kept }, context());
+
+    expect(refused).toMatchObject({ reason: "not-authorised", about: [author.principal, "set-aside"] });
+    expect((refused as Error).message).toContain(`${theirs} (${station.principal})`);
+    expect(live.sort()).toEqual([kept, theirs].sort());
+    expect([...supersedes].sort()).toEqual([kept, theirs].sort());
+  });
+
+  test("keeping over a contributor another principal asserted, though nobody made it, is refused without set-aside", async () => {
+    await granted("delegate");
+    const kept = await made("asserted", "one", author);
+    const theirs = await made("asserted", "two", null);
+    await attested(theirs, station, "asserted");
+
+    const refused = await runHandler(forkKeep, { record: kept }, context()).catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ reason: "not-authorised", about: [author.principal, "set-aside"] });
+    expect((refused as Error).message).toContain(`${theirs} (${station.principal})`);
   });
 });

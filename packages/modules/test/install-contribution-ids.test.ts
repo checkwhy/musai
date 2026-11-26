@@ -21,7 +21,15 @@ async function trackedRepo(): Promise<FixtureRepo> {
 }
 
 function entry(kind: string, id: string, version = "1"): ContributionEntry {
-  return { kind, id, version: versionString(version), input: true, output: true, documentation: `the ${kind} ${id}` };
+  return {
+    kind,
+    id,
+    version: versionString(version),
+    input: true,
+    output: true,
+    documentation: `the ${kind} ${id}`,
+    ...(kind === "rule" ? { runsOnTree: "never" as const } : {}),
+  };
 }
 
 async function foldedIndex(repo: FixtureRepo): Promise<IndexDb> {
@@ -59,9 +67,9 @@ describe("a contribution id declared by a module installed under another name", 
 
   it("is refused at install when the holder's name nests inside the installing module's", async () => {
     const repo = await trackedRepo();
-    await install(repo, "a/b", manifestWithContributions([entry("template", "a/b/x")]));
+    await install(repo, "a/b", manifestWithContributions([entry("parser", "a/b/x")]));
 
-    const refusal = await install(repo, "a", manifestWithContributions([entry("template", "a/b/x")])).catch(
+    const refusal = await install(repo, "a", manifestWithContributions([entry("parser", "a/b/x")])).catch(
       (error: unknown) => error,
     );
 

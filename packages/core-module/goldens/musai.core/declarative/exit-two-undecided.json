@@ -1,0 +1,51 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "open",
+    "reason": "r exited 2, which decides neither way: 0 says it holds and 1 that it does not, so anything else is a run that could not decide; it printed nothing",
+    "undecided": true
+  },
+  "reads": [
+    "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}",
+    "evidence:sha256:d45b6707f9490e01b391d2afca05c1505e8111496a79f9ec8323da4165d03cdf"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "request",
+        "needs": [
+          {
+            "kind": "run",
+            "recipe": {
+              "command": [
+                "node",
+                "-e",
+                "process.exit(2)"
+              ],
+              "workingDirectory": "/",
+              "environment": {},
+              "declared": [],
+              "substrates": [],
+              "isolation": "hygiene"
+            }
+          }
+        ]
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}"
+      ]
+    },
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "open",
+        "reason": "r exited 2, which decides neither way: 0 says it holds and 1 that it does not, so anything else is a run that could not decide; it printed nothing",
+        "undecided": true
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(2)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}",
+        "evidence:sha256:d45b6707f9490e01b391d2afca05c1505e8111496a79f9ec8323da4165d03cdf"
+      ]
+    }
+  ]
+}

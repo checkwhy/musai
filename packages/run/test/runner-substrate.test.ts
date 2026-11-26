@@ -1,13 +1,23 @@
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { RunRecord } from "@musai/records";
-import { CURRENT_SCHEMA_VERSIONS, timestamp, validateRecord } from "@musai/records";
+import {
+  CURRENT_SCHEMA_VERSIONS,
+  FOLDER_MAX_BYTES,
+  FOLDER_MAX_FILES,
+  readsText,
+  TREE_SUBSTRATE_URI,
+  timestamp,
+  validateRecord,
+} from "@musai/records";
+import { initWorkspace } from "@musai/store";
 import {
   bindCheckouts,
   type Checkout,
   COMMIT_ENV,
   commitContent,
+  fixedClock,
   headCommit,
   headTree,
   makeCheckout,
@@ -16,10 +26,18 @@ import { execa } from "execa";
 import { describe, expect, test } from "vitest";
 import { resolveBinaries } from "../src/binaries.js";
 import { BindingError, readCheckoutBindings } from "../src/bindings.js";
+import { secretShaped } from "../src/folder.js";
 import { RunRefusedError } from "../src/hygiene.js";
 import { RUNNER_PERFORMER } from "../src/performer.js";
 import { performRecipe } from "../src/spawn.js";
-import { commitTree, fileSubstrate, resolveSubstrates, substrateReadId, treeSubstrate } from "../src/substrate.js";
+import {
+  commitTree,
+  fileSubstrate,
+  leftOutOf,
+  resolveSubstrates,
+  substrateReadId,
+  treeSubstrate,
+} from "../src/substrate.js";
 
 describe("treeSubstrate: the working tree as it actually is, named by its digest alone", () => {
   test("two captures of one dirty tree agree", async () => {
@@ -140,6 +158,310 @@ describe("resolveSubstrates: a declared reference beside what the kernel resolve
       isolation: "hygiene",
     });
     expect(recipe.substrates.length).toBe(observation.resolved.length);
+  });
+});
+
+describe("a working tree's measurement", () => {
+  const TREE = { name: "tree", uri: TREE_SUBSTRATE_URI };
+
+  /** A gzipped tar holding `entries`, written by the system tar as a sender's archiver would. */
+  async function archive(dir: string, name: string, entries: Readonly<Record<string, string>>): Promise<void> {
+    const staging = await mkdtemp(join(tmpdir(), "musai-archive-"));
+    try {
+      for (const [entry, content] of Object.entries(entries)) {
+        await mkdir(dirname(join(staging, entry)), { recursive: true });
+        await writeFile(join(staging, entry), content);
+      }
+      await execa("tar", ["-czf", join(dir, name), "-C", staging, ...Object.keys(entries)]);
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  test("an untracked musai bundle leaves the tree as it was, and another untracked archive moves it", async () => {
+    const checkout = await makeCheckout();
+    try {
+      const measured = async () => (await resolveSubstrates([TREE], { tree: { directory: checkout.dir } }))[0];
+      const before = await measured();
+
+      await archive(checkout.dir, "claim.bundle", { "allowed-signers": "", "bundle.json": "{}" });
+      expect(await measured()).toStrictEqual(before);
+
+      await archive(checkout.dir, "notes.tar.gz", { "notes.txt": "kept" });
+      expect(await measured()).not.toStrictEqual(before);
+    } finally {
+      await checkout.cleanup();
+    }
+  });
+
+  test("a committed musai bundle is part of the tree", async () => {
+    const checkout = await makeCheckout();
+    try {
+      await archive(checkout.dir, "claim.bundle", { "bundle.json": "{}" });
+      await execa("git", ["-C", checkout.dir, "add", "claim.bundle"]);
+      await execa("git", ["-C", checkout.dir, "commit", "--quiet", "-m", "bundle"], { env: COMMIT_ENV });
+
+      const [resolved] = await resolveSubstrates([TREE], { tree: { directory: checkout.dir } });
+      expect(resolved).toStrictEqual({ name: "tree", digest: { gitTree: await headTree(checkout.dir) } });
+    } finally {
+      await checkout.cleanup();
+    }
+  });
+});
+
+describe("a plain folder's measurement", () => {
+  const TREE = { name: "tree", uri: TREE_SUBSTRATE_URI };
+
+  async function withFolder<T>(fn: (folder: string, objects: string) => Promise<T>): Promise<T> {
+    const root = await mkdtemp(join(tmpdir(), "musai-folder-"));
+    await mkdir(join(root, "folder"));
+    try {
+      return await fn(join(root, "folder"), join(root, "objects"));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  const measured = async (folder: string, objects: string) =>
+    (await resolveSubstrates([TREE], { tree: { directory: folder, objects } }))[0]!.digest!.gitTree!;
+
+  test("measures the tree a first commit of the folder would hold, writing nothing into the folder", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      await mkdir(join(folder, "lib"));
+      await writeFile(join(folder, "lib", "b.js"), "module.exports = 1;\n");
+
+      const tree = await measured(folder, objects);
+
+      expect(await readdir(folder)).toEqual(["a.js", "lib"]);
+      await execa("git", ["init", "--quiet", folder]);
+      await execa("git", ["-C", folder, "add", "-A"]);
+      expect((await execa("git", ["-C", folder, "write-tree"])).stdout).toBe(tree);
+    });
+  });
+
+  test("leaves dependencies and files shaped like secrets out, and follows the folder's own .gitignore", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      const before = await measured(folder, objects);
+
+      await mkdir(join(folder, "node_modules"));
+      await writeFile(join(folder, "node_modules", "dep.js"), "\n");
+      await writeFile(join(folder, ".env"), "TOKEN=1\n");
+      await writeFile(join(folder, "deploy.pem"), "key\n");
+      expect(await measured(folder, objects)).toBe(before);
+
+      await writeFile(join(folder, "notes.txt"), "kept\n");
+      expect(await measured(folder, objects)).not.toBe(before);
+      await writeFile(join(folder, ".gitignore"), "notes.txt\n");
+      await rm(join(folder, "notes.txt"));
+      const ignoring = await measured(folder, objects);
+      await writeFile(join(folder, "notes.txt"), "kept\n");
+      expect(await measured(folder, objects)).toBe(ignoring);
+    });
+  });
+
+  test("refuses a folder holding more files than a tree with no commit may, naming the bound and the remedy", async () => {
+    await withFolder(async (folder, objects) => {
+      await Promise.all(Array.from({ length: FOLDER_MAX_FILES + 1 }, (_, at) => writeFile(join(folder, `f${at}`), "")));
+
+      const error = await refusalOf(measured(folder, objects));
+
+      expect(error).toBeInstanceOf(RunRefusedError);
+      expect(error.message).toContain(`more than the ${FOLDER_MAX_FILES}`);
+      expect(error.message).toContain(".gitignore");
+    });
+  });
+
+  test("refuses a folder whose files hold more bytes than a tree with no commit may, naming the bound", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "");
+      await truncate(join(folder, "a.js"), FOLDER_MAX_BYTES + 1);
+
+      const error = await refusalOf(measured(folder, objects));
+
+      expect(error).toBeInstanceOf(RunRefusedError);
+      expect(error.message).toContain(`${FOLDER_MAX_BYTES / 1024 / 1024} MiB`);
+    });
+  });
+
+  test("names a path shaped like a secret in any letter case and at any depth", () => {
+    const shaped = [
+      "config/.env",
+      ".ENV",
+      ".env.local",
+      "keys/id_ed25519",
+      "server.KEY",
+      "a.p12",
+      ".npmrc",
+      ".git-credentials",
+      ".aws/credentials",
+      "home/.ssh/config",
+      ".docker/config.json",
+      "infra/terraform.tfstate",
+      ".envrc",
+      "deploy/prod.env",
+      ".pgpass",
+      ".vault-token",
+      "infra/prod.tfvars",
+      "AuthKey_ABC.p8",
+      "ops/kubeconfig",
+      "deploy_rsa",
+      "vpn/office.ovpn",
+      "vault.kdbx",
+      ".gem/credentials",
+      "jenkins/credentials.xml",
+    ];
+    expect(shaped.filter(secretShaped)).toEqual(shaped);
+    expect(["src/env.ts", "keyboard.js", "README.md", ".envrc.md", "docker/config.json"].filter(secretShaped)).toEqual(
+      [],
+    );
+  });
+
+  test("leaves out secrets in any letter case and every file under a credential directory", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      const before = await measured(folder, objects);
+
+      await writeFile(join(folder, ".ENV"), "TOKEN=1\n");
+      await writeFile(join(folder, "a.p12"), "key\n");
+      await writeFile(join(folder, ".git-credentials"), "https://u:p@example.com\n");
+      await mkdir(join(folder, ".aws"));
+      await writeFile(join(folder, ".aws", "credentials"), "[default]\n");
+      await mkdir(join(folder, "sub", ".SSH"), { recursive: true });
+      await writeFile(join(folder, "sub", ".SSH", "config"), "Host x\n");
+
+      expect(await measured(folder, objects)).toBe(before);
+      expect((await leftOutOf({ directory: folder, objects }, [])).map(({ path }) => path).sort()).toEqual([
+        ".ENV",
+        ".aws/credentials",
+        ".git-credentials",
+        "a.p12",
+        "sub/.SSH/config",
+      ]);
+    });
+  });
+
+  test("a repository with no commit leaves out what a plain folder does, a staged secret included", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      const plain = await measured(folder, objects);
+
+      await execa("git", ["init", "--quiet", folder]);
+      await writeFile(join(folder, ".Env"), "TOKEN=1\n");
+      await mkdir(join(folder, "node_modules"));
+      await writeFile(join(folder, "node_modules", "dep.js"), "\n");
+      await execa("git", ["-C", folder, "add", "--force", ".Env"]);
+
+      expect(await measured(folder, objects)).toBe(plain);
+      expect(await leftOutOf({ directory: folder, objects }, [])).toEqual([{ path: ".Env", why: "secret-shaped" }]);
+    });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "leaves out a symlink whose target leaves the folder and keeps one that stays inside it",
+    async () => {
+      await withFolder(async (folder, objects) => {
+        await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+        await symlink("a.js", join(folder, "alias"));
+        const inside = await measured(folder, objects);
+
+        await symlink("/etc/hostname", join(folder, "host"));
+        await symlink("../outside", join(folder, "up"));
+
+        expect(await measured(folder, objects)).toBe(inside);
+        expect(await leftOutOf({ directory: folder, objects }, [])).toEqual([
+          { path: "host", why: "link-leaves-folder" },
+          { path: "up", why: "link-leaves-folder" },
+        ]);
+        const listed = await execa("git", ["--git-dir", `${objects}.git`, "ls-tree", "--name-only", inside], {
+          env: { GIT_OBJECT_DIRECTORY: objects },
+        });
+        expect(listed.stdout.split("\n")).toEqual(["a.js", "alias"]);
+      });
+    },
+  );
+
+  const narrowedTo = (reads: readonly string[]) => ({ ...TREE, annotations: { reads: readsText(reads) } });
+
+  const measuredReading = async (folder: string, objects: string, reads: readonly string[]) =>
+    (await resolveSubstrates([narrowedTo(reads)], { tree: { directory: folder, objects } }))[0]!.digest!.gitTree!;
+
+  const listedIn = async (objects: string, tree: string) =>
+    (
+      await execa("git", ["--git-dir", `${objects}.git`, "ls-tree", "-r", "--name-only", tree], {
+        env: { GIT_OBJECT_DIRECTORY: objects },
+      })
+    ).stdout.split("\n");
+
+  test("a tree narrowed to the paths it reads holds only them, and moves only when one of them does", async () => {
+    await withFolder(async (folder, objects) => {
+      await mkdir(join(folder, "chapters"));
+      for (const n of [1, 2, 3]) {
+        await writeFile(join(folder, "chapters", `${n}.txt`), `chapter ${n}\n`);
+      }
+      await writeFile(join(folder, "check.js"), "process.exit(0);\n");
+      await writeFile(join(folder, "canon.json"), "{}\n");
+      const before = await measuredReading(folder, objects, ["check.js", "canon.json"]);
+      expect(await listedIn(objects, before)).toEqual(["canon.json", "check.js"]);
+
+      await writeFile(join(folder, "chapters", "1.txt"), "rewritten\n");
+      expect(await measuredReading(folder, objects, ["check.js", "canon.json"])).toBe(before);
+
+      await writeFile(join(folder, "canon.json"), '{"moved":true}\n');
+      expect(await measuredReading(folder, objects, ["check.js", "canon.json"])).not.toBe(before);
+    });
+  });
+
+  test("a narrowed tree counts only the files it reads against the bounds, and a read path gone reads as absent", async () => {
+    await withFolder(async (folder, objects) => {
+      await mkdir(join(folder, "many"));
+      for (let n = 0; n <= FOLDER_MAX_FILES; n++) {
+        await writeFile(join(folder, "many", `${n}`), "");
+      }
+      await writeFile(join(folder, "check.js"), "process.exit(0);\n");
+      await writeFile(join(folder, "data.json"), "{}\n");
+      const both = await measuredReading(folder, objects, ["check.js", "data.json"]);
+      await rm(join(folder, "data.json"));
+      const left = await measuredReading(folder, objects, ["check.js", "data.json"]);
+      expect(left).not.toBe(both);
+      expect(await listedIn(objects, left)).toEqual(["check.js"]);
+    });
+  });
+
+  test("a musai workspace inside the folder is never part of its tree, whatever its name", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      const before = await measured(folder, objects);
+      await initWorkspace(join(folder, "kept-claims"), { now: fixedClock("2026-01-01T00:00:00.000Z") });
+
+      expect(await measured(folder, objects)).toBe(before);
+      expect(await leftOutOf({ directory: folder, objects }, [])).toEqual([
+        { path: "kept-claims/.musai", why: "workspace" },
+      ]);
+    });
+  });
+
+  test("a bare repository with a main and no workspace marker is measured as any directory", async () => {
+    await withFolder(async (folder, objects) => {
+      await writeFile(join(folder, "a.js"), "process.exit(0);\n");
+      const lookalike = join(folder, "evil");
+      await execa("git", ["init", "--bare", "--quiet", "--initial-branch", "main", lookalike]);
+      const blob = (await execa("git", ["--git-dir", lookalike, "hash-object", "-w", "--stdin"], { input: "{}" }))
+        .stdout;
+      const tree = (
+        await execa("git", ["--git-dir", lookalike, "mktree"], { input: `100644 blob ${blob}\tconfig.json\n` })
+      ).stdout;
+      const commit = (
+        await execa("git", ["--git-dir", lookalike, "commit-tree", tree, "-m", "seed"], { env: COMMIT_ENV })
+      ).stdout;
+      await execa("git", ["--git-dir", lookalike, "update-ref", "refs/heads/main", commit]);
+      await writeFile(join(lookalike, "payload.txt"), "carried\n");
+
+      expect(await leftOutOf({ directory: folder, objects }, [])).toEqual([]);
+      const read = await measuredReading(folder, objects, ["evil/payload.txt"]);
+      expect(await listedIn(objects, read)).toEqual(["evil/payload.txt"]);
+    });
   });
 });
 
@@ -438,6 +760,16 @@ describe("readCheckoutBindings: where each checkout a recipe names sits on this 
       expect(error.message).toContain("repo");
       expect(error.message).toContain("checkouts.json");
       expect(error.message).not.toContain(basename(dirname(localDir)));
+    });
+  });
+
+  test("refuses an entry binding the working tree a check names, which is always the caller's repository", async () => {
+    await withLocalDir(async (localDir) => {
+      await bindCheckouts(localDir, { tree: join(localDir, "checkout") });
+      const error = await refusalOf(readCheckoutBindings(localDir));
+      expect(error).toBeInstanceOf(BindingError);
+      expect(error.message).toContain("tree");
+      expect(error.message).toContain("the repository its caller stands in");
     });
   });
 

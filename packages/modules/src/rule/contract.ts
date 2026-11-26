@@ -6,6 +6,9 @@ export interface RuleEvidence {
   readonly runId: RecordId;
   readonly exitCode: number;
   readonly output: string;
+  /** Present where the run's deadline, in `deadlineSeconds`, ended it. */
+  readonly timedOut?: true;
+  readonly deadlineSeconds?: number;
 }
 
 /** A need the kernel could not satisfy, carried into the next invocation as an envelope error. */
@@ -48,6 +51,8 @@ export interface RuleVerdictOutput {
   readonly kind: "verdict";
   readonly label: "holds" | "fails" | "open";
   readonly reason: string;
+  /** On an open verdict: a run ran and could not decide, which `status` reads as `undecided`. */
+  readonly undecided?: true;
 }
 
 /** A rule's conclusive failure, shaped like a refused need so both sides compare equal. */

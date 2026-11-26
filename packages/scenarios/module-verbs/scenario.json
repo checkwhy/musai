@@ -1,0 +1,64 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build-ledger",
+      "args": ["lab", "module", "build", "$SCENARIO/modules/ledger", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "build-check",
+      "args": ["lab", "module", "build", "$SCENARIO/modules/check", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "test-ledger",
+      "args": ["lab", "module", "test", "$SCENARIO/modules/ledger"]
+    },
+    {
+      "id": "note-plan",
+      "args": [
+        "fixture-ledger",
+        "note",
+        "--about",
+        "https://example.test/ledger/1",
+        "--line",
+        "owl-3 reproduces",
+        "--line",
+        "bat-2 holds",
+        "--plan"
+      ]
+    },
+    {
+      "id": "note",
+      "args": [
+        "fixture-ledger",
+        "note",
+        "--about",
+        "https://example.test/ledger/1",
+        "--line",
+        "owl-3 reproduces",
+        "--line",
+        "bat-2 holds"
+      ]
+    },
+    {
+      "id": "note-on-a-name",
+      "args": ["fixture-ledger", "note", "--about", "ledger-1", "--line", "noted under a bare name"],
+      "exit": 2
+    },
+    {
+      "id": "status-of-module-check",
+      "args": ["check", "status"],
+      "exit": 2
+    },
+    {
+      "id": "log",
+      "args": ["lab", "log"]
+    }
+  ],
+  "replay": ["note-plan", "log"],
+  "holds": [],
+  "unrecorded": []
+}

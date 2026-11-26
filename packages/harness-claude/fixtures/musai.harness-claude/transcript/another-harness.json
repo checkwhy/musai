@@ -1,0 +1,7 @@
+{
+  "version": "1",
+  "contribution": "parser",
+  "input": {
+    "transcript": "{\"timestamp\":\"2026-10-05T12:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"5b0c1d2e-0000-4000-8000-000000000002\",\"cwd\":\"/work/project\",\"originator\":\"another_cli\"}}\n{\"timestamp\":\"2026-10-05T12:00:01.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"make the suite green\"}]}}\n{\"timestamp\":\"2026-10-05T12:00:30.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":[\\\"pnpm\\\",\\\"test\\\"]}\"}}\n{\"timestamp\":\"2026-10-05T12:01:00.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"All tests pass.\"}]}}\n"
+  }
+}

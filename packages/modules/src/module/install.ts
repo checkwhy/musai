@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { DeclaredFoldTable, FoldEngine, IndexDb } from "@musai/fold";
 import type { ContributionEntry, ModuleManifest, ModuleRecord, VersionString } from "@musai/records";
 import { CURRENT_SCHEMA_VERSIONS, KernelError, type RecordId, rawId, validateRecord } from "@musai/records";
@@ -67,8 +68,12 @@ export interface InstallModuleResult {
   readonly bundleId: RecordId;
 }
 
+function installedPart({ name, version, manifest, bundle, build }: ModuleRecord) {
+  return { name, version, manifest, bundle, build };
+}
+
 /** Mints a module record over its bundle, refusing before any write a manifest whose declarations
- * the workspace would refuse. Reinstalling the bytes a name resolves to commits nothing. */
+ * the workspace would refuse. Reinstalling the same bytes commits nothing. */
 export async function installModule(
   name: string,
   version: VersionString,
@@ -81,17 +86,18 @@ export async function installModule(
 ): Promise<InstallModuleResult> {
   // Validated first, so nothing reads into a manifest the record refuses and none leaves a blob.
   const bundleId = rawId(bundleBytes);
-  const moduleRecord: ModuleRecord = {
-    kind: "module",
-    // A name resolves by history; naming the replaced record would make a reinstall a new record.
-    supersedes: [],
-    schemaVersion: CURRENT_SCHEMA_VERSIONS.module,
-    name,
-    version,
-    manifest,
-    bundle: bundleId,
-    build: buildReceiptId,
-  };
+  const installed = { name, version, manifest, bundle: bundleId, build: buildReceiptId };
+  const live = index.liveModuleRecords(name);
+  const held = live.length === 1 ? (index.recordById(live[0]!)?.record as ModuleRecord) : undefined;
+  const moduleRecord: ModuleRecord =
+    held !== undefined && isDeepStrictEqual(installedPart(held), installed)
+      ? held
+      : {
+          kind: "module",
+          supersedes: index.moduleRecordsNamed(name),
+          schemaVersion: CURRENT_SCHEMA_VERSIONS.module,
+          ...installed,
+        };
   const validation = validateRecord(moduleRecord);
   if (!validation.ok) {
     throw new KernelError({

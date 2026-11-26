@@ -1,0 +1,57 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/team-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "alpha-holds",
+      "args": ["musai.team", "hold", "--name", "ADR-1", "--holder", "alpha", "--for", "the index folds per scope"]
+    },
+    {
+      "id": "beta-refused",
+      "args": ["musai.team", "hold", "--name", "ADR-1", "--holder", "beta", "--for", "receipts expire weekly"],
+      "exit": 2
+    },
+    {
+      "id": "beta-next",
+      "args": ["musai.team", "hold", "--series", "ADR-", "--holder", "beta", "--for", "receipts expire weekly"]
+    },
+    {
+      "id": "beta-releases-alpha",
+      "args": ["musai.team", "release", "--name", "ADR-1", "--holder", "beta"],
+      "exit": 2
+    },
+    {
+      "id": "alpha-releases",
+      "args": ["musai.team", "release", "--name", "ADR-1", "--holder", "alpha"]
+    },
+    {
+      "id": "gamma-takes-released",
+      "args": ["musai.team", "hold", "--name", "ADR-1", "--holder", "gamma", "--for", "folds are rebuilt on open"]
+    },
+    {
+      "id": "gamma-next",
+      "args": ["musai.team", "hold", "--series", "ADR-", "--holder", "gamma", "--for", "a series never reuses a number"]
+    },
+    {
+      "id": "both-named",
+      "args": ["musai.team", "hold", "--name", "ADR-9", "--series", "ADR-", "--holder", "gamma", "--for", "x"],
+      "exit": 2
+    },
+    {
+      "id": "holds",
+      "args": ["musai.team", "holds", "--series", "ADR-", "--json"]
+    },
+    {
+      "id": "holds-text",
+      "args": ["musai.team", "holds"]
+    }
+  ],
+  "replay": ["holds"],
+  "holds": []
+}

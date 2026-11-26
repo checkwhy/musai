@@ -1,0 +1,256 @@
+{
+  "steps": [
+    {
+      "id": "book",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/book",
+        "message": "two tales"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "first-tale",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "tales",
+        "--moments",
+        "{\"name\":\"first-start\"}",
+        "--moments",
+        "{\"name\":\"first-end\",\"after\":[\"first-start\"]}",
+        "--moments",
+        "{\"name\":\"second-start\"}",
+        "--moments",
+        "{\"name\":\"second-end\",\"after\":[\"second-start\"]}",
+        "--facts",
+        "{\"subject\": \"narrator\", \"predicate\": \"scar\", \"value\": \"left hand\", \"at\": \"first-start\", \"source\": \"first/3\", \"readFrom\": [\"tales.txt#:~:text=a%20scar%20across%20my%20left%20hand\"]}",
+        "--facts",
+        "{\"subject\": \"narrator\", \"predicate\": \"home\", \"value\": \"quay\", \"at\": \"first-start\", \"source\": \"first/3\"}",
+        "--facts",
+        "{\"subject\": \"ada-fenn\", \"predicate\": \"scarred\", \"value\": \"right knee\", \"at\": \"second-start\", \"source\": \"second/2\", \"readFrom\": [\"tales.txt#:~:text=her%20right%20knee%20scarred\"]}",
+        "--facts",
+        "{\"subject\": \"ada-fenn\", \"predicate\": \"home\", \"value\": \"hill\", \"at\": \"second-start\", \"source\": \"second/2\"}",
+        "--json"
+      ]
+    },
+    {
+      "id": "apart",
+      "args": ["musai.world", "contradictions", "--world", "tales", "--json"]
+    },
+    {
+      "id": "identified",
+      "args": [
+        "musai.world",
+        "import",
+        "--world",
+        "tales",
+        "--same",
+        "{\"subject\": \"narrator\", \"as\": \"ada-fenn\", \"note\": \"the first tale is signed by Ada Fenn\", \"readFrom\": [\"tales.txt#:~:text=The%20First%20Tale%2C%20by%20Ada%20Fenn\"]}",
+        "--same",
+        "{\"predicate\": \"scarred\", \"as\": \"scar\"}",
+        "--json"
+      ]
+    },
+    {
+      "id": "unordered",
+      "args": ["musai.world", "contradictions", "--world", "tales", "--json"]
+    },
+    {
+      "id": "fixed",
+      "args": ["musai.world", "predicate", "--world", "tales", "--name", "scar", "--kind", "fixed"]
+    },
+    {
+      "id": "contradicted",
+      "args": ["musai.world", "contradictions", "--world", "tales"]
+    },
+    {
+      "id": "contradicted-data",
+      "args": ["musai.world", "contradictions", "--world", "tales", "--json"]
+    },
+    {
+      "id": "at-first",
+      "args": ["musai.world", "at", "--world", "tales", "--at", "first-end", "--subject", "ada-fenn", "--json"]
+    },
+    {
+      "id": "both",
+      "args": [
+        "musai.world",
+        "same",
+        "--world",
+        "tales",
+        "--subject",
+        "narrator",
+        "--predicate",
+        "scar",
+        "--as",
+        "ada-fenn"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "unsaid",
+      "args": ["musai.world", "same", "--world", "tales", "--subject", "narrator", "--as", "narrator"]
+    },
+    {
+      "id": "apart-again",
+      "args": ["musai.world", "contradictions", "--world", "tales", "--json"]
+    },
+    {
+      "id": "eye-kind",
+      "args": ["musai.world", "predicate", "--world", "tales", "--name", "eye-colour", "--kind", "fixed"]
+    },
+    {
+      "id": "eyes-first",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "eye-colour",
+        "--value",
+        "gray",
+        "--at",
+        "first-start"
+      ]
+    },
+    {
+      "id": "eyes-second",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "eye-colour",
+        "--value",
+        "light gray",
+        "--at",
+        "second-start"
+      ]
+    },
+    {
+      "id": "habit-kind",
+      "args": ["musai.world", "predicate", "--world", "tales", "--name", "habit", "--kind", "many"]
+    },
+    {
+      "id": "habit-walks",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "habit",
+        "--value",
+        "walks at dawn",
+        "--at",
+        "first-start"
+      ]
+    },
+    {
+      "id": "habit-sings",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "habit",
+        "--value",
+        "sings at the mill",
+        "--at",
+        "first-start"
+      ]
+    },
+    {
+      "id": "age-told",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "age",
+        "--value",
+        "30",
+        "--at",
+        "first-end"
+      ]
+    },
+    {
+      "id": "age-said",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "tales",
+        "--subject",
+        "ada-fenn",
+        "--predicate",
+        "age",
+        "--value",
+        "40",
+        "--at",
+        "first-end",
+        "--voice",
+        "the-innkeeper"
+      ]
+    },
+    {
+      "id": "told-apart",
+      "args": ["musai.world", "contradictions", "--world", "tales", "--json"]
+    },
+    {
+      "id": "told-apart-text",
+      "args": ["musai.world", "contradictions", "--world", "tales"]
+    },
+    {
+      "id": "posted",
+      "args": ["musai.world", "moment", "--world", "tales", "--name", "letter-posted", "--on", "--07-07"]
+    },
+    {
+      "id": "read",
+      "args": [
+        "musai.world",
+        "moment",
+        "--world",
+        "tales",
+        "--name",
+        "letter-read",
+        "--after",
+        "letter-posted",
+        "--gap",
+        "..1d",
+        "--on",
+        "--09"
+      ]
+    },
+    {
+      "id": "yearless",
+      "args": ["musai.world", "laws", "--world", "tales", "--json"]
+    }
+  ],
+  "replay": ["yearless"],
+  "holds": [],
+  "unrecorded": []
+}

@@ -1,0 +1,17 @@
+world weir
+
+predicate belongs-to changes ; means who holds the thing
+predicate status changes
+predicate wears  changes
+predicate deeds  many
+
+moment thaw
+moment flood after thaw gap 2h
+
+@thaw
+  mara.wears = "a coat of undyed wool to the knee, its hem let down twice and stitched back with red thread, brass buttons from her father's greatcoat, one missing at the throat, a pocket torn where she keeps the ferry tokens, and a smell of tar and woodsmoke that never quite washes out of it, not even in the spring rain off the dykes"
+
+@flood
+  sluice.status = open
+  boat.belongs-to = mara ; because sluice.status = open
+  mara.deeds = rows out ; because sluice.status = open

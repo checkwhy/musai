@@ -110,6 +110,18 @@ describe("the boundary check", () => {
     expect(stderr.match(/^error /gm)).toHaveLength(1);
   });
 
+  it("fails on a kernel-side source naming a core module or a core's claim type, and passes a distribution's or a test's", () => {
+    const { status, stderr } = runCheck("check-package-boundaries.mjs", "./kernel-names-a-core-module");
+
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("kernel-side-names-no-core-module");
+    expect(stderr.match(/^ {2}packages\/.*$/gm)).toEqual([
+      "  packages/api-core/src/types.ts:2 names triple@1",
+      "  packages/run/src/spawn.ts:2 names musai.core",
+    ]);
+    expect(stderr.match(/^error /gm)).toHaveLength(1);
+  });
+
   it("follows an aliased workspace dependency to the package it names", () => {
     const { status, stderr } = runCheck("check-package-boundaries.mjs", "./aliased-workspace-dependency");
 
@@ -434,7 +446,6 @@ describe("the affected-package selection", () => {
     "--fail-if-no-match",
   ];
   const everything = ["--filter", "!musai-workspace"];
-  const goCheck = ["node", "scripts/check-go.mjs"];
 
   it("selects nothing for a diff of Markdown or workflows outside the packages", async () => {
     expect(await select(["DESIGN.md", "docs/notes.md", ".github/workflows/ci.yml"])).toEqual({
@@ -448,33 +459,17 @@ describe("the affected-package selection", () => {
     expect(await select(["corpus/report.md"])).toEqual({ filters: named("@musai/distribution"), checks: [] });
   });
 
-  it("selects the verifier's own checks and the one package reading its fixtures for a change under verify/", async () => {
-    const { filters, checks } = await select(["verify/internal/report/report.go"]);
-
-    expect(filters).toEqual(named("@musai/records"));
-    expect(checks).toContainEqual(goCheck);
-  });
-
   it("runs a changed root gate script and the typecheck covering it, and nothing else", async () => {
     const typecheck = named("@musai/lint-fixtures");
-    expect(await select(["scripts/check-go.mjs"])).toEqual({ filters: typecheck, checks: [goCheck] });
     expect(await select(["scripts/test-unprivileged.mjs"])).toEqual({
       filters: typecheck,
       checks: [["node", "scripts/test-unprivileged.mjs"]],
     });
   });
 
-  it("runs the verify page's tests for a change to the conformance corpus they read", async () => {
-    expect((await select(["conformance/bundles/released/bundle.json"])).checks).toContainEqual([
-      "node",
-      "--test",
-      "verify/web/test/page.test.mjs",
-    ]);
-  });
-
   it("selects every package for a path no row names, such as a pin or a new top-level file", async () => {
     expect((await select(["DESIGN.md", "tsconfig.base.json"])).filters).toEqual(everything);
-    expect((await select(["verify/go.mod", "a-new-file.txt"])).filters).toEqual(everything);
+    expect((await select(["a-new-file.txt"])).filters).toEqual(everything);
   });
 
   it("selects the changed packages and their dependents beside the packages a root file reaches", async () => {
@@ -486,5 +481,41 @@ describe("the affected-package selection", () => {
 
   it("selects the records suite for a change to any package's source, which that suite scans", async () => {
     expect((await select(["packages/run/src/container.ts"])).filters).toEqual(named("...[abc123]", "@musai/records"));
+  });
+});
+
+describe("the landing-order check", () => {
+  it("fails on a read of landing order in a function the allowlist does not name, wherever its name is allowed", () => {
+    const { status, stderr } = runCheck("check-landing-order.mjs", "./landing-read");
+    // The repository's allowlist rows are spent here too; only the fixture's own file is read.
+
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("nothing-rests-on-landing");
+    expect(stderr.match(/packages\/fold\/src\/landing\.ts:\d+ .*$/gm)).toEqual([
+      "packages/fold/src/landing.ts:8 seq in latestReceipt",
+      "packages/fold/src/landing.ts:12 position in refusalFor",
+      "packages/fold/src/landing.ts:16 commit_sha in aliased",
+      "packages/fold/src/landing.ts:16 seq in aliased",
+      "packages/fold/src/landing.ts:20 rowid in bareColumns",
+      "packages/fold/src/landing.ts:23 committedAt in landedAt",
+      "packages/fold/src/landing.ts:24 committedAt in landedAt",
+    ]);
+  });
+
+  it("fails on an allowlist row whose function no longer reads landing order", () => {
+    const { status, stderr } = runCheck("check-landing-order.mjs", "./landing-spent-row");
+
+    expect(status).not.toBe(0);
+    expect(stderr.match(/^error .*?:/gm)).toEqual(["error every-allowlist-row-still-reads:"]);
+    expect(stderr.match(/(?<=^ {2})\S.*$/gm)).toEqual(["packages/fold/src/index-db.ts eventsAfter"]);
+  });
+
+  it("fails on a tree in which it matches no read of landing order", () => {
+    const { status, stderr } = runCheck("check-landing-order.mjs", "./landing-scan-empty");
+
+    expect(status).not.toBe(0);
+    expect(stderr.match(/^error the-scan-matched-something: .*$/gm)).toEqual([
+      "error the-scan-matched-something: no read of landing order found under packages; the scan matched nothing and proves nothing.",
+    ]);
   });
 });

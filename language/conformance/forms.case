@@ -1,0 +1,120 @@
+=== case a-phrase-subject-runs-to-the-last-dot
+--- document reed.canon
+world reed uses musai.world@1
+predicate hull moves
+moment dawn
+@dawn
+  the old ship.hull = oak
+--- expect
+"the old ship".hull = oak at story-time: dawn is holds
+
+=== case a-pack-from-another-domain-brings-its-own-sentences
+--- vocabulary lab.stave
+vocabulary lab@1
+uses musai.kernel@1
+kind sample ; open
+kind freezer ; open
+dimension day: ordered ; order iso-date ; persistence inertial
+predicate stored-in(s: sample) -> freezer ; one ; over day
+predicate temperature(f: freezer) -> number ; one ; over day
+finding warm-sample() -> *
+  where (stored-in(?s) = ?f and temperature(?f) > -70) at day: ?d
+  says "{?s} sits in {?f} at {temperature(?f)} on {?d}"
+form put
+  pattern "on" {d: date} "put" {s: name} "in" {f: name}
+  means stored-in({s}) = {f} at day: {d}
+form reading
+  pattern "on" {d: date} {f: name} "reads" {t: number}
+  means temperature({f}) = {t} at day: {d}
+--- document bench.stave
+uses lab@1
+in workspace(lab)
+  on 2026-11-01 put s1 in f1
+  on 2026-11-01 f1 reads -80
+  on 2026-11-02 put s2 in f2
+  on 2026-11-02 f2 reads -80
+  on 2026-11-03 f1 reads -60
+--- expect
+finding warm-sample(s1, f1, 2026-11-03)
+no finding warm-sample(s2)
+stored-in(s1) = f1 at day: 2026-11-03 is holds
+
+=== case a-line-no-form-matches-is-unread
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+@dawn
+  cass goes to Mill
+--- expect
+parse reed.canon:5 unread
+
+=== case a-core-word-reaches-a-form-when-the-line-is-no-core-item
+--- document reed.canon
+world reed uses musai.world@1
+predicate looks many
+predicate in moves
+predicate trade moves
+rank author, turn
+same cassandra = cass
+moment dawn
+@dawn
+  cass.looks = tall
+  cass.looks = thin
+  cass.in = Mill ; from turn 3
+  cass.in = Quay ; from author 2026-11-20
+  cass.trade = ? ; by ruling author
+  fill cass.trade = smuggler ; by ruling author
+--- expect
+cass.looks = tall at story-time: dawn is holds
+cass.looks = thin at story-time: dawn is holds
+cassandra.in = Quay at story-time: dawn is holds
+finding overruled at reed.canon:11
+cass.trade = smuggler at story-time: dawn is holds
+
+=== case the-most-specific-form-wins-so-a-learning-is-no-flag
+--- document reed.canon
+world reed uses musai.world@1
+predicate trade moves
+predicate self fixed
+moment dawn
+@dawn
+  cass.trade = smuggler
+  nell learns cass.trade
+  bram learns cass.self = Cass, in a new body
+--- expect
+nell knows cass.trade at story-time: dawn is holds
+bram believes cass.self = "Cass, in a new body" at story-time: dawn is holds
+no finding type/undeclared-predicate
+no finding type/ambiguous-form
+
+=== case two-forms-of-one-vocabulary-that-tie-on-a-line-are-found
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate near(a: item, b: item) ; many
+predicate far(a: item, b: item) ; many
+form near-line
+  pattern {a: name} "by" {b: name}
+  means near({a}, {b})
+form far-line
+  pattern {a: name} "by" {b: name}
+  means far({a}, {b})
+--- document a.stave
+uses t@1
+in workspace(w)
+  box by cup
+--- expect
+finding type/ambiguous-form at a.stave:3
+
+=== case a-refs-subject-written-as-joined-names-is-the-relation-wherever-a-form-reads-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate bond moves
+moment dawn
+@dawn
+  ana+tom.bond = friends
+  cass learns tom+ana.bond
+--- expect
+cass believes ana+tom.bond = friends at story-time: dawn is holds

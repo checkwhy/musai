@@ -1,11 +1,6 @@
-import type { AdmissionWorkspace } from "@musai/evaluate";
-import {
-  INVOCATION_LIMITS_SLOT_ID,
-  type InstalledModules,
-  invocationLimitsFromSlots,
-  readSlotDeclarations,
-} from "@musai/modules";
+import { type InstalledModules, invocationLimitsFromSlots, readSlotDeclarations } from "@musai/modules";
 import { KernelError, type ModuleRecord } from "@musai/records";
+import type { AdmissionWorkspace } from "./claims/admission.js";
 import type { Workspace } from "./workspace.js";
 
 /** Admits each installed bundle by materialising it up front, since a host's `modulePath` is a
@@ -21,14 +16,17 @@ export async function buildAdmissionWorkspace(
       paths.set(name, await opened.blobs.materialise(record.bundle));
     }
   }
-  const slotRegistry = readSlotDeclarations(opened.index);
+  const slotRegistry = readSlotDeclarations(opened.index, opened.core);
+  const limitsSlot = opened.core?.slots.invocationLimits;
   return {
     index: opened.index,
     store: opened.store,
+    moduleHost: opened.moduleHost,
     // A fold with no core module declares no limits slot, and the host takes the slot's default.
-    invocationLimits: slotRegistry.has(INVOCATION_LIMITS_SLOT_ID)
-      ? invocationLimitsFromSlots(slotRegistry, { project: opened.projectSlots })
-      : undefined,
+    invocationLimits:
+      limitsSlot !== undefined && slotRegistry.has(limitsSlot)
+        ? invocationLimitsFromSlots(slotRegistry, { project: opened.projectSlots })
+        : undefined,
     modulePath(moduleName: string): string {
       const path = paths.get(moduleName);
       if (path === undefined) {

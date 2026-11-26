@@ -1,5 +1,6 @@
 {
   "name": "@musai/distribution",
+  "description": "The musai distribution: its verbs, its own semantics, the modules it ships and the map of all of it.",
   "private": true,
   "type": "module",
   "version": "0.0.0",
@@ -16,16 +17,14 @@
     }
   },
   "scripts": {
-    "build": "tsup && node scripts/kernel-schemas.mjs --check && tsc -p tsconfig.build.json && node scripts/build-artefacts.mjs",
+    "build": "tsup && node scripts/kernel-schemas.mjs --check && tsc -p tsconfig.build.json && node scripts/build-artefacts.mjs && node ../../scripts/architecture-map.mjs dist/artefacts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "conformance": "node --import ../test-support/src/ts-esm.mjs scripts/conformance-export.ts"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@musai/api-core": "workspace:*",
     "@musai/cli": "workspace:*",
     "@musai/devkit": "workspace:*",
-    "@musai/evaluate": "workspace:*",
     "@musai/fold": "workspace:*",
     "@musai/mcp": "workspace:*",
     "@musai/modules": "workspace:*",

@@ -1,12 +1,11 @@
 name: CI
 
-# Runs on a push to main, a pull request into main, on demand, or a push to a ci/cut- branch,
-# which it then deletes; a private repository pays per minute, so a batch is gated locally.
+# Runs on main alone: a private clone pays per minute, so its batches and cuts are gated locally.
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "ci/cut-**"]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -33,6 +32,9 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # The packs that adopt a narrowing trace what a claim reads, which needs strace.
+      - run: sudo apt-get update && sudo apt-get install -y strace
 
       - run: pnpm typecheck
 
@@ -77,12 +79,7 @@ jobs:
 
       - run: pnpm --filter checkwhy test
 
-      # The tarball installed under a fresh home, its verbs run, its export verified.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: verify/go.mod
-          cache-dependency-path: verify/go.sum
-
+      # The tarball installed under a fresh home and its verbs run.
       - run: node scripts/smoke-pack.mjs
 
   check-run:
@@ -111,19 +108,8 @@ jobs:
 
       - run: |
           node packages/distribution/dist/bin/cli.js init
-          node packages/distribution/dist/bin/cli.js check "the verifier has a README" -- test -f verify/README.md
+          node packages/distribution/dist/bin/cli.js check "the plugin has a README" -- test -f plugin/README.md
 
       - uses: ./action
         with:
           package: ${{ steps.pack.outputs.tarball }}
-
-  delete-ci-branch:
-    if: always() && startsWith(github.ref, 'refs/heads/ci/')
-    needs: [build-and-test, package, check-run]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - run: gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/${GITHUB_REF#refs/heads/}"
-        env:
-          GH_TOKEN: ${{ github.token }}

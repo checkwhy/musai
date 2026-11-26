@@ -7,6 +7,7 @@ import { MUSAI_DIR } from "@musai/store";
 import { fixedClock, makeCheckout } from "@musai/test-support";
 import { execa } from "execa";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
 import { type CheckRunInput, checkRun } from "../src/ops/check.js";
 import { moduleBuild } from "../src/ops/module.js";
 import { renderMarkdown } from "../src/ops/render.js";
@@ -17,9 +18,9 @@ const now = fixedClock("2026-10-11T00:00:00.000Z");
 /** A rule that asks for the record its condition names, and for one clean run. */
 const RECORD_NEED_MODULE_DIR = fileURLToPath(new URL("./fixtures/record-need", import.meta.url));
 const RECORD_NEED_RULE = "record-need/cites-a-record";
-/** A module contributing a kind beside a rule of its own. */
+/** A module contributing a claim type beside a rule of its own. */
 const TWO_RULERS_MODULE_DIR = fileURLToPath(new URL("./fixtures/two-rulers", import.meta.url));
-const TWO_RULERS_KIND = "two-rulers/audit";
+const TWO_RULERS_CLAIM_TYPE = "two-rulers/audited@1";
 const TWO_RULERS_RULE = "two-rulers/audits";
 const TRACKED_IS_HELLO = ["node", "-e", "process.exit(require('fs').readFileSync('tracked.txt','utf8')==='hello'?0:1)"];
 const CITES = "the first check is on record";
@@ -28,10 +29,16 @@ const CITES = "the first check is on record";
 async function workspaceWithRules(): Promise<{ readonly dir: string; readonly context: OperationContext }> {
   const checkout = await makeCheckout("hello");
   onTestFinished(() => checkout.cleanup());
-  const context: OperationContext = { workspace: checkout.dir, scope, now, principalName: "operator" };
+  const context: OperationContext = {
+    core: MUSAI_CORE,
+    workspace: checkout.dir,
+    scope,
+    now,
+    principalName: "operator",
+  };
   await runHandler(workspaceInit, { workspace: checkout.dir }, context);
-  await runHandler(moduleBuild, { dir: RECORD_NEED_MODULE_DIR }, context);
-  await runHandler(moduleBuild, { dir: TWO_RULERS_MODULE_DIR }, context);
+  await runHandler(moduleBuild, { dir: RECORD_NEED_MODULE_DIR }, { ...context, via: "tty" });
+  await runHandler(moduleBuild, { dir: TWO_RULERS_MODULE_DIR }, { ...context, via: "tty" });
   return { dir: checkout.dir, context };
 }
 
@@ -47,7 +54,7 @@ async function refusalOf(input: CheckRunInput, context: OperationContext): Promi
 }
 
 async function conditionsAt(dir: string, slot: string): Promise<unknown> {
-  using opened = await openWorkspace({ workspace: dir, scope, now });
+  using opened = await openWorkspace({ core: MUSAI_CORE, workspace: dir, scope, now });
   const claim = opened.index.claimAtSlot(slot);
   return claim?.record.kind === "claim" ? claim.record.conditions : undefined;
 }
@@ -67,11 +74,11 @@ describe("check --rule: a claim judged by an installed module's rule", () => {
       context,
     );
 
-    expect([checked.label, checked.reason, checked.toolsAdded]).toEqual(["holds", null, []]);
-    using opened = await openWorkspace({ workspace: dir, scope, now });
+    expect([checked.label, checked.reason, checked.tools]).toEqual(["holds", null, []]);
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace: dir, scope, now });
     expect(opened.read(checked.claim as RecordId)).toMatchObject({ kind: "claim", type: "musai.core/check@1" });
     expect(await conditionsAt(dir, checked.slot)).toEqual({
-      subject: ((await conditionsAt(dir, cited.slot)) as { subject: string }).subject,
+      repository: ((await conditionsAt(dir, cited.slot)) as { repository: string }).repository,
       statement: CITES,
       [RECORD_NEED_RULE]: cited.claim,
     });
@@ -112,18 +119,15 @@ describe("check --rule: a claim judged by an installed module's rule", () => {
     expect(await written(dir)).toBe(before);
   }, 180_000);
 
-  test("a kind, a preset or the core's own interpreter named as the rule is refused saying what it is, writing nothing", async () => {
+  test("a claim type or the core's own interpreter named as the rule is refused saying what it is, writing nothing", async () => {
     const { dir, context } = await workspaceWithRules();
     const before = await written(dir);
 
-    const kind = await refusalOf({ statement: CITES, rule: TWO_RULERS_KIND }, context);
-    const preset = await refusalOf({ statement: CITES, rule: "musai.core/bare" }, context);
+    const claimType = await refusalOf({ statement: CITES, rule: TWO_RULERS_CLAIM_TYPE }, context);
     const declarative = await refusalOf({ statement: CITES, rule: "musai.core/declarative" }, context);
 
-    expect(kind).toMatchObject({ reason: "invalid-input", about: [TWO_RULERS_KIND] });
-    expect((kind as Error).message).toContain("a kind contribution, not a rule");
-    expect(preset).toMatchObject({ reason: "invalid-input", about: ["musai.core/bare"] });
-    expect((preset as Error).message).toContain("a preset contribution, not a rule");
+    expect(claimType).toMatchObject({ reason: "invalid-input", about: [TWO_RULERS_CLAIM_TYPE] });
+    expect((claimType as Error).message).toContain("a claim-type contribution, not a rule");
     expect(declarative).toMatchObject({ reason: "invalid-input", about: ["musai.core/declarative"] });
     expect((declarative as Error).message).toContain('check "<sentence>" -- <command>');
     expect(await written(dir)).toBe(before);
@@ -165,7 +169,7 @@ describe("check --rule: a claim judged by an installed module's rule", () => {
 
     expect(byRule.slot).toBe(byCommand.slot);
     expect(byRule.claim).not.toBe(byCommand.claim);
-    using opened = await openWorkspace({ workspace: dir, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace: dir, scope, now });
     expect(opened.read(byRule.claim as RecordId)).toMatchObject({ supersedes: [byCommand.claim] });
     expect(byCommandAgain.slot).toBe(byCommand.slot);
     expect(opened.index.claimAtSlot(byCommand.slot)?.id).toBe(byCommandAgain.claim);

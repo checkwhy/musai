@@ -21,7 +21,7 @@ import {
 } from "@musai/test-support";
 import { afterEach, describe, expect, test } from "vitest";
 import { foldExtensionsFrom, foldTableFromEntry, readFoldDeclarations } from "../src/module/fold-registry.js";
-import { HOSTS } from "../src/module/hosts.js";
+import { inProcessHost } from "../src/module/hosts.js";
 import {
   QueryRefusedError,
   queryDeclarationFromEntry,
@@ -157,7 +157,7 @@ const handed = answering(kindRows);
 function throughBundles(index: IndexDb, repo: FixtureRepo): FoldContributions {
   return {
     declarations: () => readFoldDeclarations(index, index.engine()).tables,
-    extensions: (tables) => foldExtensionsFrom(tables, index, blobStoreOf(repo.workspace), HOSTS),
+    extensions: (tables) => foldExtensionsFrom(tables, index, blobStoreOf(repo.workspace), inProcessHost),
   };
 }
 
@@ -200,6 +200,26 @@ describe("what a query declaration is refused for", () => {
     expect(refusal).toBeInstanceOf(QueryRefusedError);
     expect(refusal.message).toContain(`${MODULE_NAME}/writes`);
     expect(refusal.message).toContain("INSERT");
+  });
+
+  test("attested columns the statement does not project are refused by name, since the kernel would answer them into nothing", () => {
+    const declared = queryEntry(`${MODULE_NAME}/unattested`, {
+      statement: "SELECT id AS record, kind FROM records",
+      tables: ["records"],
+      row: { record: { type: "string" }, kind: { type: "string" } },
+    });
+    const entry = {
+      ...declared,
+      input: {
+        ...(declared.input as Record<string, unknown>),
+        attested: { record: "record", principal: "author", shown: "shown", actions: "grants" },
+      },
+    };
+
+    const refusal = refusalFrom(() => queryDeclarationFromEntry(entry, [], engine));
+
+    expect(refusal).toBeInstanceOf(QueryRefusedError);
+    expect(refusal.message).toContain("author, shown, grants are no column its statement projects");
   });
 
   test("a statement carrying a second one is refused by name, since an engine compiles the first and discards the rest", () => {

@@ -65,11 +65,3 @@ const RECORD_SALT_PURPOSE = "musai/record-salt/v1";
 export function saltFor(key: Uint8Array, record: { readonly kind: string }): string {
   return keyedHash(key, RECORD_SALT_PURPOSE, record.kind, canonicalText(record));
 }
-
-/** Hashed into a clearance's salting key, so it is neither a salt nor a receipt's keyed hash. */
-const CLEARANCE_SALT_KEY_PURPOSE = "musai/clearance-salt-key/v1";
-
-/** The key a station cleared to `clearance` salts under, so its guess takes no author's id. */
-export function clearanceSaltKey(key: Uint8Array, clearance: string): Uint8Array {
-  return Buffer.from(keyedHash(key, CLEARANCE_SALT_KEY_PURPOSE, "clearance", clearance), "hex");
-}

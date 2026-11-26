@@ -1,0 +1,24 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "holds",
+    "reason": "every moved path lies under docs/"
+  },
+  "reads": [
+    "dim:under=docs",
+    "evidence:sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "holds",
+        "reason": "every moved path lies under docs/"
+      },
+      "reads": [
+        "dim:under=docs",
+        "evidence:sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    }
+  ]
+}

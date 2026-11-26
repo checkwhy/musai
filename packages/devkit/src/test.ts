@@ -1,15 +1,15 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FetchNeedHook, type RunNeedHook, runRestartLoop } from "@musai/evaluate";
+import { type FetchNeedHook, type RunNeedHook, runRestartLoop } from "@musai/api-core";
 import { IndexDb } from "@musai/fold";
 import type { HostInvocation, Invoker, RuleInput, RuleOutput } from "@musai/modules";
 import {
   type ContributionPoint,
   ENVELOPE_PROTOCOL,
   type EnvelopeRequest,
-  HOSTS,
   type HostContribution,
+  inProcessHost,
   invokerFromModuleHost,
   kernelPoint,
   type ModuleHost,
@@ -45,6 +45,8 @@ import {
 const ENTRY_FILE_NAME = "module.ts";
 
 const GATEWAY_EXPORT_NAME = "invoke";
+
+const HOST_NAME = "in-process";
 
 /** Refused rather than spawned, so a suite that reaches the network or the machine never passes. */
 export class UnrecordedRecipeError extends KernelError {
@@ -362,9 +364,18 @@ export interface RunModuleTestsOptions {
   readonly now: Clock;
 }
 
-/** Declares no shapes: those are checked where a manifest is derived. A fixture pins behaviour. */
+/** Declares no shapes and lets a rule's runs stand on the tree: a manifest is checked where it is
+ * derived, a rule's declaration where a workspace evaluates it. A fixture pins behaviour. */
 function fixtureEntry(id: string, version: VersionString, kind: string): ContributionEntry {
-  return { kind, id, version, input: true, output: true, documentation: "" };
+  return {
+    kind,
+    id,
+    version,
+    input: true,
+    output: true,
+    documentation: "",
+    ...(kind === "rule" ? { runsOnTree: "always" as const } : {}),
+  };
 }
 
 /** A module directory has no fold to resolve a contributed point from, so only kernel points do. */
@@ -380,7 +391,7 @@ function fixturePoint(contributionId: string, kind: string): ContributionPoint {
   return point;
 }
 
-/** Runs every fixture case under every available host and the golden's replay. A module with no
+/** Runs every fixture case in-process and through the golden's replay. A module with no
  * fixture fails rather than passing an empty suite. */
 export async function runModuleTests(moduleDir: string, options: RunModuleTestsOptions): Promise<TestReport> {
   const moduleName = await moduleNameOf(moduleDir);
@@ -423,79 +434,58 @@ export async function runModuleTests(moduleDir: string, options: RunModuleTestsO
       const isSingleShot = kind !== "rule";
       let golden = await readGolden(store, fixtureCase);
 
-      let sourceDoesNotCompile = false;
-      for (const descriptor of HOSTS) {
-        if (!(await descriptor.available())) {
-          results.push(unavailableResult(descriptor.name, fixtureCase));
-          continue;
-        }
-        // Another host would answer with the failure, which an update would write as the golden.
-        if (sourceDoesNotCompile) {
+      // A module directory has no slot registry, so the host runs under its fallback limits.
+      const host = inProcessHost();
+      try {
+        let loaded: unknown;
+        try {
+          loaded = await host.load(entryPath, GATEWAY_EXPORT_NAME);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) {
+            throw error;
+          }
           results.push({
-            host: descriptor.name,
+            host: HOST_NAME,
             contribution: fixtureCase.contributionId,
             fixture: fixtureCase.name,
-            status: "skipped",
+            status: "fail",
             mismatches: [],
-            message: `${descriptor.name} was not run: ${moduleName}'s source does not compile`,
+            message: `${HOST_NAME} could not compile ${moduleName}'s source: ${error.name}: ${error.message}`,
           });
-          continue;
         }
-        // A module directory has no slot registry, so each host runs under its fallback limits.
-        const host = descriptor.create();
-        try {
-          let loaded: unknown;
-          try {
-            loaded = await host.load(entryPath, GATEWAY_EXPORT_NAME);
-          } catch (error) {
-            if (!(error instanceof SyntaxError)) {
-              throw error;
-            }
-            sourceDoesNotCompile = true;
-            results.push({
-              host: descriptor.name,
-              contribution: fixtureCase.contributionId,
-              fixture: fixtureCase.name,
-              status: "fail",
-              mismatches: [],
-              message: `${descriptor.name} could not compile ${moduleName}'s source: ${error.name}: ${error.message}`,
-            });
-            continue;
-          }
-          if (isSingleShot) {
-            golden = await runParserCase(
-              descriptor.name,
-              host,
-              loaded,
-              input,
-              contribution,
-              fixtureCase,
-              store,
-              moduleName,
-              golden,
-              options,
-              results,
-            );
-          } else {
-            const invoker = invokerFromModuleHost(host, loaded, contribution);
-            golden = await runOneCase(
-              descriptor.name,
-              invoker,
-              input as RuleInput,
-              contribution,
-              fixtureCase,
-              store,
-              options,
-              now,
-              scratch,
-              moduleName,
-              golden,
-              results,
-            );
-          }
-        } finally {
-          await host.close?.();
+        if (loaded !== undefined && isSingleShot) {
+          golden = await runParserCase(
+            HOST_NAME,
+            host,
+            loaded,
+            input,
+            contribution,
+            fixtureCase,
+            store,
+            moduleName,
+            golden,
+            options,
+            results,
+          );
+        } else if (loaded !== undefined) {
+          const invoker = invokerFromModuleHost(host, loaded, contribution);
+          golden = await runOneCase(
+            HOST_NAME,
+            invoker,
+            input as RuleInput,
+            contribution,
+            fixtureCase,
+            store,
+            options,
+            now,
+            scratch,
+            moduleName,
+            golden,
+            results,
+          );
         }
+      } finally {
+        await host.close?.();
       }
 
       if (golden !== undefined && !isSingleShot) {
@@ -530,17 +520,6 @@ export async function runModuleTests(moduleDir: string, options: RunModuleTestsO
   } finally {
     await scratch.cleanup();
   }
-}
-
-function unavailableResult(host: string, fixtureCase: FixtureCase): FixtureResult {
-  return {
-    host,
-    contribution: fixtureCase.contributionId,
-    fixture: fixtureCase.name,
-    status: "skipped",
-    mismatches: [],
-    message: `${host} is not available on this machine`,
-  };
 }
 
 async function runOneCase(

@@ -190,9 +190,6 @@ importers:
 
   packages/api-core:
     dependencies:
-      '@musai/evaluate':
-        specifier: workspace:*
-        version: link:../evaluate
       '@musai/fold':
         specifier: workspace:*
         version: link:../fold
@@ -205,6 +202,9 @@ importers:
       '@musai/run':
         specifier: workspace:*
         version: link:../run
+      '@musai/stave':
+        specifier: workspace:*
+        version: link:../stave
       '@musai/store':
         specifier: workspace:*
         version: link:../store
@@ -239,6 +239,9 @@ importers:
       '@musai/records':
         specifier: workspace:*
         version: link:../records
+      '@musai/run':
+        specifier: workspace:*
+        version: link:../run
       commander:
         specifier: 15.0.0
         version: 15.0.0
@@ -260,9 +263,9 @@ importers:
 
   packages/devkit:
     dependencies:
-      '@musai/evaluate':
+      '@musai/api-core':
         specifier: workspace:*
-        version: link:../evaluate
+        version: link:../api-core
       '@musai/fold':
         specifier: workspace:*
         version: link:../fold
@@ -318,9 +321,6 @@ importers:
       '@musai/devkit':
         specifier: workspace:*
         version: link:../devkit
-      '@musai/evaluate':
-        specifier: workspace:*
-        version: link:../evaluate
       '@musai/fold':
         specifier: workspace:*
         version: link:../fold
@@ -365,46 +365,6 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
 
-  packages/evaluate:
-    dependencies:
-      '@musai/fold':
-        specifier: workspace:*
-        version: link:../fold
-      '@musai/modules':
-        specifier: workspace:*
-        version: link:../modules
-      '@musai/records':
-        specifier: workspace:*
-        version: link:../records
-      '@musai/run':
-        specifier: workspace:*
-        version: link:../run
-      '@musai/store':
-        specifier: workspace:*
-        version: link:../store
-      '@musai/trust':
-        specifier: workspace:*
-        version: link:../trust
-    devDependencies:
-      '@types/node':
-        specifier: 24.13.3
-        version: 24.13.3
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
-      execa:
-        specifier: 10.0.1
-        version: 10.0.1
-      tsup:
-        specifier: 8.5.1
-        version: 8.5.1(postcss@8.5.26)(supports-color@7.2.0)(typescript@7.0.2)
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
-
   packages/fold:
     dependencies:
       '@musai/records':
@@ -426,6 +386,8 @@ importers:
       vitest:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
+
+  packages/harness-claude: {}
 
   packages/lint-fixtures:
     devDependencies:
@@ -513,6 +475,9 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
     devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.30.0
+        version: 1.30.0(supports-color@7.2.0)(zod@4.5.4)
       '@musai/devkit':
         specifier: workspace:*
         version: link:../devkit
@@ -538,6 +503,25 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
     publishDirectory: pack
+
+  packages/packs:
+    dependencies:
+      '@musai/stave':
+        specifier: workspace:*
+        version: link:../stave
+    devDependencies:
+      '@types/node':
+        specifier: 24.13.3
+        version: 24.13.3
+      tsup:
+        specifier: 8.5.1
+        version: 8.5.1(postcss@8.5.26)(supports-color@7.2.0)(typescript@7.0.2)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 4.1.11
+        version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
 
   packages/records:
     dependencies:
@@ -625,6 +609,18 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
 
+  packages/stave:
+    devDependencies:
+      '@types/node':
+        specifier: 24.13.3
+        version: 24.13.3
+      tsup:
+        specifier: 8.5.1
+        version: 8.5.1(postcss@8.5.26)(supports-color@7.2.0)(typescript@7.0.2)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   packages/store:
     dependencies:
       '@musai/records':
@@ -647,11 +643,25 @@ importers:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
 
+  packages/story-module:
+    dependencies:
+      '@musai/packs':
+        specifier: workspace:*
+        version: link:../packs
+      musai.world:
+        specifier: workspace:*
+        version: link:../world-module
+
+  packages/team-module: {}
+
   packages/test-support:
     dependencies:
-      '@musai/evaluate':
+      '@modelcontextprotocol/sdk':
+        specifier: 1.30.0
+        version: 1.30.0(supports-color@7.2.0)(zod@4.5.4)
+      '@musai/api-core':
         specifier: workspace:*
-        version: link:../evaluate
+        version: link:../api-core
       '@musai/fold':
         specifier: workspace:*
         version: link:../fold
@@ -664,6 +674,9 @@ importers:
       '@musai/store':
         specifier: workspace:*
         version: link:../store
+      '@musai/trust':
+        specifier: workspace:*
+        version: link:../trust
       execa:
         specifier: 10.0.1
         version: 10.0.1
@@ -705,6 +718,15 @@ importers:
       vitest:
         specifier: 4.1.11
         version: 4.1.11(@types/node@24.13.3)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
+
+  packages/world-module:
+    dependencies:
+      '@musai/packs':
+        specifier: workspace:*
+        version: link:../packs
+      '@musai/stave':
+        specifier: workspace:*
+        version: link:../stave
 
 packages:
 

@@ -1,56 +1,44 @@
-import { type AttestationPurpose, isKeyPrincipal } from "@musai/records";
-import { type Attestation, keyPrincipalAt, requireSignature, resolveSigningKey, signAttestation } from "@musai/trust";
+import { type Attestation, keyPrincipalAt, resolveSigningKey, signAttestation } from "@musai/trust";
 import { OperationError } from "./errors.js";
 import type { Workspace } from "./workspace.js";
+import { ownSigningKey } from "./workspace-signer.js";
 
-/** What each purpose signed at every signing level decides. */
-const ALWAYS_SIGNED: Readonly<Partial<Record<AttestationPurpose, string>>> = {
-  "re-shared": "what leaves the machine",
-  released: "what leaves the machine",
-  revoked: "what leaves the machine",
-  sealed: "what a station sees",
-};
-
-/** Signs whenever a key is found, even where the level does not require it: an attestation
- * stored unsigned can never be signed later. A key signs only as itself. */
-export async function signatureFor(
-  opened: Workspace,
-  attestation: Attestation,
-  named: string | undefined,
-): Promise<string | undefined> {
-  const { principal } = attestation.record;
-  const key = await resolveSigningKey({
-    named,
+/** The key this machine holds that is `principal`, never another, or null where it holds none. */
+async function keyOf(opened: Workspace, principal: string, named: string | undefined): Promise<string | null> {
+  const configured = await resolveSigningKey({
+    named: undefined,
     localDir: opened.localDir,
     principal,
     allowedSigners: opened.allowedSigners,
   });
-
-  if (key === null) {
-    const decides = ALWAYS_SIGNED[attestation.record.purpose];
-    if (decides === undefined && !requireSignature(opened.signingLevel, attestation.record.principalClass)) {
-      return undefined;
+  const candidates = [named, await ownSigningKey(opened.localDir), configured?.path];
+  for (const keyPath of candidates) {
+    if (keyPath !== undefined && keyPath !== null && (await keyPrincipalAt(keyPath)) === principal) {
+      return keyPath;
     }
-    const demand =
-      decides === undefined
-        ? `the signing level ${opened.signingLevel} requires a signature from ${principal}`
-        : `a ${attestation.record.purpose} attestation decides ${decides} and is always signed, since an unsigned one counts for nothing`;
-    throw new OperationError({
-      reason: "invalid-input",
-      about: [principal],
-      detail:
-        `${demand}, and no key was named ` +
-        `at the invocation, configured in ${opened.localDir}/signer.json, or registered for ${principal} in this workspace's allowed signers`,
-    });
   }
+  return null;
+}
 
-  const signingAs = await keyPrincipalAt(key.path);
-  if (isKeyPrincipal(principal) && signingAs !== principal) {
-    throw new OperationError({
-      reason: "invalid-input",
-      about: [principal, key.path],
-      detail: `attestation ${attestation.id} names ${principal}, and the key at ${key.path} is ${signingAs ?? "no key whose public half is beside it"}: a key signs only as itself`,
-    });
+function heldNowhere(opened: Workspace, principal: string, what: string): OperationError {
+  return new OperationError({
+    reason: "invalid-input",
+    about: [principal],
+    detail: `${what} names ${principal}, and no key this machine holds is that key: not one named at the invocation, the workspace's own in ${opened.localDir}/signing, one configured in ${opened.localDir}/signer.json, nor a pair registered for it in this workspace's allowed signers`,
+  });
+}
+
+/** Signs with whichever key this machine holds is the principal the attestation names, never
+ * another; always, since an unsigned attestation counts for nothing. */
+export async function signatureFor(
+  opened: Workspace,
+  attestation: Attestation,
+  named: string | undefined,
+): Promise<string> {
+  const { principal } = attestation.record;
+  const keyPath = await keyOf(opened, principal, named);
+  if (keyPath === null) {
+    throw heldNowhere(opened, principal, `attestation ${attestation.id}`);
   }
-  return signAttestation({ attestation, keyPath: key.path });
+  return signAttestation({ attestation, keyPath });
 }

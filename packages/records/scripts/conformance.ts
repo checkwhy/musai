@@ -2,15 +2,25 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  CLOCK_SUBJECT,
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
   canonicalBytes,
-  EVALUATOR_VERSION,
+  hexOfRecordId,
+  inlineSubject,
+  invarianceConditions,
   isRecordId,
+  namedSubject,
+  parseReceiptsSection,
   RECORD_KINDS,
   REFERENCE_TABLE,
   type RecordKind,
+  RUNNER_VERSION,
+  readEntryFor,
   recordId,
+  sentenceBindingLine,
+  sentenceChecks,
+  sentenceDigest,
   slotFor,
 } from "../src/index.js";
 
@@ -292,14 +302,16 @@ export const DIFFERENTIAL_COUNT = 3000;
 export function differentialCorpus(
   seed: number,
   count: number,
-): { seed: number; count: number; cases: { text: string; canonical: string; id: string }[] } {
+): { seed: number; count: number; cases: { name?: string; text: string; canonical: string; id: string }[] } {
   const next = mulberry32(seed);
-  const cases = Array.from({ length: count }, () => {
-    const value = randomValue(next, 0);
-    const text = spell(value, next);
-    return { text, canonical: new TextDecoder().decode(canonicalBytes(value)), id: recordId(value) };
+  const row = (value: unknown) => ({
+    text: spell(value, next),
+    canonical: new TextDecoder().decode(canonicalBytes(value)),
+    id: recordId(value),
   });
-  return { seed, count, cases };
+  const random = Array.from({ length: count }, () => row(randomValue(next, 0)));
+  const records = readingRecords().map(({ name, record }) => ({ name, ...row(record) }));
+  return { seed, count, cases: [...random, ...records] };
 }
 
 /** The claim type the frozen claims are minted as, which a reader of the vectors registers. */
@@ -331,7 +343,7 @@ function frozenRecords(): { name: string; record: Record<string, unknown> }[] {
     schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
     runKind: "run",
     determinism: "nondeterministic",
-    performer: { kind: "runner", version: EVALUATOR_VERSION },
+    performer: { kind: "runner", version: RUNNER_VERSION },
     recipe: {
       command: ["node", "--test"],
       workingDirectory: "/work",
@@ -365,6 +377,7 @@ function frozenRecords(): { name: string; record: Record<string, unknown> }[] {
     via: "tty",
     purpose: "made",
     at: AT,
+    trust: "ab".repeat(20),
     supersedes: [],
   };
   return [
@@ -381,15 +394,170 @@ function frozenRecords(): { name: string; record: Record<string, unknown> }[] {
         },
       },
     },
-    { name: "attestation-by-key", record: attestation },
     {
-      name: "attestation-by-pseudonym",
+      name: "run-timed-out",
       record: {
-        ...attestation,
-        principal: `pseudonym:workspace-key:${"0f".repeat(32)}`,
-        supersedes: [recordId(attestation)],
+        ...run,
+        recipe: { ...run.recipe, deadlineSeconds: 30 },
+        observation: { ...run.observation, exitCode: 265, timedOut: true },
       },
     },
+    { name: "attestation-by-key", record: attestation },
+    {
+      name: "attestation-superseding",
+      record: { ...attestation, supersedes: [recordId(attestation)] },
+    },
+  ];
+}
+
+function reading(fields: Record<string, unknown>): Record<string, unknown> {
+  return { kind: "reading", schemaVersion: CURRENT_SCHEMA_VERSIONS.reading, ...fields };
+}
+
+/** The claim type the invariance claim is minted as, which a reader of the corpus registers. */
+export const INVARIANCE_CLAIM_TYPE: ClaimTypeDeclaration = {
+  type: "conformance.reading/invariance@1",
+  identityDimensions: ["rule", "defends"],
+};
+
+/** A reading of each subject form, a later reading of one, the clock reading, a receipt and an
+ * evaluation citing them by id, an invariance claim defending the receipt, a refusal, adoptions. */
+export function readingRecords(): { name: string; record: Record<string, unknown> }[] {
+  const readings = [
+    {
+      name: "reading of an image",
+      record: reading({
+        subject: namedSubject("conformance.probe", "image", ["python:3.12-slim"], "manifest-list-digest"),
+        value: `sha256:${"9a".repeat(32)}`,
+      }),
+    },
+    {
+      name: "reading of a registry version",
+      record: reading({
+        subject: namedSubject("conformance.probe", "pypi", { name: "requests" }, "latest-version"),
+        value: "2.32.3",
+      }),
+    },
+    {
+      name: "reading of an inline probe",
+      record: reading({
+        subject: inlineSubject(["uname", "-r"], "conformance.probe/line"),
+        value: "6.18.44",
+      }),
+    },
+    {
+      name: "reading of a parsed file",
+      record: reading({
+        subject: namedSubject("conformance.probe", "file", ["pyproject.toml"], "requires-python"),
+        value: { requires: ">=3.9", share: 0.875, wheels: ["cp312", "py3"] },
+      }),
+    },
+    {
+      name: "reading of an absent subject",
+      record: reading({ subject: inlineSubject(["true"], "conformance.probe/line"), value: null }),
+    },
+  ];
+  const clock = reading({ subject: CLOCK_SUBJECT, value: AT });
+  const later = reading({ ...readings[2]!.record, value: "6.18.45" });
+  const receipt = {
+    kind: "run",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
+    runKind: "run",
+    determinism: "nondeterministic",
+    performer: { kind: "runner", version: RUNNER_VERSION },
+    recipe: {
+      command: ["pytest", "-q"],
+      workingDirectory: "/work",
+      environment: {},
+      declared: [],
+      substrates: [],
+      isolation: "container",
+    },
+    observation: {
+      resolved: [],
+      isolationHeld: "container",
+      binaries: [],
+      bindings: [],
+      output: "1 passed\n",
+      outputLossy: false,
+      exitCode: 0,
+      scrubbed: [],
+      startedAt: AT,
+      finishedAt: AT,
+      reads: readings.map(({ record }) => readEntryFor(recordId(record))),
+      cost: {},
+    },
+    supersedes: [],
+  };
+  const evaluation = {
+    kind: "run",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
+    runKind: "evaluation",
+    determinism: "deterministic",
+    performer: { kind: "runner", version: RUNNER_VERSION },
+    recipe: {
+      command: ["evaluate", "conformance.probe/passes", recordId({ conformance: "a slot" })],
+      substrates: [{ name: "rule", digest: { sha256: hexOfRecordId(recordId({ conformance: "a rule" })) } }],
+    },
+    observation: {
+      output: '{"label":"holds"}',
+      reads: [readEntryFor(recordId(receipt)), readEntryFor(recordId(clock))],
+      cost: {},
+    },
+    supersedes: [],
+  };
+  const conditions = invarianceConditions({
+    rule: "conformance.probe/docs-only",
+    defends: recordId(receipt),
+    covers: { moves: [{ from: recordId(readings[2]!.record), to: recordId(later) }] },
+  });
+  const invariance = {
+    kind: "claim",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.claim,
+    type: INVARIANCE_CLAIM_TYPE.type,
+    about: ["urn:example:parser"],
+    slot: slotFor(INVARIANCE_CLAIM_TYPE, conditions),
+    conditions,
+    canonical: { statement: "only the inline probes moved under the receipt" },
+    rendering: "Only the inline probes moved under the receipt.",
+    evidence: [],
+    exclusiveGroup: null,
+    supersedes: [],
+  };
+  const refusal = {
+    kind: "refusal",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.refusal,
+    action: "merge.floor@1",
+    rule: "floor.refs",
+    actor: KEY,
+    target: { uri: "git:refs/pull/7/head", digest: { gitCommit: "7".repeat(40) } },
+    reason: "the merge floor admits no claim resting on a reading another machine made",
+    policy: { uri: "trust:policy/merge-floor.json", digest: { gitCommit: "c0ffee".padEnd(40, "0") } },
+    supersedes: [],
+  };
+  const adopted = [readings[0]!.record, readings[1]!.record].map(({ subject }) => String(subject)).sort();
+  const adoption = {
+    kind: "adoption",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.adoption,
+    claims: [{ claim: recordId(invariance), subjects: adopted, trace: recordId(readings[2]!.record) }],
+    supersedes: [],
+  };
+  const withdrawal = {
+    kind: "adoption",
+    schemaVersion: CURRENT_SCHEMA_VERSIONS.adoption,
+    claims: [],
+    supersedes: [recordId(adoption)],
+  };
+  return [
+    ...readings,
+    { name: "later reading of the inline probe", record: later },
+    { name: "clock reading", record: clock },
+    { name: "receipt reading through readings", record: receipt },
+    { name: "evaluation reading the clock", record: evaluation },
+    { name: "invariance claim defending the receipt", record: invariance },
+    { name: "refusal by policy", record: refusal },
+    { name: "adoption of a claim's traced inputs", record: adoption },
+    { name: "adoption withdrawing it", record: withdrawal },
   ];
 }
 
@@ -408,6 +576,156 @@ export function frozenCorpus(): {
   return { claimType: FROZEN_CLAIM_TYPE, cases };
 }
 
+const ANCHORED = recordId({ conformance: "an anchored receipt" });
+const ANCHORED_LABEL = ANCHORED.slice("sha256:".length, "sha256:".length + 12);
+const SELECTED_LABEL = `${ANCHORED_LABEL}:musai.core/numbers@1:exit code`;
+
+function anchoredText(body: string, receipts: readonly string[]): string {
+  return `${body}\n\n## Receipts\n\n${receipts.join("\n")}\n`;
+}
+
+const definition = (label: string): string => `[^${label}]: ${ANCHORED}`;
+const binding = (label: string, sentence: string): string => sentenceBindingLine(label, sentenceDigest(sentence));
+
+/** Artifact texts, each written to catch one way a second reading of the binding grammar drifts. */
+function anchorTexts(): { name: string; text: string }[] {
+  const label = ANCHORED_LABEL;
+  return [
+    {
+      name: "bound and unchanged",
+      text: anchoredText(`It reproduces on 6.4.1.[^${label}]`, [
+        definition(label),
+        binding(label, "It reproduces on 6.4.1."),
+      ]),
+    },
+    {
+      name: "bound, then rewritten",
+      text: anchoredText(`It reproduces on 6.5.0.[^${label}]`, [
+        definition(label),
+        binding(label, "It reproduces on 6.4.1."),
+      ]),
+    },
+    { name: "no binding line", text: anchoredText(`It reproduces.[^${label}]`, [definition(label)]) },
+    { name: "no receipts section", text: `It reproduces.[^${label}]\n` },
+    {
+      name: "whitespace collapsed and references removed",
+      text: anchoredText(`Intro.\n\n  It\treproduces[^${label}]   on\n6.4.1.[^${SELECTED_LABEL}]  `, [
+        definition(label),
+        definition(SELECTED_LABEL),
+        binding(label, "It reproduces on 6.4.1."),
+        binding(SELECTED_LABEL, "It reproduces on 6.4.1."),
+      ]),
+    },
+    {
+      name: "carriage returns",
+      text: `It reproduces\r\non 6.4.1.[^${label}]\r\n \t\r\nAfter.\r\n\r\n## Receipts\r\n\r\n${definition(label)}\r\n${binding(label, "It reproduces on 6.4.1.")}\r\n`,
+    },
+    {
+      name: "one label in two paragraphs",
+      text: anchoredText(`First.[^${label}]\n\nSecond[^${label}] and again.[^${label}]`, [
+        definition(label),
+        binding(label, "First.\nSecond and again."),
+      ]),
+    },
+    {
+      name: "a label bound twice",
+      text: anchoredText(`One.[^${label}]`, [definition(label), binding(label, "One."), binding(label, "One.")]),
+    },
+    {
+      name: "binding lines read only as written",
+      text: anchoredText(`One.[^${label}]`, [
+        definition(label),
+        ` ${binding(label, "One.")}`,
+        binding(label, "One.").replace("sentence", "Sentence"),
+      ]),
+    },
+    {
+      name: "a binding line in the body",
+      text: anchoredText(`${binding(label, "One.")}\n\nOne.[^${label}]`, [definition(label)]),
+    },
+    {
+      name: "trailing blanks after a binding line",
+      text: anchoredText(`One.[^${label}]`, [definition(label), `${binding(label, "One.")} \t`]),
+    },
+    {
+      name: "decomposed text and spaces that are not blanks",
+      text: anchoredText(`Cafe\u0301\u00a0au\u2028lait.[^${label}]`, [
+        definition(label),
+        binding(label, "Cafe\u0301\u00a0au\u2028lait."),
+      ]),
+    },
+    {
+      name: "a heading after a lone carriage return",
+      text: `One.[^${label}]\r## Receipts\r\r${definition(label)}\r${binding(label, "One.")}\r`,
+    },
+    {
+      name: "a heading after a line separator",
+      text: `One.[^${label}]\u2028## Receipts\n\n${definition(label)}\n${binding(label, "One.")}\n`,
+    },
+    {
+      name: "a definition after a paragraph separator",
+      text: `One.[^${label}]\n\n## Receipts\u2029${definition(label)}\u2029\n${binding(label, "One.")}\n`,
+    },
+    {
+      name: "unicode spaces around the heading and a definition",
+      text: `One.[^${label}]\n\n## Receipts\u3000\u00a0\ufeff\n\n[^${label}]:\u00a0${ANCHORED}\u2003\n${binding(label, "One.")}\n`,
+    },
+    {
+      name: "a heading with text after it on its line, then one alone",
+      text: `One.[^${label}]\n\n## Receipts of a kind\n\n## Receipts\n\n${definition(label)}\n${binding(label, "One.")}\n`,
+    },
+    {
+      name: "a next line is no line end",
+      text: `One.[^${label}]\u0085## Receipts\n\n${definition(label)}\n`,
+    },
+    {
+      name: "a definition's id on the next line",
+      text: `One.[^${label}]\n\n## Receipts\n\n[^${label}]:\n${ANCHORED}\n${binding(label, "One.")}\n`,
+    },
+    {
+      name: "a definition in the body is no reference",
+      text: anchoredText(`[^${label}]: not a reference\n\nOne.[^${label}]`, [
+        definition(label),
+        binding(label, "One."),
+      ]),
+    },
+  ];
+}
+
+/** Each anchor text with every footnote it references, its sentence, digest, binding and check. */
+export function anchorCorpus(): {
+  cases: {
+    name: string;
+    text: string;
+    anchors: {
+      label: string;
+      fullId: string | null;
+      sentence: string;
+      digest: string;
+      bound: string | null;
+      checked: boolean;
+    }[];
+  }[];
+} {
+  return {
+    cases: anchorTexts().map(({ name, text }) => {
+      const cited = parseReceiptsSection(text);
+      return {
+        name,
+        text,
+        anchors: [...sentenceChecks(text)].map(([label, check]) => ({
+          label,
+          fullId: cited.get(label) ?? null,
+          sentence: check.sentence,
+          digest: check.digest,
+          bound: check.bound,
+          checked: check.checked,
+        })),
+      };
+    }),
+  };
+}
+
 /** Every file of the corpus by its name under conformance/, with the exact text written there. */
 export function conformanceFiles(): Map<string, string> {
   const asFile = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -416,6 +734,7 @@ export function conformanceFiles(): Map<string, string> {
     ["differential.json", asFile(differentialCorpus(DIFFERENTIAL_SEED, DIFFERENTIAL_COUNT))],
     ["references.json", asFile(REFERENCE_TABLE)],
     ["frozen.json", asFile(frozenCorpus())],
+    ["anchors.json", asFile(anchorCorpus())],
   ]);
 }
 

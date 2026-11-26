@@ -111,14 +111,17 @@ interface ProbeChannelResult {
 /** Runs the probe on the ordinary spawn path, so the canary proves the path callers use. */
 export async function runCanary(): Promise<CanaryReport> {
   // Only the parsed output is read and it becomes no record, so no clock is passed.
-  const { observation } = await performRecipe({
-    command: ["node", "-e", PROBE_SCRIPT],
-    workingDirectory: "/",
-    environment: {},
-    declared: [],
-    substrates: [],
-    isolation: "hygiene",
-  });
+  const { observation } = await performRecipe(
+    {
+      command: ["node", "-e", PROBE_SCRIPT],
+      workingDirectory: "/",
+      environment: {},
+      declared: [],
+      substrates: [],
+      isolation: "hygiene",
+    },
+    { keepHostPaths: true },
+  );
 
   let parsed: Record<string, ProbeChannelResult>;
   try {

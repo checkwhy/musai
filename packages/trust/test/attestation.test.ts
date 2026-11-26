@@ -1,17 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import {
-  ATTESTATION_PURPOSES,
-  type AttestationPurpose,
-  type Audience,
-  CURRENT_SCHEMA_VERSIONS,
-  canonicalBytes,
-  recordId,
-  type SealAttestationRecord,
-  timestamp,
-  validateRecord,
-} from "@musai/records";
+import { ATTESTATION_PURPOSES, type AttestationPurpose, canonicalBytes, recordId, timestamp } from "@musai/records";
 import { allowedSignersLine, generateTestKey, type TestKey, writeAllowedSigners } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -20,15 +10,17 @@ import { SIGNATURE_NAMESPACE, type SignAttestationInput, signAttestation } from 
 import { SigningKeyError } from "../src/signing-key.js";
 import { type VerifyAttestationInput, verifyAttestation } from "../src/verify.js";
 
+const TRUST = "a".repeat(40);
+
 const ALICE = `key:SHA256:${"a".repeat(43)}`;
 const BOB = `key:SHA256:${"b".repeat(43)}`;
 
-describe("the six attestation purposes", () => {
-  test("ATTESTATION_PURPOSES has exactly six members", () => {
-    expect([...ATTESTATION_PURPOSES]).toEqual(["made", "asserted", "re-shared", "released", "revoked", "sealed"]);
+describe("the attestation purposes", () => {
+  test("ATTESTATION_PURPOSES names every purpose the kernel attests, in order", () => {
+    expect([...ATTESTATION_PURPOSES]).toEqual(["made", "asserted"]);
   });
 
-  test("a seventh purpose is refused", () => {
+  test("a purpose outside them is refused", () => {
     expect(() =>
       mintAttestation({
         subject: recordId({ example: "content" }),
@@ -36,7 +28,8 @@ describe("the six attestation purposes", () => {
         principalClass: "person",
         via: "signature",
         purpose: "witnessed" as AttestationPurpose,
-        at: timestamp("2026-01-01T00:00:00Z"),
+        at: timestamp("2026-01-01T00:00:00.000Z"),
+        trust: TRUST,
       }),
     ).toThrow(/not an attestation purpose/);
   });
@@ -51,16 +44,17 @@ describe("minting an attestation", () => {
       principalClass: "person",
       via: "signature",
       purpose: "asserted",
-      at: timestamp("2026-01-01T00:00:00Z"),
+      at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: TRUST,
     });
     expect(attestation.record.subject).toBe(subject);
     expect(attestation.record.principal).toBe(ALICE);
     expect(attestation.record.purpose).toBe("asserted");
-    expect(attestation.record.at).toBe("2026-01-01T00:00:00Z");
+    expect(attestation.record.at).toBe("2026-01-01T00:00:00.000Z");
     expect(attestation.id).toBe(recordId(attestation.record));
   });
 
-  test("names its principal by key or pseudonym, and refuses a bare name", () => {
+  test("names its principal by key, and refuses a pseudonym or a bare name, since only a key signs", () => {
     const by = (principal: string) =>
       mintAttestation({
         subject: recordId({ example: "content" }),
@@ -68,16 +62,34 @@ describe("minting an attestation", () => {
         principalClass: "person",
         via: "tty",
         purpose: "made",
-        at: timestamp("2026-01-01T00:00:00Z"),
+        at: timestamp("2026-01-01T00:00:00.000Z"),
+        trust: TRUST,
       });
     expect(by(ALICE).record.principal).toBe(ALICE);
-    expect(by(`pseudonym:key-1:${"3f".repeat(32)}`).record.principal).toMatch(/^pseudonym:/);
-    expect(() => by("alice")).toThrow(/never a bare name/);
+    expect(() => by(`pseudonym:key-1:${"3f".repeat(32)}`)).toThrow(/only a key signs/);
+    expect(() => by("alice")).toThrow(/only a key signs/);
+  });
+
+  test("names the trust commit it was made under, and refuses one that is not git's lowercase hex", () => {
+    const under = (trust: string) =>
+      mintAttestation({
+        subject: recordId({ example: "content" }),
+        principal: ALICE,
+        principalClass: "person",
+        via: "tty",
+        purpose: "made",
+        at: timestamp("2026-01-01T00:00:00.000Z"),
+        trust,
+      });
+    expect(under("e".repeat(64)).record.trust).toBe("e".repeat(64));
+    for (const trust of ["E".repeat(40), "e".repeat(39), "main"]) {
+      expect(() => under(trust), trust).toThrow(/not a trust branch commit/);
+    }
   });
 
   test("two principals attesting identical content produce one record id and two attestation records", () => {
     const subject = recordId({ example: "shared content" });
-    const at = timestamp("2026-01-01T00:00:00Z");
+    const at = timestamp("2026-01-01T00:00:00.000Z");
     const fromAlice = mintAttestation({
       subject,
       principal: ALICE,
@@ -85,6 +97,7 @@ describe("minting an attestation", () => {
       via: "signature",
       purpose: "asserted",
       at,
+      trust: TRUST,
     });
     const fromBob = mintAttestation({
       subject,
@@ -93,52 +106,11 @@ describe("minting an attestation", () => {
       via: "signature",
       purpose: "asserted",
       at,
+      trust: TRUST,
     });
     expect(fromAlice.record.subject).toBe(subject);
     expect(fromBob.record.subject).toBe(subject);
     expect(fromAlice.id).not.toBe(fromBob.id);
-  });
-});
-
-describe("minting a seal", () => {
-  const sealing = {
-    subject: recordId({ example: "sealed content" }),
-    principal: ALICE,
-    principalClass: "person",
-    via: "tty",
-    at: timestamp("2026-01-01T00:00:00Z"),
-  } as const;
-
-  test("names the audience the record is sealed from, at the current schema version", () => {
-    const sealed = mintAttestation({ ...sealing, purpose: "sealed", seal: { audience: "cast" as Audience } });
-    expect(sealed.record).toMatchObject({
-      purpose: "sealed",
-      seal: { audience: "cast" },
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation,
-    });
-    expect(validateRecord(sealed.record)).toEqual({ ok: true, record: sealed.record });
-  });
-
-  test("carries the extent a seal names, and names none where none is asked", () => {
-    const closure = mintAttestation({
-      ...sealing,
-      purpose: "sealed",
-      seal: { audience: "cast" as Audience, extent: "closure" },
-    });
-    const bare = mintAttestation({ ...sealing, purpose: "sealed", seal: { audience: "cast" as Audience } });
-    expect([closure.record, bare.record]).toMatchObject([
-      { seal: { audience: "cast", extent: "closure" } },
-      { seal: { audience: "cast" } },
-    ]);
-    expect(Object.keys((bare.record as SealAttestationRecord).seal)).toEqual(["audience"]);
-    expect(validateRecord(closure.record)).toEqual({ ok: true, record: closure.record });
-  });
-
-  test("a seal, and only a seal, names an audience it is sealed from", () => {
-    expect(() => mintAttestation({ ...sealing, purpose: "sealed" })).toThrow(/only a seal/);
-    expect(() => mintAttestation({ ...sealing, purpose: "asserted", seal: { audience: "cast" as Audience } })).toThrow(
-      /only a seal/,
-    );
   });
 });
 
@@ -149,7 +121,8 @@ describe("the namespace is the kernel's own, never a call site's", () => {
     principalClass: "person",
     via: "signature",
     purpose: "asserted",
-    at: timestamp("2026-01-01T00:00:00Z"),
+    at: timestamp("2026-01-01T00:00:00.000Z"),
+    trust: TRUST,
   });
 
   test("a signing invocation admits no namespace field", () => {
@@ -184,7 +157,8 @@ describe("signing with a key that is not there", () => {
       principalClass: "person",
       via: "signature",
       purpose: "asserted",
-      at: timestamp("2026-01-01T00:00:00Z"),
+      at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: TRUST,
     });
     try {
       for (const keyPath of [join(dir, "no-such-key"), dir]) {
@@ -229,7 +203,8 @@ describe("signing and verifying with the system OpenSSH binary", () => {
       principalClass: "person",
       via: "signature",
       purpose: "asserted",
-      at: timestamp("2026-01-01T00:00:00Z"),
+      at: timestamp("2026-01-01T00:00:00.000Z"),
+      trust: TRUST,
     });
     signature = await signAttestation({ attestation, keyPath: key.keyPath });
   });
@@ -343,7 +318,11 @@ describe("signing and verifying with the system OpenSSH binary", () => {
     const allowedSignersPath = await writeAllowedSigners(key.dir, allowedSignersLine(key));
     const tamperedAttestation: Attestation = {
       ...attestation,
-      record: { ...attestation.record, principal: key.principal, subject: recordId({ different: "content" }) },
+      record: {
+        ...attestation.record,
+        principal: key.principal,
+        subject: recordId({ different: "content" }),
+      },
     };
     const result = await verifyAttestation({
       attestation: tamperedAttestation,

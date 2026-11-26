@@ -16,7 +16,8 @@ A phase number belongs here and nowhere else, because this is a planning artifac
 | `except` | `packages/records/src/conditions/scope.ts` | 5 — the roles file's own scope grammar, which the authority matrix already sorts in full. The file's other four unwired constructors, `from`, `set`, `range` and `until`, are invisible to a text scan because their names collide with unrelated locals, and the phase that wires these four finishes all seven |
 | `EMPTY_SCOPE` | `packages/records/src/conditions/scope.ts` | 5 — the empty end of the same algebra, beside `ANY_SCOPE`. The file's other four unwired constructors, `from`, `set`, `range` and `until`, are invisible to a text scan because their names collide with unrelated locals, and the phase that wires these four finishes all seven |
 | `checkIndexProvider` | `packages/fold/src/sqlite-provider.ts` | decision — the conformance contract a provider is held to, run by the check script and the fold suite, which are not production callers by design |
-| `removeViewWorktree` | `packages/store/src/worktree.ts` | 6 — a case opened in a fresh worktree is closed again there |
+| `inlineSubject` | `packages/records/src/record/subject.ts` | the probe runner — it names the subject of each reading an inline probe makes |
+| `invarianceConditions` | `packages/records/src/record/invariance.ts` | the invariance rule — an invariance claim is drafted in the one spelling the evaluator reads |
 
 ## Files
 

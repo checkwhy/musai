@@ -1,5 +1,7 @@
 name: musai
-description: Re-check a committed musai workspace's claims on this commit and post one Check Run.
+description: >-
+  Re-check a committed musai workspace's claims on this commit and post one Check Run, or, given
+  docs, check every code example of a docs tree and annotate each that does not run as its page shows.
 inputs:
   package:
     description: The package carrying musai, an npm spec or a tarball's path.
@@ -10,6 +12,30 @@ inputs:
   token:
     description: A token holding checks write; the job's own suffices.
     default: ${{ github.token }}
+  docs:
+    description: The docs pages or directories to check, as a JSON array; set, the action checks examples.
+    default: ""
+  langs:
+    description: The block languages whose examples the runner runs, as a JSON array.
+    default: ""
+  runner:
+    description: The runner's command, as a JSON array; it is handed each example as one JSON argument.
+    default: ""
+  targets:
+    description: The product versions each example is checked on, as a JSON array, named as {target}.
+    default: ""
+  inputs:
+    description: What the runner reads beyond the tree, as a JSON array, such as ["image:postgres:{target}"].
+    default: ""
+  tools:
+    description: The programs the runner reaches for by name, as a JSON array.
+    default: ""
+  reads:
+    description: The files the runner reads, such as its own script, as a JSON array.
+    default: ""
+  known:
+    description: A file naming, one a line, the sentences of examples known to fail, which annotate nothing.
+    default: ""
 runs:
   using: composite
   steps:
@@ -22,8 +48,32 @@ runs:
       env:
         PACKAGE: ${{ inputs.package }}
 
+    # The workspace from the last run, so only examples whose page or target moved run again.
+    - if: inputs.docs != ''
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ inputs.workspace }}/.musai
+        key: musai-docs-${{ github.sha }}
+        restore-keys: musai-docs-
+
+    # Exits 7 when an example breaks, after annotating each one.
+    - if: inputs.docs != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/docs-check.mjs"
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+        DOCS: ${{ inputs.docs }}
+        LANGS: ${{ inputs.langs }}
+        RUNNER: ${{ inputs.runner }}
+        TARGETS: ${{ inputs.targets }}
+        INPUTS: ${{ inputs.inputs }}
+        TOOLS: ${{ inputs.tools }}
+        READS: ${{ inputs.reads }}
+        KNOWN: ${{ inputs.known }}
+
     # Exits 7 when a claim does not hold, after the Check Run says which.
-    - shell: bash
+    - if: inputs.docs == ''
+      shell: bash
       run: node "$GITHUB_ACTION_PATH/check-run.mjs"
       env:
         WORKSPACE: ${{ inputs.workspace }}

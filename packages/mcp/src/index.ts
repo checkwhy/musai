@@ -6,7 +6,7 @@ export type {
   ResourceTemplate,
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-export { appendCall, type CallLogRequest, type CallLogResponse, openCallLog, secretBindingNames } from "./call-log.js";
+export { appendCall, type CallLogRequest, type CallLogResponse, openCallLog } from "./call-log.js";
 export {
   type ElicitationOutcome,
   type ElicitGateAnswerOptions,
@@ -30,6 +30,11 @@ export {
   operationProjections,
   toolNameFor,
 } from "./project.js";
-export { registerPromptHandlers } from "./prompts.js";
 export type { ReadGuard } from "./refusal.js";
-export { callTool, checkForListChanges, createMcpServer, runMcpServer, serveStdio } from "./server.js";
+export {
+  callTool,
+  checkForListChanges,
+  createMcpServer,
+  runMcpServer,
+  serveStdio,
+} from "./server.js";

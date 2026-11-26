@@ -7,7 +7,3 @@ export class OperationError extends KernelError {
     this.name = "OperationError";
   }
 }
-
-export function isOperationError(value: unknown): value is OperationError {
-  return value instanceof OperationError;
-}

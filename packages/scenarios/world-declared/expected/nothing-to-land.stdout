@@ -1,0 +1,1 @@
+{"about":["musai.world/declare@1"],"code":"invocation","detail":"every record musai.world/declare@1 names is held already, and this call adds no writer to any: nothing to land","reason":"invalid-input"}

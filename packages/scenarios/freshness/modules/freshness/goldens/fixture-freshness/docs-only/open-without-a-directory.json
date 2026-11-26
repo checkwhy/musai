@@ -1,0 +1,18 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "open",
+    "reason": "the claim names no directory under `under`"
+  },
+  "reads": [],
+  "rounds": [
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "open",
+        "reason": "the claim names no directory under `under`"
+      },
+      "reads": []
+    }
+  ]
+}

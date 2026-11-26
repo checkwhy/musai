@@ -1,6 +1,5 @@
 export {
   canonicalBytes,
-  clearanceSaltKey,
   hexOfRecordId,
   isRecordId,
   keyedHash,
@@ -26,18 +25,19 @@ export {
   isVersionString,
   type NumberPolicyShape,
   type NumberPolicyViolation,
+  TIMESTAMP_FORM,
   type Timestamp,
   timestamp,
+  timestampFrom,
   type VersionString,
   versionString,
 } from "./canonical/numbers.js";
 export { isPlainObject } from "./canonical/plain-object.js";
-export { EVALUATOR_VERSION } from "./canonical/version.js";
+export { RUNNER_VERSION } from "./canonical/version.js";
 export {
   type Conditions,
   type ConditionValue,
   conditionReadText,
-  conditionString,
   parseConditions,
   type ScopeBound,
   type ScopeValue,
@@ -58,6 +58,7 @@ export {
   LAYER_ORDER,
   type Layer,
   LayerRefusedError,
+  resolveCoreSlot,
   resolveSlot,
   type SlotLayers,
   type SlotResolution,
@@ -85,19 +86,16 @@ export type { Slot } from "./conditions/slot.js";
 export {
   ASSIGNABLE_SLOT_LAYERS,
   type AssignableSlotLayer,
+  type CoreSlot,
+  type CoreSlots,
   isAssignableSlotLayer,
-  PACK_IRREVERSIBLE_SLOT_ID,
-  PROJECT_ONLY_SLOTS,
-  type PresetDeclaration,
-  type PresetRegistry,
-  SIGNING_LEVEL_SLOT_ID,
+  type SlotCore,
   type SlotDeclaration,
   SlotRefusedError,
   type SlotRegistry,
-  validatePresetAssignments,
   validateSlotValue,
 } from "./conditions/slot-contribution.js";
-export { isKernelError, KernelError, type KernelErrorShape } from "./reason/error.js";
+export { isKernelError, KernelError, type KernelErrorShape, type NextCall } from "./reason/error.js";
 export {
   CODE_CLASSES,
   type CodeClass,
@@ -117,8 +115,8 @@ export {
 } from "./reason/reason.js";
 export {
   ALLOWED_SIGNERS_FILE,
-  AUDIENCES_FILE,
   CONFIG_FILE,
+  REVOKED_KEYS_FILE,
   ROLES_FILE,
   TrustFileError,
 } from "./reason/trust-file.js";
@@ -127,66 +125,67 @@ export {
   ANCHOR_ID_PREFIX_PATTERN,
   ANCHOR_LABEL_PATTERN,
   ANCHOR_LABEL_WIDTH,
+  anchorSentences,
   parseReceiptsSection,
+  parseSentenceBindings,
   RECEIPTS_HEADING,
+  REFERENCE_PATTERN,
+  receiptsLineLabel,
+  type SentenceCheck,
+  sentenceBindingLine,
+  sentenceChecks,
+  sentenceDigest,
   splitReceiptsSection,
 } from "./record/anchors.js";
-export { type Audience, type AudienceForm, isAudience, parseAudience } from "./record/audience.js";
 export {
   BLOB_THRESHOLD_CONFIG_KEY,
   BlobCorruptedError,
   blobThreshold,
   exceedsBlobThreshold,
 } from "./record/blob.js";
-export { bundleDigest } from "./record/bundle-digest.js";
 export {
   type ClaimTypeDeclaration,
   type ClaimTypes,
   claimTypesFrom,
+  kernelDimensionDeclared,
   NO_CLAIM_TYPES,
   slotFor,
-  TRIPLE_CLAIM_TYPE,
-  TRIPLE_DECLARATION,
-  type TripleCanonical,
 } from "./record/claim-types.js";
 export type { ValidationOptions } from "./record/contract.js";
+export type { CoreDeclaration, ShippedModule } from "./record/core.js";
 export type { DigestAlgorithm, DigestSet, ResourceDescriptor } from "./record/descriptor.js";
 export { EVENT_KINDS, type EventKind, eventKindForRecordKind } from "./record/events.js";
 export { type EvidenceEdge, renderSelector, type Selector } from "./record/evidence.js";
-export type { KindClaim, KindInput, KindOutput } from "./record/kind-contribution.js";
-export type { ArgumentRecord } from "./record/kinds/argument.js";
-export type { ArtifactRecord } from "./record/kinds/artifact.js";
+export {
+  byCodeUnit,
+  COVERS_KEY,
+  type Coverage,
+  DEFENDS_KEY,
+  INVARIANCE_RULE_KEY,
+  type Invariance,
+  invarianceConditions,
+  type Move,
+  parseInvariance,
+} from "./record/invariance.js";
+export type { AdoptedClaim, AdoptionRecord } from "./record/kinds/adoption.js";
 export {
   ATTESTATION_PURPOSES,
   type AttestationPurpose,
   type AttestationRecord,
+  type AttestingSession,
   isPrincipalClass,
   isRelayedChannel,
+  isTrustCommit,
   isViaChannel,
-  type MadeAttestationRecord,
-  PACK_ATTEST_PURPOSES,
   PRINCIPAL_CLASSES,
   type PrincipalClass,
-  RELEASE_EXTENTS,
-  RELEASE_FORMS,
-  RELEASE_USES,
-  type ReleaseAttestationRecord,
-  type ReleaseExtent,
-  type ReleaseForm,
-  type ReleaseGrant,
-  type ReleaseTerms,
-  type ReleaseUse,
-  type RevocationAttestationRecord,
-  releaseTermsProblem,
-  type Seal,
-  type SealAttestationRecord,
   VIA_CHANNELS,
   type ViaChannel,
 } from "./record/kinds/attestation.js";
-export type { CaseRecord, PresetReference } from "./record/kinds/case.js";
 export type { ClaimRecord } from "./record/kinds/claim.js";
 export {
   type ContributionEntry,
+  type ContributionLimits,
   DESCRIBE_CONTRIBUTION,
   EFFECT_CLASSES,
   type EffectClass,
@@ -196,22 +195,30 @@ export {
   type ModuleRecord,
   type OperationContributionEntry,
   type RequirementContributionInput,
-  type SkillMarker,
   type ToolchainEntry,
 } from "./record/kinds/module.js";
+export {
+  READING_GRADES,
+  type ReadingGrade,
+  type ReadingRecord,
+} from "./record/kinds/reading.js";
+export type { RefusalRecord } from "./record/kinds/refusal.js";
 export type { RuleRecord } from "./record/kinds/rule.js";
 export type { RulingExtent, RulingRecord } from "./record/kinds/ruling.js";
 export {
+  ANSWERING_EXIT_CEILING,
   type BindingObservation,
   BRIEF_MEDIA_TYPE,
   type ComputedObservation,
   type ComputedRecipe,
   type ComputedRunRecord,
   CREW_MEDIA_TYPE,
+  DEFAULT_RUN_DEADLINE_SECONDS,
   type DeclaredName,
   ISOLATION_LEVELS,
   type IsolationLevel,
   isComputedRun,
+  isDeadlineSeconds,
   isIsolationLevel,
   MODEL_MEDIA_TYPE,
   type PerformedRunRecord,
@@ -220,6 +227,7 @@ export {
   type ResolvedBinaryObservation,
   RUN_DETERMINISM,
   RUN_KINDS,
+  type RunCheckout,
   type RunCost,
   type RunDeterminism,
   type RunObservation,
@@ -230,6 +238,7 @@ export {
   recipeOfReadKey,
   recipeReadKey,
   type ScrubEntry,
+  SIGNAL_EXIT_BASE,
   slotOfReadKey,
   slotReadKey,
   toolingRefusal,
@@ -255,6 +264,7 @@ export {
   isKeyPrincipal,
   KEY_PRINCIPAL_PREFIX,
   keyPrincipal,
+  keyPrincipalProblem,
 } from "./record/principal.js";
 export {
   isPseudonym,
@@ -264,28 +274,57 @@ export {
   pseudonymFor,
 } from "./record/pseudonym.js";
 export {
-  type FixedAttestation,
   RecordRefusedError,
   readArrivingRecord,
-  readLaterAttestation,
   readStoredRecord,
 } from "./record/read.js";
+export {
+  minimalReads,
+  READS_ANNOTATION,
+  REVERTED_ANNOTATION,
+  type Reverted,
+  readCovers,
+  readPathProblem,
+  readsOf,
+  readsProblem,
+  readsText,
+  revertedOf,
+  revertedProblem,
+  revertedText,
+} from "./record/reads.js";
 export { citationRecipeFor, type FetchRecipe } from "./record/recipe.js";
+export { RECIPE_ENVIRONMENT_RULE, type RecipeProblem, recipeProblems, unsettableName } from "./record/recipe-shape.js";
 export {
   type Annotated,
   type BlobReference,
   type KindTable,
   REFERENCE_TABLE,
+  type ReceiptRelation,
   type RecordReferences,
   type Reference,
   type ReferenceTarget,
   referencesOf,
 } from "./record/references.js";
 export {
+  contributionKeysOf,
+  FOLDER_PREFIX,
+  namesFolder,
+  REPOSITORY_CONDITION,
+  type RunsOnTree,
+  recipeStandingIn,
+  recipeStandsOnTree,
+  repositoryNamedBy,
+  ruleRunsOnTree,
+  standingIn,
+  standsOnTree,
+  TREE_SUBSTRATE_URI,
+} from "./record/repository.js";
+export {
   CURRENT_SCHEMA_VERSIONS,
   KIND_CONTRACTS,
   type MusaiRecord,
   PACK_MINTABLE_KINDS,
+  predecessorsOf,
   SALTABLE_KINDS,
   type ValidationResult,
   validateRecord,
@@ -302,3 +341,14 @@ export {
   SealedValueError,
   textOf,
 } from "./record/sealed.js";
+export {
+  CLOCK_SUBJECT,
+  inlineSubject,
+  namedSubject,
+  type ParsedSubject,
+  parseSubject,
+  type Subject,
+  TREE_SUBJECT,
+} from "./record/subject.js";
+export { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, linksLeavingTree } from "./record/tree-bounds.js";
+export { unprintableCode } from "./record/unprintable.js";

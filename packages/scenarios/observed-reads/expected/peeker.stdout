@@ -1,0 +1,1 @@
+{"about":["manuscript/chapter-1.txt","manuscript"],"code":"invocation","detail":"refusing to check: a run watched by strace read manuscript/chapter-1.txt, and manuscript is private here, never read into a claim or carried in a script; change the command so it reads nothing there, or have a person take manuscript off the private paths","reason":"invalid-input"}

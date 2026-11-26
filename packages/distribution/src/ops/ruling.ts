@@ -7,13 +7,12 @@ import {
   type WriteResult,
 } from "@musai/api-core";
 import { type RecordId, versionString } from "@musai/records";
-import { mintRuling } from "../gate/ruling-mint.js";
+import { mintRuling } from "../ruling-mint.js";
 
 export interface RulingMakeInput {
   readonly claim: string;
   readonly verdict: "holds" | "fails";
   readonly reason: string;
-  readonly brief: string;
   /** The live rulings on the same claim this one supersedes. */
   readonly supersedes?: readonly string[];
   /** A private key to sign this ruling with, outranking any configured or registered key. */
@@ -30,20 +29,15 @@ function renderRulingMakeText(output: RulingMakeOutput): string {
 const rulingMakeHandler: OperationHandler<RulingMakeInput, RulingMakeOutput> = {
   async plan(input, opened, context) {
     const { via, principal } = await establishedChannel(context, opened, input.key);
-    const planned = await mintRuling(
-      opened,
-      {
-        claim: input.claim as RecordId,
-        verdict: input.verdict,
-        reason: input.reason,
-        brief: input.brief as RecordId,
-        supersedes: (input.supersedes ?? []) as readonly RecordId[],
-        via,
-        principal,
-        salt: input.salt,
-      },
-      context,
-    );
+    const planned = await mintRuling(opened, {
+      claim: input.claim as RecordId,
+      verdict: input.verdict,
+      reason: input.reason,
+      supersedes: (input.supersedes ?? []) as readonly RecordId[],
+      via,
+      principal,
+      salt: input.salt,
+    });
     return {
       plan: { put: planned.put, attest: planned.attest, needs: [] },
       output: (applied) => ({ minted: applied.minted }),
@@ -52,21 +46,20 @@ const rulingMakeHandler: OperationHandler<RulingMakeInput, RulingMakeOutput> = {
   },
 };
 
-/** `ruling.make@2`: mints a ruling directly through `mintRuling`, the same commit a gate's answer
- * makes. Naming superseded rulings is how a mistaken ruling is corrected. */
+/** `ruling.make@3`: a person's ruling on a claim, overruling its runs. Naming superseded rulings is
+ * how a mistaken ruling is corrected. */
 export const rulingMake = definedOperation<RulingMakeInput, RulingMakeOutput>(
   {
     id: "ruling.make",
-    version: versionString("2"),
+    version: versionString("3"),
     input: {
       type: "object",
       additionalProperties: false,
-      required: ["claim", "verdict", "reason", "brief"],
+      required: ["claim", "verdict", "reason"],
       properties: {
         claim: { type: "string" },
         verdict: { enum: ["holds", "fails"] },
         reason: { type: "string" },
-        brief: { type: "string" },
         supersedes: { type: "array", items: { type: "string" }, uniqueItems: true },
         key: { type: "string" },
         salt: SALT_INPUT_SCHEMA,
@@ -92,13 +85,14 @@ export const rulingMake = definedOperation<RulingMakeInput, RulingMakeOutput>(
       "invalid-input",
       "stale",
     ],
-    documentation: "Mints a ruling and its attestation directly, against a claim and the brief it was decided against.",
+    documentation:
+      "Rules a claim holds or fails, overruling what its runs say: mints a ruling and its attestation, recording the claim and the evidence its status rested on, so the ruling reads stale once that evidence moves.",
     paths: ["key"],
     cli: {
       verb: "rule",
       positional: ["claim"],
-      flags: ["verdict", "reason", "brief", "supersedes", "key", "salt"],
-      describe: "rule a claim directly, minting one ruling and its attestation",
+      flags: ["verdict", "reason", "supersedes", "key", "salt"],
+      describe: "rule that a claim holds or fails, overruling its runs, minting one ruling and its attestation",
     },
     renderText: renderRulingMakeText,
     exitCode: () => 0,

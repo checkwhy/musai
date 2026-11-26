@@ -1,5 +1,6 @@
 {
   "name": "@musai/run",
+  "description": "The runner and the fetcher: a run under its declared environment, a fetch, and the receipt each mints.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

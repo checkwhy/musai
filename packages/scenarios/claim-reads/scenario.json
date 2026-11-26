@@ -1,0 +1,282 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE", "--key", "$KEYS/scenario-test-key"]
+    },
+    {
+      "id": "chapter-1",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/1.txt",
+        "append": "chapter 1\n"
+      }
+    },
+    {
+      "id": "chapter-2",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/2.txt",
+        "append": "chapter 2\n"
+      }
+    },
+    {
+      "id": "chapter-3",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/3.txt",
+        "append": "chapter 3\n"
+      }
+    },
+    {
+      "id": "chapter-4",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/4.txt",
+        "append": "chapter 4\n"
+      }
+    },
+    {
+      "id": "chapter-5",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/5.txt",
+        "append": "chapter 5\n"
+      }
+    },
+    {
+      "id": "chapter-6",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/6.txt",
+        "append": "chapter 6\n"
+      }
+    },
+    {
+      "id": "chapter-7",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/7.txt",
+        "append": "chapter 7\n"
+      }
+    },
+    {
+      "id": "chapter-8",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/8.txt",
+        "append": "chapter 8\n"
+      }
+    },
+    {
+      "id": "chapter-9",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/9.txt",
+        "append": "chapter 9\n"
+      }
+    },
+    {
+      "id": "chapter-10",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/10.txt",
+        "append": "chapter 10\n"
+      }
+    },
+    {
+      "id": "chapter-11",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/11.txt",
+        "append": "chapter 11\n"
+      }
+    },
+    {
+      "id": "chapter-12",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/12.txt",
+        "append": "chapter 12\n"
+      }
+    },
+    {
+      "id": "chapter-13",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/13.txt",
+        "append": "chapter 13\n"
+      }
+    },
+    {
+      "id": "chapter-14",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/14.txt",
+        "append": "chapter 14\n"
+      }
+    },
+    {
+      "id": "chapter-15",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/15.txt",
+        "append": "chapter 15\n"
+      }
+    },
+    {
+      "id": "chapter-16",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/16.txt",
+        "append": "chapter 16\n"
+      }
+    },
+    {
+      "id": "chapter-17",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/17.txt",
+        "append": "chapter 17\n"
+      }
+    },
+    {
+      "id": "chapter-18",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/18.txt",
+        "append": "chapter 18\n"
+      }
+    },
+    {
+      "id": "chapter-19",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/19.txt",
+        "append": "chapter 19\n"
+      }
+    },
+    {
+      "id": "chapter-20",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/20.txt",
+        "append": "chapter 20\n"
+      }
+    },
+    {
+      "id": "chapter-21",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/21.txt",
+        "append": "chapter 21\n"
+      }
+    },
+    {
+      "id": "chapter-22",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/22.txt",
+        "append": "chapter 22\n"
+      }
+    },
+    {
+      "id": "checker",
+      "edit": {
+        "path": "$WORKSPACE/folder/check.js",
+        "append": "const { names } = require(\"./canon.json\");\nprocess.exit(names.length === 2 ? 0 : 1);\n"
+      }
+    },
+    {
+      "id": "canon",
+      "edit": {
+        "path": "$WORKSPACE/folder/canon.json",
+        "json": {
+          "names": ["ana", "ion"]
+        }
+      }
+    },
+    {
+      "id": "peeker",
+      "edit": {
+        "path": "$WORKSPACE/folder/peek.js",
+        "append": "require(\"node:fs\").readFileSync(\"chapters/2.txt\");\n"
+      }
+    },
+    {
+      "id": "linter",
+      "edit": {
+        "path": "$WORKSPACE/folder/lint.js",
+        "append": "require(\"node:fs\").readFileSync(\"check.js\");\n"
+      }
+    },
+    {
+      "id": "check-whole",
+      "args": ["check", "the canon is consistent", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "check",
+      "args": [
+        "check",
+        "the canon is consistent",
+        "--reads",
+        "check.js",
+        "--reads",
+        "./canon.json",
+        "node",
+        "check.js"
+      ],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "unnamed-edit",
+      "edit": {
+        "path": "$WORKSPACE/folder/chapters/1.txt",
+        "append": "rewritten\n"
+      }
+    },
+    {
+      "id": "render-unnamed",
+      "args": ["render"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "check-checker",
+      "args": ["check", "the checker is there", "--reads", "check.js", "--reads", "lint.js", "node", "lint.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "named-edit",
+      "edit": {
+        "path": "$WORKSPACE/folder/canon.json",
+        "json": {
+          "names": ["ana"]
+        }
+      }
+    },
+    {
+      "id": "status-named",
+      "args": ["status", "${check.short}", "--plan"],
+      "in": "$WORKSPACE/folder",
+      "exit": 7
+    },
+    {
+      "id": "status-checker",
+      "args": ["status", "${check-checker.short}", "--plan"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "restore",
+      "edit": {
+        "path": "$WORKSPACE/folder/canon.json",
+        "json": {
+          "names": ["ana", "ion"]
+        }
+      }
+    },
+    {
+      "id": "check-restored",
+      "args": ["check", "the canon is consistent", "--reads", "check.js", "--reads", "canon.json", "node", "check.js"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "script",
+      "args": ["script", "${check.short}"],
+      "in": "$WORKSPACE/folder"
+    },
+    {
+      "id": "absent-read",
+      "args": ["check", "the canon is consistent", "--reads", "canon.jsn", "node", "check.js"],
+      "in": "$WORKSPACE/folder",
+      "exit": 2
+    },
+    {
+      "id": "peek",
+      "args": ["check", "the chapters are read", "--reads", "peek.js", "node", "peek.js"],
+      "in": "$WORKSPACE/folder",
+      "exit": 7
+    }
+  ],
+  "replay": ["status-checker"],
+  "holds": [],
+  "unrecorded": []
+}

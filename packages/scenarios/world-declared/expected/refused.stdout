@@ -1,0 +1,1 @@
+{"about":["musai.world/declare"],"code":"invocation","detail":"musai.world/declare refused: 1 line(s) of the canon cannot be read, so nothing lands:\ncanon/notes/wyn.md:8: a value follows =: write wyn.born = 1683-07-12\n    wyn.born 1683-07-12","next":[{"input":{"sources":["canon"],"world":"fen"},"operation":"musai.world/build"}],"reason":"invalid-input"}

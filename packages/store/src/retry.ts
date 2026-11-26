@@ -33,6 +33,18 @@ export class CasExhaustedError extends KernelError {
   }
 }
 
+/** The ref moved past the tip a plan was decided at, so the plan is the caller's to make again. */
+export class PlannedTipMovedError extends KernelError {
+  constructor(ref: string, planned: string | null, found: string | null) {
+    super({
+      reason: "head-moved",
+      detail: `refusing to write to ${ref}: the plan was decided at ${planned ?? "an empty store"}, and another write has since moved it to ${found ?? "nothing"}`,
+      about: [ref],
+    });
+    this.name = "PlannedTipMovedError";
+  }
+}
+
 export interface CasAttemptResult<T> {
   commitSha: string;
   value: T;
@@ -45,6 +57,8 @@ export interface CasRetryHooks {
   onRetry?: (attemptNumber: number, delayMs: number) => void;
   /** Runs between building a commit and swapping it in, so a test can force lanes to collide. */
   beforeSwap?: (tip: string | null, attemptNumber: number) => Promise<void>;
+  /** The tip a plan was decided at: the commit lands on that tip or not at all. */
+  planned?: { readonly tip: string | null };
 }
 
 export interface CasRetryOptions extends CasRetryHooks {
@@ -61,8 +75,13 @@ function jitteredDelay(policy: RetryPolicy, attemptNumber: number, random: () =>
   return base + base * policy.jitterFraction * random();
 }
 
-/** Swaps in the commit `attempt` builds, re-running it against the new tip after a lost swap. It
- * orders commits and never arbitrates what two writers each checked against an older tip. */
+/** The pause the default policy takes before its attempt after `attemptNumber`. */
+export function retryPause(attemptNumber: number): Promise<void> {
+  return defaultSleep(jitteredDelay(DEFAULT_RETRY_POLICY, attemptNumber, Math.random));
+}
+
+/** Swaps in the commit `attempt` builds, re-running it on the new tip after a lost swap; with
+ * `planned`, a moved tip refuses instead, as what was checked against the old one may not hold. */
 export async function withCasRetry<T>(
   options: CasRetryOptions,
   attempt: (tip: string | null, attemptNumber: number) => Promise<CasAttemptResult<T>>,
@@ -75,6 +94,9 @@ export async function withCasRetry<T>(
   let tip = await gitRevParse(ctx, ref);
 
   for (let attemptNumber = 1; attemptNumber <= policy.maxAttempts; attemptNumber++) {
+    if (options.planned !== undefined && tip !== options.planned.tip) {
+      throw new PlannedTipMovedError(ref, options.planned.tip, tip);
+    }
     const { commitSha, value } = await attempt(tip, attemptNumber);
     if (options.beforeSwap) {
       await options.beforeSwap(tip, attemptNumber);

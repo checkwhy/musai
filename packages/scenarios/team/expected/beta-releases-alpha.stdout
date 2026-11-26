@@ -1,0 +1,1 @@
+{"about":["musai.team/release"],"code":"invocation","detail":"musai.team/release refused: ADR-1 is held by alpha (signed by <workspace-key>) for: the index folds per scope, not by beta: only its holder releases it","reason":"invalid-input"}

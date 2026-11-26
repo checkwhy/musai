@@ -13,6 +13,7 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "record-need";
@@ -28,6 +29,7 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     output: true,
     documentation:
       "asks for the record its own condition names and for one clean run, and holds when the run exited cleanly",
+    runsOnTree: "never",
   },
 ];
 

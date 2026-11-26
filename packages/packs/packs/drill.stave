@@ -1,0 +1,154 @@
+vocabulary musai.drill@1
+uses musai.kernel@1, musai.world@1
+
+# An incident drill: a world whose hidden state moves by itself, whose participants act through
+# laws, and who know only what they look at, are told, or are paged with. The world pack gives the
+# moments, the minds and the laws; this pack gives the run that moves the world and the actions
+# that move it. A drill's own state, its consequences and its readings, are its scenario's lines.
+
+# ---------------------------------------------------------------------------------------------
+# Kinds
+
+kind action is event
+  part act: one text ; candidates ["look", "post", "change", "ask"]
+  part view-of: one view
+  part effect: many statement-ref
+  part posts: many statement-ref
+  part addressee: one subject
+  part topic: one subject
+kind view
+  part shows: many statement-ref
+  part access: many subject
+  part served-by: one subject
+# A consequence moves a slot of a subject once its condition has held for its delay, at the first
+# moment it has; a scenario derives `condition` for each of its consequences.
+kind consequence
+  part sets: one predicate-name
+  part to-value: one value
+  part delay: one duration
+
+# A participant is asleep, paged, or engaged once online; a host is up, down or restarting.
+predicate presence(subject: subject) -> value ; one ; over story-time, face ; persistence inertial
+predicate host(subject: subject) -> value ; one ; over story-time, face ; persistence inertial
+
+# ---------------------------------------------------------------------------------------------
+# The run: the world as it moves, over its canon
+
+context run(c: context) over c
+  # A landed action's effects hold from its moment.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m
+    when in this: some a: effect(a) = ref(?s, ?p, ?v) and happens(a) = ?m and landed(a)
+  # A consequence sets its slot where it fires.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m
+    when in this: some c: fires(c, ?s, ?m) and sets(c) = ?p and to-value(c) = ?v
+  # A reading is what a slot shows at a moment, given everything else there.
+  derive says(this, ?s, ?p, ?v) at story-time: ?m
+    when in this: reading(?s, ?p, ?v, ?m)
+
+derive actor(a: action, k: subject) when takes-part(a) has k
+derive engaged(k: subject, m: moment) when says(here, k, presence, engaged) at story-time: m
+
+derive refused(a: action, why: text)
+  when some k: actor(a, k) and not engaged(k, happens(a)) and why = "offline"
+derive refused(a: action, why: text)
+  when some k: actor(a, k) and view-of(a) = ?w and not access(?w) has k and why = "no access"
+derive refused(a: action, why: text)
+  when view-of(a) = ?w and served-by(?w) = ?h and says(here, ?h, host, down) at story-time: happens(a)
+    and why = "host down"
+derive refused(a: action, why: text)
+  when addressee(a) = ?j and not engaged(?j, happens(a)) and why = "unanswered"
+derive refused(a: action, why: text)
+  when effect(a) = ref(?s, ?p, ?v) and some l: form(l) = bound and governs(l) = ?p
+    and (?v > most(l) or ?v < least(l)) and why = "bound"
+derive landed(a: action) when a is action and no w: refused(a, w)
+
+# A consequence's condition starts holding at a moment it did not hold just before, and fires at
+# the first moment its delay after, having held through every moment before it: never at that
+# moment itself, which the consequence moves.
+derive starts(c: consequence, s: subject, m0: moment)
+  when condition(c, s, m0) and no p in after(m0): condition(c, s, p)
+derive fires(c: consequence, s: subject, m: moment)
+  when some m0: starts(c, s, m0) and m is moment and span(m0, m) >= delay(c)
+    and (m = m0 and delay(c) = 0min or m0 before m and delay(c) > 0min)
+    and (no x: m0 before x and x before m and not condition(c, s, x))
+    and no x: m0 before x and x before m and span(m0, x) >= delay(c)
+
+# ---------------------------------------------------------------------------------------------
+# Knowledge: what a look shows, what a post tells, what an answer gives, what one's own act shows
+
+derive observes(k: subject, s: subject, p: predicate-name, m: moment)
+  when some a: act(a) = look and actor(a, k) and happens(a) = m and landed(a)
+    and shows(view-of(a)) = ref(s, p)
+# A look at a view whose host is down shows the host down.
+derive observes(k: subject, s: subject, p: predicate-name, m: moment)
+  when some a: actor(a, k) and happens(a) = m and refused(a, "host down")
+    and served-by(view-of(a)) = s and p = host
+derive observes(k: subject, s: subject, p: predicate-name, m: moment)
+  when some a: actor(a, k) and happens(a) = m and landed(a) and effect(a) = ref(s, p, ?v)
+derive hears(k: subject, s: subject, p: predicate-name, v: value, m: moment)
+  when some a: act(a) = post and happens(a) = m and landed(a) and posts(a) = ref(s, p, v)
+    and engaged(k, m) and not actor(a, k)
+derive hears-from(k: subject, j: subject, s: subject, p: predicate-name, m: moment)
+  when some a: act(a) = ask and actor(a, k) and addressee(a) = j and happens(a) = m and landed(a)
+    and topic(a) = s and says(belief(j, here), s, p, ?v) at story-time: m
+
+# ---------------------------------------------------------------------------------------------
+# What a facilitator is handed, and what it is held to
+
+view refusals() -> (a: action, why: text)
+  where in run(here): refused(a, why)
+  says "{a} is refused: {why}"
+
+# What a participant may be told at a moment: what they hold of the world's subjects, and
+# nothing else.
+brief may-know(k: subject, m: moment) -> (s: subject, p: predicate-name, v: value)
+  where in run(here): says(belief(k, here), s, p, v) at story-time: m and s != k
+    and (s is subject or s is view) and not s is event
+  says "{k} may know {s}.{p} = {v}"
+
+view state(m: moment) -> (s: subject, p: predicate-name, v: value)
+  where in run(here): says(here, s, p, v) at story-time: m
+  says "{s}.{p} = {v} at {m}"
+
+# ---------------------------------------------------------------------------------------------
+# Examples
+
+example a-page-brings-a-participant-online-after-its-delay
+  world mill
+  predicate presence moves
+  predicate pressure moves
+  moment m0
+  moment m1 after m0 on 2026-01-01T04:01
+  moment m2 after m1 on 2026-01-01T04:02
+  moment m3 after m2 on 2026-01-01T04:03
+  moment m4 after m3 on 2026-01-01T04:04
+  gauges is view
+  shows(gauges) = ref(boiler, pressure)
+  access(gauges) = kit
+  online is consequence
+  sets(online) = presence
+  to-value(online) = engaged
+  delay(online) = 2min
+  derive condition(c: consequence, s: subject, m: moment)
+    when c = online and says(here, s, presence, paged) at story-time: m
+  @m0
+    boiler.pressure = high
+    kit.presence = asleep
+  @m1
+    kit.presence = paged
+  event early at m2
+    with kit
+    early is action
+    act(early) = look
+    view-of(early) = gauges
+  event late at m4
+    with kit
+    late is action
+    act(late) = look
+    view-of(late) = gauges
+  expect in run(here): kit.presence = engaged at story-time: m3 is holds
+  expect in run(here): kit.presence = engaged at story-time: m2 is fails
+  expect in run(here): refused(early, "offline") is holds
+  expect in run(here): landed(late) is holds
+  expect in run(here): says(belief(kit, here), boiler, pressure, high) at story-time: m4 is holds
+  expect in run(here): says(belief(kit, here), boiler, pressure, high) at story-time: m2 is fails

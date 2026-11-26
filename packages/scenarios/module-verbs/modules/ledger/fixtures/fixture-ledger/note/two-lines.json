@@ -1,0 +1,14 @@
+{
+  "version": "1",
+  "contribution": "operation",
+  "input": {
+    "arguments": {
+      "about": "https://example.test/ledger/1",
+      "line": [
+        "owl-3 reproduces",
+        "bat-2 holds"
+      ]
+    },
+    "answers": []
+  }
+}

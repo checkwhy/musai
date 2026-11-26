@@ -8,20 +8,15 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OperationContext, type OperationDescriptor, openWorkspace, runHandler } from "@musai/api-core";
 import { buildModule } from "@musai/devkit";
 import { createMcpServer } from "@musai/mcp";
-import {
-  CURRENT_SCHEMA_VERSIONS,
-  codeForReason,
-  PACK_IRREVERSIBLE_SLOT_ID,
-  type RecordId,
-  slotFor,
-  TRIPLE_DECLARATION,
-} from "@musai/records";
+import { CURRENT_SCHEMA_VERSIONS, codeForReason, type RecordId, slotFor } from "@musai/records";
 import { initWorkspace } from "@musai/store";
-import { blobStoreOf, fixedClock, fixtureBrief, writeTrustFile } from "@musai/test-support";
+import { blobStoreOf, fixedClock, placeWorkspaceKey, toolRefusal, writeTrustFile } from "@musai/test-support";
 import { execa } from "execa";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { MUSAI_CORE, TRIPLE_DECLARATION } from "../../src/core.js";
 import { REGISTRY } from "../../src/index.js";
 import { MUSAI_MCP } from "../../src/mcp/extension.js";
+import { vouchForModules } from "../vouch.js";
 
 const STAMPER_FIXTURE_DIR = fileURLToPath(new URL("./fixtures/stamper", import.meta.url));
 const CORE_MODULE_DIR = fileURLToPath(new URL("../../../core-module", import.meta.url));
@@ -70,9 +65,10 @@ function refusalOf(result: CallToolResult): Refusal {
   if (item?.type !== "text") {
     throw new Error(`a refusal answered with a ${item?.type} item rather than text`);
   }
-  const parsed = JSON.parse(item.text) as Refusal;
-  expect(Object.keys(parsed).sort()).toEqual(["about", "detail", "reason"]);
-  expect(typeof parsed.detail).toBe("string");
+  const parsed = toolRefusal(item.text);
+  expect(item.text).toBe(
+    `${parsed.detail}\n(refused as ${parsed.reason}${parsed.about.length === 0 ? "" : `; it names ${parsed.about.join(", ")}`})`,
+  );
   return parsed;
 }
 
@@ -90,10 +86,10 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
 
   beforeAll(async () => {
     workspace = await mkdtemp(join(tmpdir(), "musai-mcp-refusal-result-"));
-    await initWorkspace(workspace, { now });
-    context = { workspace, scope, now };
+    const key = await placeWorkspaceKey((await initWorkspace(workspace, { now })).gitDir, now);
+    context = { core: MUSAI_CORE, workspace, scope, now };
     const { stdout } = await execa("git", ["rev-parse", "--absolute-git-dir"], { cwd: STAMPER_FIXTURE_DIR });
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     for (const dir of [CORE_MODULE_DIR, STAMPER_FIXTURE_DIR]) {
       await buildModule(dir, opened.store, {
         blobs: blobStoreOf(workspace),
@@ -102,6 +98,7 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
         now,
       });
     }
+    await vouchForModules(opened.store, key, now());
   }, 60_000);
 
   afterAll(async () => {
@@ -109,7 +106,7 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
   });
 
   async function tip(): Promise<string | null> {
-    using opened = await openWorkspace({ workspace, scope, now });
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     return await opened.store.tip();
   }
 
@@ -118,8 +115,9 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
     name: string,
     args: Record<string, unknown>,
     registry: ReadonlyMap<string, OperationDescriptor> = REGISTRY,
+    json = false,
   ): Promise<CallToolResult> {
-    const server = createMcpServer({ ...MUSAI_MCP, registry }, context, { lab: true });
+    const server = createMcpServer({ ...MUSAI_MCP, registry }, context, { lab: true, json });
     const client = new Client({ name: "refusal-result-client", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     try {
@@ -132,14 +130,28 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
     }
   }
 
-  async function aClaimAndABrief(subject: string): Promise<{ readonly claim: RecordId; readonly brief: RecordId }> {
-    using opened = await openWorkspace({ workspace, scope, now });
-    const [claim, brief] = await opened.put([
-      { kind: "claim", value: claimDraft(subject) },
-      { kind: "run", value: fixtureBrief("the brief a fixture ruling cites") },
-    ]);
-    return { claim: claim!, brief: brief! };
+  async function aClaim(subject: string): Promise<{ readonly claim: RecordId }> {
+    using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
+    const [claim] = await opened.put([{ kind: "claim", value: claimDraft(subject) }]);
+    return { claim: claim! };
   }
+
+  test("a refusal reads as the CLI prints it, with its reason code and the ids it names last, and as canonical JSON under --json", async () => {
+    const text = await callOverTheWire("no_such_tool", {});
+    const json = await callOverTheWire("no_such_tool", {}, REGISTRY, true);
+
+    expect(text.content).toEqual([
+      {
+        type: "text",
+        text: "refusing no_such_tool: this server offers no tool by that name; list its tools to see the ones it offers\n(refused as unknown-operation; it names no_such_tool)",
+      },
+    ]);
+    expect(JSON.parse((json.content[0] as { text: string }).text)).toEqual({
+      reason: "unknown-operation",
+      about: ["no_such_tool"],
+      detail: toolRefusal((text.content[0] as { text: string }).text).detail,
+    });
+  });
 
   describe("invocation", () => {
     test("input the operation's schema refuses answers invalid-input, naming the operation", async () => {
@@ -147,7 +159,7 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
 
       expect(refusal.reason).toBe("invalid-input");
       expect(codeForReason("invalid-input")).toBe("invocation");
-      expect(refusal.about).toEqual(["ruling.make@2"]);
+      expect(refusal.about).toEqual(["ruling.make@3"]);
     });
 
     test("a tool name nothing projects answers unknown-operation, naming the name", async () => {
@@ -169,16 +181,16 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
 
       expect(refusal.reason).toBe("not-authorised");
       expect(codeForReason("not-authorised")).toBe("authority");
-      expect(refusal.about).toEqual(["stamper/answers-irreversibly@1", PACK_IRREVERSIBLE_SLOT_ID]);
+      expect(refusal.about).toEqual(["stamper/answers-irreversibly@1", MUSAI_CORE.slots.packIrreversible]);
       expect(await tip()).toBe(before);
     });
 
     test("a model channel retiring a person's ruling answers not-authorised, naming the ruling, and the scope's tip does not move", async () => {
-      const { claim, brief } = await aClaimAndABrief("ruled-by-a-person");
+      const { claim } = await aClaim("ruled-by-a-person");
       const person = (await runHandler(
-        REGISTRY.get("ruling.make@2")!,
-        { claim, verdict: "holds", reason: "ruled through the terminal", brief },
-        { workspace, scope, now, via: "tty", principalName: "a-person", mode: "perform" },
+        REGISTRY.get("ruling.make@3")!,
+        { claim, verdict: "holds", reason: "ruled through the terminal" },
+        { core: MUSAI_CORE, workspace, scope, now, via: "tty", principalName: "a-person", mode: "perform" },
       )) as { minted: readonly { kind: string; id: string }[] };
       const personRuling = person.minted.find((item) => item.kind === "ruling")!.id;
       const before = await tip();
@@ -188,7 +200,6 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
           claim,
           verdict: "fails",
           reason: "a model attempting to retire a person's ruling",
-          brief,
           supersedes: [personRuling],
         }),
       );
@@ -215,7 +226,7 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
   });
 
   test("workspace: a signer file that is not JSON answers workspace-incomplete when an attestation looks for its key, and nothing is written", async () => {
-    const { claim, brief } = await aClaimAndABrief("signed-with-a-broken-signer-file");
+    const { claim } = await aClaim("signed-with-a-broken-signer-file");
     const signerFile = join(workspace, ".musai", "local", "signer.json");
     await writeFile(signerFile, "not json");
     await chmod(signerFile, 0o600);
@@ -223,7 +234,7 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
       const before = await tip();
 
       const refusal = refusalOf(
-        await callOverTheWire("ruling_make", { claim, verdict: "holds", reason: "a ruling to sign", brief }),
+        await callOverTheWire("ruling_make", { claim, verdict: "holds", reason: "a ruling to sign" }),
       );
 
       expect(refusal.reason).toBe("workspace-incomplete");
@@ -239,7 +250,11 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
     const undeclared = "definitely-not-a-real-binary-musai-test";
     const trust = { gitDir: join(workspace, ".musai") };
     const { stdout: configured } = await execa("git", ["--git-dir", trust.gitDir, "show", "main:config.json"]);
-    await writeTrustFile(trust, "config.json", JSON.stringify({ slots: { [PACK_IRREVERSIBLE_SLOT_ID]: true } }));
+    await writeTrustFile(
+      trust,
+      "config.json",
+      JSON.stringify({ slots: { [MUSAI_CORE.slots.packIrreversible]: true } }),
+    );
     try {
       const before = await tip();
 
@@ -283,17 +298,6 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
     expect(refusal.about).toEqual(["stamper/answers-as-read@1"]);
   });
 
-  test("a kernel refusal on the elicitation-shaped gate_answer answers as a tool result, naming the record, and nothing is elicited or written", async () => {
-    const absent = `sha256:${"0".repeat(64)}`;
-    const before = await tip();
-
-    const refusal = refusalOf(await callOverTheWire("gate_answer", { pending: absent, brief: absent }));
-
-    expect(refusal.reason).toBe("no-such-record");
-    expect(refusal.about).toContain(absent);
-    expect(await tip()).toBe(before);
-  });
-
   test("a throw no reason names reaches the client as a JSON-RPC error, not a result", async () => {
     const keyList = REGISTRY.get("key.list@1")!;
     const faulty: OperationDescriptor = {
@@ -305,32 +309,6 @@ describe("a refused tool call answers as a tool result carrying its reason, abou
     const registry = new Map(REGISTRY).set("key.list@1", faulty);
 
     await expect(callOverTheWire("key_list", {}, registry)).rejects.toThrow(/a defect no reason names/);
-  });
-
-  test("a refusal of the session's own list-change check is a JSON-RPC error, never the call's result", async () => {
-    // History rewritten under a folded index refuses the open the check makes before the call.
-    await aClaimAndABrief("a-commit-the-session-read-up-to");
-    const gitDir = join(workspace, ".musai");
-    const ref = `refs/heads/scope/${scope}`;
-    const readUpTo = (await tip())!;
-    const server = createMcpServer(MUSAI_MCP, context, { lab: true });
-    const client = new Client({ name: "refusal-result-client", version: "1.0.0" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      expectNoRefusal((await client.callTool({ name: "key_list", arguments: {} })) as CallToolResult);
-
-      await execa("git", ["--git-dir", gitDir, "update-ref", ref, `${readUpTo}^`]);
-
-      const attempt = client.callTool({ name: "key_list", arguments: {} });
-      await expect(attempt).rejects.toThrow(/does not descend from the folded commit/);
-      await expect(attempt).rejects.toHaveProperty("code", -32603);
-    } finally {
-      await execa("git", ["--git-dir", gitDir, "update-ref", ref, readUpTo]);
-      await client.close();
-      await server.close();
-    }
   });
 });
 

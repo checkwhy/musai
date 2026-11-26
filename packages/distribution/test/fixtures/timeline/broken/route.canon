@@ -1,0 +1,15 @@
+law roads: travel in
+  Askel -- Brennock 8h
+  Brennock -- Cair Dun 1d
+  Cair Dun -- Doveport 6h
+
+moment sets-out   on 1721-03-02T06:00
+moment brennock   after sets-out   gap 9h..12h
+moment cair-dun   on 1721-03-03T09:00   after brennock
+moment doveport   after cair-dun   gap 3d
+moment harbour    on 1721-03-05   after doveport
+
+@sets-out  oda.in = Askel
+@brennock  oda.in = Brennock
+@cair-dun  oda.in = Cair Dun
+@doveport  oda.in = Doveport

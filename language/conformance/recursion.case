@@ -1,0 +1,65 @@
+=== case negation-through-recursion-has-the-well-founded-meaning
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate edge(a: item, b: item) ; many
+derive reach(a: item, b: item) when edge(a, b)
+derive reach(a: item, b: item) when edge(a, ?m) and reach(?m, b)
+derive win(x: item) when some y in item: edge(x, y) and not win(y)
+--- document a.stave
+uses t@1
+in workspace(w)
+  edge(a, b)
+  edge(b, a)
+  edge(b, c)
+  edge(c, d)
+--- expect
+win(d) is fails
+win(c) is holds
+win(a) is open because cycle
+win(b) is open because cycle
+reach(a, d) is holds
+reach(a, a) is holds
+reach(d, a) is fails
+
+=== case a-cycle-broken-by-a-losing-move-is-decided
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate edge(a: item, b: item) ; many
+derive win(x: item) when some y in item: edge(x, y) and not win(y)
+--- document a.stave
+uses t@1
+in workspace(w)
+  edge(a, b)
+  edge(b, a)
+  edge(b, c)
+--- expect
+win(c) is fails
+win(b) is holds
+win(a) is fails
+
+=== case musai-status-is-the-grounded-labelling
+--- document a.stave
+uses musai.kernel@1
+in workspace(w)
+  claim(c)
+  supports(r, c)
+  attacks(p, c)
+  evidence-kind(r) = receipt
+  evidence-kind(c) = receipt
+  evidence-kind(p) = person-judgment
+  claim(d)
+  attacks(a1, d)
+  attacks(a2, d)
+  evidence-kind(a1) = person-judgment
+  evidence-kind(a2) = person-judgment
+  challenges(a1, a2)
+  challenges(a2, a1)
+--- expect
+status(c) is holds
+accepted(p) is holds
+status(d) is open
+accepted(a1) is open because cycle

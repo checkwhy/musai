@@ -1,5 +1,6 @@
 {
   "name": "@musai/mcp",
+  "description": "The MCP server, projected from any distribution's operations.",
   "private": true,
   "type": "module",
   "version": "0.0.0",

@@ -1,0 +1,383 @@
+{
+  "steps": [
+    {
+      "id": "init-keeper",
+      "args": ["init", "$WORKSPACE"],
+      "key": "keeper"
+    },
+    {
+      "id": "build-keeper",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "signers-keeper",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "roles-keeper",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-keeper",
+        "workspace": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "init-ana",
+      "args": ["init", "$WORKSPACE-ana", "--workspace", "$WORKSPACE-ana"],
+      "key": "ana"
+    },
+    {
+      "id": "build-ana",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "signers-ana",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-ana"
+      }
+    },
+    {
+      "id": "roles-ana",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-ana",
+        "workspace": "$WORKSPACE-ana"
+      }
+    },
+    {
+      "id": "init-ben",
+      "args": ["init", "$WORKSPACE-ben", "--workspace", "$WORKSPACE-ben"],
+      "key": "ben"
+    },
+    {
+      "id": "build-ben",
+      "args": [
+        "lab",
+        "module",
+        "build",
+        "$REPO/packages/world-module",
+        "--source-git-dir",
+        "$REPO/.git",
+        "--workspace",
+        "$WORKSPACE-ben"
+      ]
+    },
+    {
+      "id": "signers-ben",
+      "trust": {
+        "file": "allowed-signers",
+        "from": "$SCENARIO/trust/allowed-signers",
+        "workspace": "$WORKSPACE-ben"
+      }
+    },
+    {
+      "id": "roles-ben",
+      "trust": {
+        "file": "roles",
+        "from": "$SCENARIO/trust/roles-ben",
+        "workspace": "$WORKSPACE-ben"
+      }
+    },
+    {
+      "id": "day-one",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-1"]
+    },
+    {
+      "id": "day-two",
+      "args": ["musai.world", "moment", "--world", "harbour", "--name", "day-2", "--after", "day-1"]
+    },
+    {
+      "id": "berth-north",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "north",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "hair-red",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "red",
+        "--at",
+        "day-1"
+      ]
+    },
+    {
+      "id": "land-quay",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "harbour",
+        "--name",
+        "the-quay",
+        "--at",
+        "day-2",
+        "--order",
+        "1/1",
+        "--reads",
+        "ferry",
+        "--states",
+        "{\"sentence\": \"The ferry lay at the north berth.\", \"subject\": \"ferry\", \"predicate\": \"berth\", \"value\": \"north\"}"
+      ]
+    },
+    {
+      "id": "ana-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-ana"]
+    },
+    {
+      "id": "ben-fetches",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE/.musai", "--workspace", "$WORKSPACE-ben"]
+    },
+    {
+      "id": "ana-forks",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "ana-storm",
+        "--base",
+        "harbour",
+        "--question",
+        "the storm moves the ferry south",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-berth",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ana-storm",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "south",
+        "--at",
+        "day-1",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-into-canon",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "harbour",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "green",
+        "--at",
+        "day-1",
+        "--correct",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "ana-merges",
+      "args": [
+        "musai.world",
+        "merge",
+        "--world",
+        "harbour",
+        "--branch",
+        "ana-storm",
+        "--over",
+        "the prose follows later",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ],
+      "exit": 5
+    },
+    {
+      "id": "ben-forks",
+      "args": [
+        "musai.world",
+        "fork",
+        "--world",
+        "ben-dye",
+        "--base",
+        "harbour",
+        "--question",
+        "mara dyes her hair black",
+        "--workspace",
+        "$WORKSPACE-ben"
+      ]
+    },
+    {
+      "id": "ben-hair",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ben-dye",
+        "--subject",
+        "mara",
+        "--predicate",
+        "hair",
+        "--value",
+        "black",
+        "--at",
+        "day-1",
+        "--workspace",
+        "$WORKSPACE-ben"
+      ]
+    },
+    {
+      "id": "ben-berth",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "ben-dye",
+        "--subject",
+        "ferry",
+        "--predicate",
+        "berth",
+        "--value",
+        "west",
+        "--at",
+        "day-1",
+        "--workspace",
+        "$WORKSPACE-ben"
+      ]
+    },
+    {
+      "id": "keeper-fetches-ana",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ana/.musai"]
+    },
+    {
+      "id": "keeper-fetches-ben",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ben/.musai"]
+    },
+    {
+      "id": "canon-hair",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-2"]
+    },
+    {
+      "id": "review-ana",
+      "args": ["musai.world", "review", "--world", "ana-storm"]
+    },
+    {
+      "id": "merge-ana-refused",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "ana-storm"],
+      "exit": 2
+    },
+    {
+      "id": "ana-check",
+      "args": ["musai.world", "check", "--world", "ana-storm", "--scene", "the-quay", "--workspace", "$WORKSPACE-ana"]
+    },
+    {
+      "id": "ana-relands",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "ana-storm",
+        "--name",
+        "the-quay",
+        "--at",
+        "day-2",
+        "--order",
+        "1/1",
+        "--reads",
+        "ferry",
+        "--states",
+        "{\"sentence\": \"The ferry lay at the south berth, storm-bitten.\", \"subject\": \"ferry\", \"predicate\": \"berth\", \"value\": \"south\"}",
+        "--workspace",
+        "$WORKSPACE-ana"
+      ]
+    },
+    {
+      "id": "keeper-fetches-ana-again",
+      "args": ["lab", "remote", "fetch", "$WORKSPACE-ana/.musai"]
+    },
+    {
+      "id": "review-ana-clean",
+      "args": ["musai.world", "review", "--world", "ana-storm"]
+    },
+    {
+      "id": "merge-ana",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "ana-storm"]
+    },
+    {
+      "id": "review-ben",
+      "args": ["musai.world", "review", "--world", "ben-dye"]
+    },
+    {
+      "id": "merge-ben-refused",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "ben-dye"],
+      "exit": 2
+    },
+    {
+      "id": "merge-ben-loose",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "ben-dye", "--keep", "mara"],
+      "exit": 2
+    },
+    {
+      "id": "review-ben-yielding",
+      "args": ["musai.world", "review", "--world", "ben-dye", "--yield", "ferry/berth"]
+    },
+    {
+      "id": "merge-ben",
+      "args": ["musai.world", "merge", "--world", "harbour", "--branch", "ben-dye", "--yield", "ferry/berth"]
+    },
+    {
+      "id": "canon-merged",
+      "args": ["musai.world", "at", "--world", "harbour", "--at", "day-2"]
+    },
+    {
+      "id": "stale-merged",
+      "args": ["musai.world", "stale", "--world", "harbour", "--contradicted"]
+    },
+    {
+      "id": "branches",
+      "args": ["musai.world", "branches"]
+    }
+  ],
+  "replay": ["canon-merged", "stale-merged", "branches"],
+  "holds": []
+}

@@ -1,35 +1,28 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runRestartLoop } from "@musai/evaluate";
+import { runRestartLoop } from "@musai/api-core";
 import { IndexDb } from "@musai/fold";
 import type { RuleInput, RuleOutput } from "@musai/modules";
 import {
-  CURRENT_SCHEMA_VERSIONS,
   LAYER_ORDER,
   LayerRefusedError,
-  type PresetDeclaration,
-  recordId,
   resolveSlot,
   type SlotDeclaration,
   type SlotLayers,
-  SlotRefusedError,
   type SlotRegistry,
-  validatePresetAssignments,
-  validateRecord,
-  versionString,
 } from "@musai/records";
 import { bindDeclaredNames, containerPolicyFromSlot, layerDeclarationsFromConfig } from "@musai/run";
 import type { GitContext } from "@musai/store";
 import { initWorkspace, Store } from "@musai/store";
-import { fixedClock, invokerFromRule } from "@musai/test-support";
+import { FIXTURE_CORE, fixedClock, fixtureCoreRegistry, invokerFromRule } from "@musai/test-support";
 import { describe, expect, it } from "vitest";
 
 function registryOf(...declarations: readonly SlotDeclaration[]): SlotRegistry {
   return new Map(declarations.map((declaration) => [declaration.id, declaration]));
 }
 
-function boundedCount(id: string, layers: readonly ("project" | "preset" | "booking")[]): SlotDeclaration {
+function boundedCount(id: string, layers: readonly "project"[] = ["project"]): SlotDeclaration {
   return {
     id,
     schema: { type: "integer", minimum: 0, maximum: 10 },
@@ -41,26 +34,26 @@ function boundedCount(id: string, layers: readonly ("project" | "preset" | "book
 }
 
 describe("layer resolution order", () => {
-  it("is the four-member tuple: pack defaults, project, preset, booking", () => {
-    expect(LAYER_ORDER).toEqual(["pack-defaults", "project", "preset", "booking"]);
+  it("is the pack's default, then the project", () => {
+    expect(LAYER_ORDER).toEqual(["pack-defaults", "project"]);
   });
 });
 
 describe("a value at a slot's own schema bound", () => {
   it("is accepted and one step outside is refused naming the slot, the layer and the bound", () => {
-    const registry = registryOf(boundedCount("example/count", ["project", "preset", "booking"]));
-    const atBound = resolveSlot("example/count", registry, { booking: { "example/count": 10 } });
+    const registry = registryOf(boundedCount("example/count"));
+    const atBound = resolveSlot("example/count", registry, { project: { "example/count": 10 } });
     expect(atBound.value).toBe(10);
 
-    expect(() => resolveSlot("example/count", registry, { booking: { "example/count": 11 } })).toThrow(
+    expect(() => resolveSlot("example/count", registry, { project: { "example/count": 11 } })).toThrow(
       LayerRefusedError,
     );
     try {
-      resolveSlot("example/count", registry, { booking: { "example/count": 11 } });
+      resolveSlot("example/count", registry, { project: { "example/count": 11 } });
       expect.unreachable();
     } catch (error) {
       expect((error as Error).message).toMatch(/example\/count/);
-      expect((error as Error).message).toMatch(/booking/);
+      expect((error as Error).message).toMatch(/project/);
       expect((error as Error).message).toMatch(/10/);
     }
   });
@@ -75,7 +68,7 @@ describe("two slot ids differing by one character", () => {
         hasDefault: true,
         default: 1,
         documentation: "d",
-        layers: ["booking"],
+        layers: ["project"],
       },
       {
         id: "example/limits",
@@ -83,10 +76,10 @@ describe("two slot ids differing by one character", () => {
         hasDefault: true,
         default: 2,
         documentation: "d",
-        layers: ["booking"],
+        layers: ["project"],
       },
     );
-    const layers: SlotLayers = { booking: { "example/limit": 5, "example/limits": 9 } };
+    const layers: SlotLayers = { project: { "example/limit": 5, "example/limits": 9 } };
     expect(resolveSlot("example/limit", registry, layers).value).toBe(5);
     expect(resolveSlot("example/limits", registry, layers).value).toBe(9);
   });
@@ -94,7 +87,7 @@ describe("two slot ids differing by one character", () => {
 
 describe("a slot with no assignment anywhere", () => {
   it("resolves to its declared default", () => {
-    const registry = registryOf(boundedCount("example/count", ["project"]));
+    const registry = registryOf(boundedCount("example/count"));
     const resolution = resolveSlot("example/count", registry, {});
     expect(resolution.value).toBe(0);
     expect(resolution.layer).toBe("pack-defaults");
@@ -114,59 +107,20 @@ describe("a slot with no assignment anywhere", () => {
   });
 });
 
-describe("the last permitted layer to assign a slot", () => {
-  it("wins, in the order the tuple declares", () => {
-    const registry = registryOf(boundedCount("example/count", ["project", "preset", "booking"]));
-    const projectOnly = resolveSlot("example/count", registry, { project: { "example/count": 3 } });
-    expect(projectOnly).toMatchObject({ value: 3, layer: "project" });
-
-    const projectAndPreset = resolveSlot("example/count", registry, {
-      project: { "example/count": 3 },
-      preset: { "example/count": 7 },
+describe("the project's assignment of a slot", () => {
+  it("wins over the pack's default", () => {
+    const registry = registryOf(boundedCount("example/count"));
+    expect(resolveSlot("example/count", registry, { project: { "example/count": 3 } })).toMatchObject({
+      value: 3,
+      layer: "project",
     });
-    expect(projectAndPreset).toMatchObject({ value: 7, layer: "preset" });
-
-    const allThree = resolveSlot("example/count", registry, {
-      project: { "example/count": 3 },
-      preset: { "example/count": 7 },
-      booking: { "example/count": 9 },
-    });
-    expect(allThree).toMatchObject({ value: 9, layer: "booking" });
   });
-});
 
-describe("a preset or a booking assigning a project-only slot", () => {
-  it("is refused naming the slot and the layer, whichever of the two tries", () => {
-    const registry = registryOf({
-      id: "example/project-only",
-      schema: { type: "string" },
-      hasDefault: true,
-      default: "off",
-      documentation: "d",
-      layers: ["project"],
-    });
-
-    expect(() => resolveSlot("example/project-only", registry, { preset: { "example/project-only": "on" } })).toThrow(
-      LayerRefusedError,
+  it("is refused naming the slot and the layer where the slot lets no layer assign it", () => {
+    const registry = registryOf(boundedCount("example/fixed", []));
+    expect(() => resolveSlot("example/fixed", registry, { project: { "example/fixed": 3 } })).toThrow(
+      /example\/fixed[\s\S]*project|project[\s\S]*example\/fixed/,
     );
-    try {
-      resolveSlot("example/project-only", registry, { preset: { "example/project-only": "on" } });
-      expect.unreachable();
-    } catch (error) {
-      expect((error as Error).message).toMatch(/example\/project-only/);
-      expect((error as Error).message).toMatch(/preset/);
-    }
-
-    expect(() => resolveSlot("example/project-only", registry, { booking: { "example/project-only": "on" } })).toThrow(
-      LayerRefusedError,
-    );
-    try {
-      resolveSlot("example/project-only", registry, { booking: { "example/project-only": "on" } });
-      expect.unreachable();
-    } catch (error) {
-      expect((error as Error).message).toMatch(/example\/project-only/);
-      expect((error as Error).message).toMatch(/booking/);
-    }
   });
 });
 
@@ -178,16 +132,16 @@ describe("a value in the wrong number form", () => {
       hasDefault: false,
       default: undefined,
       documentation: "an exact count, carried as digits in a string so no digit is lost past the safe integer range",
-      layers: ["booking"],
+      layers: ["project"],
     });
 
     const huge = "9007199254740993"; // one past Number.MAX_SAFE_INTEGER
-    const resolution = resolveSlot("example/exact-count", registry, { booking: { "example/exact-count": huge } });
+    const resolution = resolveSlot("example/exact-count", registry, { project: { "example/exact-count": huge } });
     expect(resolution.value).toBe(huge);
 
     expect(() =>
       // biome-ignore lint/correctness/noPrecisionLoss: the test's subject is a value a double cannot hold
-      resolveSlot("example/exact-count", registry, { booking: { "example/exact-count": 9007199254740993 } }),
+      resolveSlot("example/exact-count", registry, { project: { "example/exact-count": 9007199254740993 } }),
     ).toThrow(LayerRefusedError);
   });
 });
@@ -197,19 +151,11 @@ const FIXED_NOW = fixedClock("2026-08-30T00:00:00.000Z");
 
 describe("the isolation-policy slot, consulted by the runner", () => {
   it("changes containerPolicyFromSlot's answer and nothing else, one value at a time", () => {
-    const refusing = registryOf({
-      id: "musai.core/isolation-policy",
-      schema: { type: "string", enum: ["refuse", "ask", "degrade"] },
-      hasDefault: true,
-      default: "refuse",
-      documentation: "d",
-      layers: ["project", "preset", "booking"],
-    });
+    const refusing = fixtureCoreRegistry();
+    const slot = FIXTURE_CORE.slots.isolationPolicy;
     expect(containerPolicyFromSlot(refusing, {})).toBe("refuse");
-    expect(containerPolicyFromSlot(refusing, { booking: { "musai.core/isolation-policy": "degrade" } })).toBe(
-      "degrade",
-    );
-    expect(containerPolicyFromSlot(refusing, { booking: { "musai.core/isolation-policy": "ask" } })).toBe("refuse");
+    expect(containerPolicyFromSlot(refusing, { project: { [slot]: "degrade" } })).toBe("degrade");
+    expect(containerPolicyFromSlot(refusing, { project: { [slot]: "ask" } })).toBe("refuse");
     expect(containerPolicyFromSlot(undefined, undefined)).toBe("refuse");
   });
 });
@@ -239,24 +185,7 @@ describe("the restart loop's satisfaction and concurrency, consulted from the re
   it("changes with the resolution-age slot's own value and nothing else", async () => {
     const repo = await scratchRepo("restart-age");
     try {
-      const registry = registryOf(
-        {
-          id: "musai.core/resolution-age",
-          schema: { type: "integer", minimum: 0 },
-          hasDefault: true,
-          default: 0,
-          documentation: "d",
-          layers: ["project", "preset", "booking"],
-        },
-        {
-          id: "musai.core/need-concurrency",
-          schema: { type: "integer", minimum: 1 },
-          hasDefault: true,
-          default: 1,
-          documentation: "d",
-          layers: ["project", "preset", "booking"],
-        },
-      );
+      const registry = fixtureCoreRegistry();
       const input: RuleInput = { claimId: "claim-age", conditions: {}, evidence: [] };
       const fresh = await runRestartLoop({
         invoker: invokerFromRule(holdsImmediately),
@@ -274,7 +203,7 @@ describe("the restart loop's satisfaction and concurrency, consulted from the re
         store: repo.store,
         index: repo.index,
         slotRegistry: registry,
-        slotLayers: { project: { "musai.core/resolution-age": 999999 } },
+        slotLayers: { project: { [FIXTURE_CORE.slots.resolutionAge]: 999999 } },
         now: FIXED_NOW,
       });
       expect(withAge.verdict).toEqual(HOLDS_WITH_NO_EVIDENCE);
@@ -305,86 +234,5 @@ describe("declared environment names, as slots of a binding type", () => {
     const logLevel = resolved.find((entry) => entry.name === "LOG_LEVEL");
     expect(apiToken).toMatchObject({ secret: true, value: "token-value" });
     expect(logLevel).toMatchObject({ secret: false, value: "debug" });
-  });
-});
-
-describe("a case record's own preset and overrides", () => {
-  it("records both verbatim; a case with no override records an empty override object; a case naming no preset is refused", () => {
-    const withPresetAndOverride = validateRecord({
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "example-case",
-      claims: [],
-      preset: {
-        module: "musai.core",
-        contribution: "musai.core/ci",
-        moduleRecord: recordId({ marker: "core-module" }),
-      },
-      projectCommit: "a".repeat(40),
-      overrides: { "musai.core/isolation-policy": "degrade" },
-      evaluatorVersion: versionString("1"),
-    });
-    expect(withPresetAndOverride.ok).toBe(true);
-    if (withPresetAndOverride.ok && withPresetAndOverride.record.kind === "case") {
-      expect(withPresetAndOverride.record.preset.contribution).toBe("musai.core/ci");
-      expect(withPresetAndOverride.record.overrides).toEqual({ "musai.core/isolation-policy": "degrade" });
-    }
-
-    const withNoOverride = validateRecord({
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "no-override-case",
-      claims: [],
-      preset: {
-        module: "musai.core",
-        contribution: "musai.core/ci",
-        moduleRecord: recordId({ marker: "core-module" }),
-      },
-      projectCommit: "a".repeat(40),
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    });
-    expect(withNoOverride.ok).toBe(true);
-    if (withNoOverride.ok && withNoOverride.record.kind === "case") {
-      expect(withNoOverride.record.overrides).toEqual({});
-    }
-
-    const withNoPreset = validateRecord({
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: "no-preset-case",
-      claims: [],
-      projectCommit: "a".repeat(40),
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    });
-    expect(withNoPreset.ok).toBe(false);
-  });
-});
-
-describe("revalidation when the installed module set no longer admits a shipped preset's value", () => {
-  it("refuses, naming both the preset and the slot", () => {
-    const narrowedRegistry = registryOf({
-      id: "musai.core/isolation-policy",
-      schema: { type: "string", enum: ["refuse"] },
-      hasDefault: true,
-      default: "refuse",
-      documentation: "d",
-      layers: ["project", "preset", "booking"],
-    });
-    const preset: PresetDeclaration = {
-      id: "musai.core/interactive",
-      assignments: { "musai.core/isolation-policy": "ask" },
-      documentation: "d",
-    };
-    expect(() => validatePresetAssignments(preset, narrowedRegistry)).toThrow(SlotRefusedError);
-    expect(() => validatePresetAssignments(preset, narrowedRegistry)).toThrow(/musai\.core\/interactive/);
-    expect(() => validatePresetAssignments(preset, narrowedRegistry)).toThrow(/musai\.core\/isolation-policy/);
   });
 });

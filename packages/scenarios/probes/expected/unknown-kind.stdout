@@ -1,0 +1,1 @@
+{"about":["docker:redis"],"code":"invocation","detail":"refusing the input docker:redis: docker is no input kind; an input is one of http:, image:, lockfile:, pypi:, ref:, subtree:","reason":"invalid-input"}

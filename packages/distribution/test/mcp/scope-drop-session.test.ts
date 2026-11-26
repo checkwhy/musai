@@ -6,10 +6,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OperationContext, openWorkspace, runHandler } from "@musai/api-core";
 import { createMcpServer } from "@musai/mcp";
-import { CURRENT_SCHEMA_VERSIONS, slotFor, TRIPLE_DECLARATION } from "@musai/records";
+import { CURRENT_SCHEMA_VERSIONS, slotFor } from "@musai/records";
 import { initWorkspace, LOCAL_DIR, MUSAI_DIR } from "@musai/store";
-import { fixedClock } from "@musai/test-support";
+import { fixedClock, toolRefusal } from "@musai/test-support";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { MUSAI_CORE, TRIPLE_DECLARATION } from "../../src/core.js";
 import { REGISTRY } from "../../src/index.js";
 import { MUSAI_MCP } from "../../src/mcp/extension.js";
 
@@ -39,7 +40,15 @@ let owner: OperationContext;
 beforeEach(async () => {
   workspace = await mkdtemp(join(tmpdir(), "musai-mcp-scope-drop-"));
   await initWorkspace(workspace, { now });
-  owner = { workspace, scope: "default", now, via: "tty", principalName: "a-person", mode: "perform" };
+  owner = {
+    core: MUSAI_CORE,
+    workspace,
+    scope: "default",
+    now,
+    via: "tty",
+    principalName: "a-person",
+    mode: "perform",
+  };
   using opened = await openWorkspace(owner);
   await opened.put([{ kind: "claim", value: claimDraft("held") }]);
 });
@@ -70,12 +79,13 @@ async function callLogResponses(): Promise<Array<{ ok: boolean; error?: { code: 
 function refusalOf(result: CallToolResult): { reason: string; about: string[]; detail: string } {
   expect(result.isError).toBe(true);
   const [item] = result.content;
-  return JSON.parse((item as { text: string }).text);
+  const { reason, about, detail } = toolRefusal((item as { text: string }).text);
+  return { reason, about: [...about], detail };
 }
 
 test("a session on a scope dropped under it answers a refusal naming the drop until the scope is made again", async () => {
   const tip = await fork();
-  const server = createMcpServer(MUSAI_MCP, { workspace, scope: SANDBOX, now }, { lab: true });
+  const server = createMcpServer(MUSAI_MCP, { core: MUSAI_CORE, workspace, scope: SANDBOX, now }, { lab: true });
   const client = new Client({ name: "scope-drop-client", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -95,12 +105,10 @@ test("a session on a scope dropped under it answers a refusal naming the drop un
       () => client.listTools(),
       () => client.listResources(),
       () => client.listResourceTemplates(),
-      () => client.listPrompts(),
-      () => client.readResource({ uri: "case://anything" }),
-      () => client.getPrompt({ name: "anything" }),
+      () => client.readResource({ uri: "claim://anything" }),
     ]) {
       await expect(read()).rejects.toMatchObject({
-        data: { reason: "workspace-incomplete", about: [SANDBOX] },
+        message: expect.stringContaining(`(refused as workspace-incomplete; it names ${SANDBOX})`),
       });
     }
     await expect(access(join(workspace, ".musai", "local", "scopes", SANDBOX))).rejects.toThrow();
@@ -117,20 +125,20 @@ test("a session on a scope dropped under it answers a refusal naming the drop un
   }
 });
 
-test("a session that has only listed prompts is refused as dropped once the scope is", async () => {
+test("a session that has only listed resources is refused as dropped once the scope is", async () => {
   const tip = await fork();
-  const server = createMcpServer(MUSAI_MCP, { workspace, scope: SANDBOX, now }, { lab: true });
+  const server = createMcpServer(MUSAI_MCP, { core: MUSAI_CORE, workspace, scope: SANDBOX, now }, { lab: true });
   const client = new Client({ name: "scope-drop-lister", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.listPrompts();
+    await client.listResources();
 
     await drop(tip);
 
-    await expect(client.listPrompts()).rejects.toMatchObject({
-      data: { reason: "workspace-incomplete", about: [SANDBOX] },
+    await expect(client.listResources()).rejects.toMatchObject({
+      message: expect.stringContaining(`(refused as workspace-incomplete; it names ${SANDBOX})`),
     });
     await expect(access(join(workspace, ".musai", "local", "scopes", SANDBOX))).rejects.toThrow();
   } finally {
@@ -140,7 +148,7 @@ test("a session that has only listed prompts is refused as dropped once the scop
 });
 
 test("a session on a scope that holds no ref yet is not refused as dropped", async () => {
-  const server = createMcpServer(MUSAI_MCP, { workspace, scope: SANDBOX, now }, { lab: true });
+  const server = createMcpServer(MUSAI_MCP, { core: MUSAI_CORE, workspace, scope: SANDBOX, now }, { lab: true });
   const client = new Client({ name: "scope-new-client", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -158,18 +166,18 @@ test("a session on a scope that holds no ref yet is not refused as dropped", asy
 
 test("a workspace made again before the session's first log entry still gets a fresh session state", async () => {
   await fork();
-  const server = createMcpServer(MUSAI_MCP, { workspace, scope: SANDBOX, now }, { lab: true });
+  const server = createMcpServer(MUSAI_MCP, { core: MUSAI_CORE, workspace, scope: SANDBOX, now }, { lab: true });
   const client = new Client({ name: "scope-drop-remade", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.listPrompts();
+    await client.listResources();
 
     await rm(join(workspace, MUSAI_DIR), { recursive: true, force: true });
     await initWorkspace(workspace, { now });
 
-    await expect(client.listPrompts()).resolves.toEqual({ prompts: [] });
+    await expect(client.listResources()).resolves.toEqual({ resources: [] });
   } finally {
     await client.close();
     await server.close();

@@ -1,0 +1,141 @@
+{
+  "steps": [
+    {
+      "id": "project",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/trees/1",
+        "message": "twelve locale files"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "pack",
+      "args": ["lab", "module", "build", "$SCENARIO/modules/strings", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "apply",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"]
+    },
+    {
+      "id": "check",
+      "args": ["lab", "template", "check", "fixture-strings/locales"]
+    },
+    {
+      "id": "coverage",
+      "args": ["lab", "template", "coverage", "fixture-strings/locales"]
+    },
+    {
+      "id": "why-fr",
+      "args": ["why", "${apply.minted.5.slot}", "--full"]
+    },
+    {
+      "id": "edit-fr",
+      "edit": {
+        "path": "$WORKSPACE/strings/fr.json",
+        "json": {
+          "farewell": "adieu",
+          "greeting": "bonsoir"
+        }
+      }
+    },
+    {
+      "id": "coverage-edited",
+      "args": ["lab", "template", "coverage", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:01.000Z"
+    },
+    {
+      "id": "remove-sv",
+      "edit": {
+        "path": "$WORKSPACE/strings/sv.json",
+        "remove": true
+      }
+    },
+    {
+      "id": "apply-removed",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:02.000Z"
+    },
+    {
+      "id": "add-fi",
+      "edit": {
+        "path": "$WORKSPACE/strings/fi.json",
+        "json": {
+          "greeting": "hei"
+        }
+      }
+    },
+    {
+      "id": "apply-added",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:03.000Z"
+    },
+    {
+      "id": "check-added",
+      "args": ["lab", "template", "check", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:03.000Z"
+    },
+    {
+      "id": "coverage-added",
+      "args": ["lab", "template", "coverage", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:03.000Z"
+    },
+    {
+      "id": "restore-sv",
+      "edit": {
+        "path": "$WORKSPACE/strings/sv.json",
+        "json": {
+          "farewell": "hej d\u00e5",
+          "greeting": "hej"
+        }
+      }
+    },
+    {
+      "id": "apply-returned",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "apply-again",
+      "args": ["lab", "template", "apply", "fixture-strings/locales"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "apply-collides",
+      "args": ["lab", "template", "apply", "fixture-strings/collides"],
+      "exit": 2,
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "apply-source",
+      "args": ["lab", "template", "apply", "fixture-strings/source"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "check-source",
+      "args": ["lab", "template", "check", "fixture-strings/source"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "apply-reviewed",
+      "args": ["lab", "template", "apply", "fixture-strings/reviewed"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "coverage-reviewed",
+      "args": ["lab", "template", "coverage", "fixture-strings/reviewed"],
+      "now": "2026-01-01T00:00:04.000Z"
+    },
+    {
+      "id": "log",
+      "args": ["lab", "log"],
+      "now": "2026-01-01T00:00:04.000Z"
+    }
+  ],
+  "replay": ["apply-again", "coverage-reviewed", "log"],
+  "holds": ["why-fr"],
+  "unrecorded": []
+}

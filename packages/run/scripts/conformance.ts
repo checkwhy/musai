@@ -5,20 +5,16 @@ import {
   CURRENT_SCHEMA_VERSIONS,
   type IsolationLevel,
   type PerformedRunRecord,
+  RECIPE_ENVIRONMENT_RULE,
   type ResourceDescriptor,
   type RunRecipe,
+  TREE_SUBSTRATE_URI,
   timestamp,
 } from "@musai/records";
-import {
-  CONTAINER_IMAGE_MEDIA_TYPE,
-  engineLineOfRun,
-  isContainerImageSubstrate,
-  RECIPE_CHECKOUT_PLACEHOLDER,
-} from "../src/container.js";
+import { CONTAINER_IMAGE_MEDIA_TYPE, isContainerImageSubstrate } from "../src/container.js";
 import { RUNNER_PERFORMER } from "../src/performer.js";
 import { printable } from "../src/printable.js";
 import { commandLine } from "../src/shell.js";
-import { TREE_SUBSTRATE_URI } from "../src/substrate.js";
 
 export const CONFORMANCE_DIR = fileURLToPath(new URL("../../../conformance", import.meta.url));
 
@@ -80,7 +76,7 @@ function recipe(overrides: Partial<RunRecipe>): RunRecipe {
   };
 }
 
-/** Recipes a verifier prints the engine line of, beside the line the kernel's runner builds. */
+/** Recipes a verifier prints the command line of as the kernel does. */
 export const RECIPE_CASES: readonly {
   readonly name: string;
   readonly recipe: RunRecipe;
@@ -112,10 +108,6 @@ export const RECIPE_CASES: readonly {
   {
     name: "an absolute working directory and no checkout",
     recipe: recipe({ workingDirectory: "/srv/app", substrates: [image("example/image")] }),
-  },
-  {
-    name: "a command whose own arguments follow -v and spell both placeholders",
-    recipe: recipe({ command: ["grep", "-v", "$(mktemp -d)x", "-v", `${RECIPE_CHECKOUT_PLACEHOLDER}y`, "."] }),
   },
   {
     name: "literal names integer-like and beyond the BMP, in UTF-16 order",
@@ -151,20 +143,13 @@ export const RECIPE_CASES: readonly {
   },
 ];
 
-/** Each receipt with its command as a POSIX shell line, and the engine line its run took as
- * arguments and as a shell line, or `null` where it ran outside a container. */
+/** Each receipt with its command as a POSIX shell line. */
 export function recipesTable(): string {
-  const cases = RECIPE_CASES.map(({ name, recipe, held }) => {
-    const record = receiptOf(recipe, held);
-    const engine = engineLineOfRun(record);
-    return {
-      name,
-      record,
-      shell: commandLine(recipe.command),
-      engine: engine?.argv ?? null,
-      engineShell: engine?.shell ?? null,
-    };
-  });
+  const cases = RECIPE_CASES.map(({ name, recipe, held }) => ({
+    name,
+    record: receiptOf(recipe, held),
+    shell: commandLine(recipe.command),
+  }));
   return `${asciiJson({ cases })}\n`;
 }
 
@@ -203,8 +188,14 @@ export function printableTable(): string {
   return `${asciiJson({ cases: PRINTABLE_CASES.map(({ name, text }) => ({ name, text, printed: printable(text) })) })}\n`;
 }
 
+/** What a recipe may set, as the kernel holds it, for a verifier to build its own check from. */
+export function steeringTable(): string {
+  return `${JSON.stringify(RECIPE_ENVIRONMENT_RULE, null, 2)}\n`;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   writeFileSync(join(CONFORMANCE_DIR, "recipes.json"), recipesTable());
+  writeFileSync(join(CONFORMANCE_DIR, "steering.json"), steeringTable());
   writeFileSync(join(CONFORMANCE_DIR, "printable.json"), printableTable());
-  process.stdout.write(`wrote the recipe and printable cases to ${CONFORMANCE_DIR}\n`);
+  process.stdout.write(`wrote the recipe, steering and printable cases to ${CONFORMANCE_DIR}\n`);
 }

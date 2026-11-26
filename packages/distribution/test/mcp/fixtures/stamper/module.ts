@@ -108,16 +108,20 @@ export function invoke(requestBytes: Uint8Array): Uint8Array {
       request.id === ANSWERS_AS_READ_CONTRIBUTION_ID ||
       request.id === ANSWERS_IRREVERSIBLY_CONTRIBUTION_ID)
   ) {
-    return respond((request.input as { readonly answer: unknown }).answer);
+    return respond((request.input as { readonly arguments: { readonly answer: unknown } }).arguments.answer);
   }
   if (request.contribution === "operation" && request.id === ASSERTS_AND_RUNS_CONTRIBUTION_ID) {
-    const input = request.input as {
-      readonly subject: string;
-      readonly predicate: string;
-      readonly object: string;
-      readonly slot: string;
-      readonly schemaVersion: number;
-    };
+    const input = (
+      request.input as {
+        readonly arguments: {
+          readonly subject: string;
+          readonly predicate: string;
+          readonly object: string;
+          readonly slot: string;
+          readonly schemaVersion: number;
+        };
+      }
+    ).arguments;
     const claim = {
       kind: "claim",
       supersedes: [],

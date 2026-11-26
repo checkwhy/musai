@@ -1,17 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-  type RevokedRelease,
-  releaseStanding,
-  type StandingSeal,
-  sealStanding,
-  type Workspace,
-  withdrawnUnverified,
-} from "@musai/api-core";
+import type { Workspace } from "@musai/api-core";
 import { INDEX_SCHEMA_VERSION } from "@musai/fold";
 import type { CallLogRequest, CallLogResponse } from "@musai/mcp";
 import { partitionRequirementRows } from "@musai/modules";
-import { BLOBS_DIR, isKernelError, type KernelError, type RecordId, type TrustFileError } from "@musai/records";
+import { BLOBS_DIR, isKernelError, isKeyPrincipal, type KernelError, type TrustFileError } from "@musai/records";
 import {
   BINDINGS_FILE_NAME,
   BinaryNotFoundError,
@@ -41,22 +34,20 @@ import {
 import {
   CALL_LOG_DIR,
   gitCheckIgnored,
-  gitLooseObjectCount,
   initHolders,
   KeyFileError,
-  LOCAL_DIR,
-  listViewWorktrees,
-  MUSAI_DIR,
-  oneLevelRecordCount,
+  machineOfWriter,
   PACK_THRESHOLD,
+  principalOfWriter,
   readKeyFile,
+  readMachineId,
   readTrustBranch,
+  unkeyedWriter,
 } from "@musai/store";
-import { sshSigningFault, trustFileFaults } from "@musai/trust";
+import { keyPrincipalOf, sshSigningFault, trustFileFaults } from "@musai/trust";
 import { isBlobStore, readBlobDirectory } from "../blob-dir.js";
-import { forkRemedy, SHORT_ID_LENGTH, shortIdOf } from "../claim-ref.js";
+import { forkRemedy, shortIdOf } from "../claim-ref.js";
 import { markdownCommand } from "../text.js";
-import { signingKeyPrincipals, withdrawnIn } from "../withdrawn-in.js";
 
 /** One fact `doctor` checked about local state. A person pastes it into an issue, so it never
  * carries a key, a binding's value or an environment variable's value. */
@@ -95,12 +86,12 @@ async function bindingsChecks(opened: Workspace, localDir: string): Promise<Loca
   }
   return [
     { name: "bindings-file", ok: true, detail: "the bindings file is owner-only" },
-    ...(await bindingPathChecks(bindings, opened.layerDeclarations, localDir)),
+    ...(await bindingPathChecks(bindings, opened.layerDeclarations, localDir, (await opened.repository())?.top)),
   ];
 }
 
 function rootWords(root: StandingRoot): string {
-  return root.checkout === null ? "the working tree holding the workspace" : `the checkout ${root.checkout}`;
+  return root.checkout === null ? "the working tree a run here stands in" : `the checkout ${root.checkout}`;
 }
 
 /** One row per plain binding naming an absolute path, never its value; with no recipe in hand, a
@@ -109,10 +100,11 @@ async function bindingPathChecks(
   bindings: BindingsFile,
   layerDeclarations: ReadonlyMap<string, LayerDeclaration>,
   localDir: string,
+  treeRoot: string | undefined,
 ): Promise<LocalCheck[]> {
   let roots: readonly StandingRoot[];
   try {
-    roots = await standingRoots(localDir);
+    roots = await standingRoots(localDir, treeRoot);
   } catch (error) {
     // The checkouts-file row names the refusal, and no root stands to judge a binding against.
     if (error instanceof BindingError) {
@@ -213,7 +205,7 @@ async function initHolderChecks(musaiDir: string): Promise<LocalCheck[]> {
 
 /** A record at a one-level path is refused by every fold, so the scope reads as if it lacked it. */
 async function recordLayoutCheck(opened: Workspace): Promise<LocalCheck> {
-  const count = await oneLevelRecordCount(opened.ctx, opened.store.scope);
+  const count = await opened.storage.oneLevelRecordCount(opened.store.scope);
   return count > 0
     ? {
         name: "record-layout",
@@ -231,7 +223,7 @@ function forkedSlotChecks(opened: Workspace): LocalCheck[] {
   }
   return forked.map((slot) => {
     const fork = opened.index.forkAtSlot(slot);
-    const claims = opened.index.inLandingOrder(fork).map(({ id }) => shortIdOf(id));
+    const claims = fork.map(({ id }) => shortIdOf(id));
     return {
       name: "forked-slots",
       ok: false,
@@ -240,96 +232,62 @@ function forkedSlotChecks(opened: Workspace): LocalCheck[] {
   });
 }
 
-/** A forked slug answers no read by it until one successor supersedes every case live under it.
- * The row names the cases by short id alone, since the slug may be a sealed case's. */
-function forkedSlugChecks(opened: Workspace): LocalCheck[] {
-  const forked = opened.index.forkedSlugs();
-  if (forked.length === 0) {
-    return [{ name: "forked-slugs", ok: true, detail: "no slug is held by more than one live case" }];
+/** A reading no run cites says nothing of who read it, when or how, so it is never evidence. */
+function uncitedReadingChecks(opened: Workspace): LocalCheck[] {
+  const uncited = opened.index.uncitedReadings();
+  if (uncited.length === 0) {
+    return [{ name: "uncited-readings", ok: true, detail: "every reading is cited by a run" }];
   }
-  return forked.map((slug) => {
-    const cases = opened.index.inLandingOrder(opened.index.casesAtSlug(slug)).map(({ id }) => shortIdOf(id));
-    return {
-      name: "forked-slugs",
+  return [
+    {
+      name: "uncited-readings",
       ok: false,
-      detail: `live cases ${cases.join(", ")} hold one slug; ${forkRemedy("case")}`,
-    };
-  });
+      detail: `${uncited.length} reading${uncited.length === 1 ? "" : "s"} no run cites, never evidence: ${uncited.map((id) => shortIdOf(id)).join(", ")}`,
+    },
+  ];
 }
 
-/** A seal or a revocation whose signature does not verify withholds all the same, so its author
- * is told; the rows name short ids alone, so doctor stays safe to paste. */
-async function unverifiedChecks(opened: Workspace): Promise<LocalCheck[]> {
-  try {
-    return [...(await unverifiedSealChecks(opened)), ...(await unverifiedRevocationChecks(opened))];
-  } catch (error) {
-    // A machine that cannot verify says so in a row of its own, which never sets the exit.
-    if (isKernelError(error) && error.reason === "tool-unavailable") {
-      return [
-        {
-          name: "attestation-signatures",
-          ok: false,
-          detail:
-            "ssh-keygen reached no verdict on a seal's or a revocation's signature, so none is named unverified here",
-        },
-      ];
+/** One row per writer whose refs are here under a key allowed-signers lacks, or under none. */
+async function writerChecks(opened: Workspace): Promise<LocalCheck[]> {
+  const listed = new Set(opened.allowedSigners.map((signer) => keyPrincipalOf(`${signer.keyType} ${signer.key}`)));
+  const machine = await readMachineId(opened.localDir);
+  const own = machine === null ? null : unkeyedWriter(machine);
+  // A key on two machines is two writers and one principal, so a person reads it once.
+  const unlisted = new Map<string, { readonly scopes: Set<string>; readonly machines: Set<string> }>();
+  for (const { writer, scope } of await opened.storage.writers()) {
+    const principal = principalOfWriter(writer);
+    if (principal === null ? writer === own : listed.has(principal)) {
+      continue;
     }
-    throw error;
+    const held = unlisted.get(principal ?? writer) ?? { scopes: new Set<string>(), machines: new Set<string>() };
+    held.scopes.add(scope);
+    held.machines.add(machineOfWriter(writer) ?? writer);
+    unlisted.set(principal ?? writer, held);
   }
-}
-
-/** The command naming what a paste-safe row leaves out. */
-function showRemedy(id: RecordId, what: string): string {
-  return `\`musai lab attestation show ${shortIdOf(id)}\` names ${what}`;
-}
-
-async function unverifiedSealChecks(opened: Workspace): Promise<LocalCheck[]> {
-  const unverified: StandingSeal[] = [];
-  for (const subject of opened.index.subjectsAttested("sealed")) {
-    unverified.push(...(await sealStanding(opened, subject)).standing.filter((seal) => !seal.verified));
-  }
-  if (unverified.length === 0) {
-    return [{ name: "unverified-seals", ok: true, detail: "every seal that stands carries a signature that verifies" }];
-  }
-  return unverified.map(({ id, record }) => ({
-    name: "unverified-seals",
-    ok: false,
-    detail: `seal ${shortIdOf(id)} over ${shortIdOf(record.subject)} has no signature that verifies and withholds all the same; ${showRemedy(id, "the audience it seals from")}, and sealing that subject again from it (\`musai lab seal ${shortIdOf(record.subject)} --from <audience>${record.seal.extent === "closure" ? " --closure" : ""}\`) signs a seal replacing it, or find what stripped or replaced its signature`,
-  }));
-}
-
-async function unverifiedRevocationChecks(opened: Workspace): Promise<LocalCheck[]> {
-  const withdrawn: RevokedRelease[] = [];
-  for (const subject of opened.index.subjectsAttested("released")) {
-    const { standing, revoked } = await releaseStanding(opened, subject);
-    const replaced = new Set([...standing, ...revoked].flatMap((release) => release.record.supersedes));
-    withdrawn.push(...revoked.filter((release) => withdrawnUnverified(release) && !replaced.has(release.id)));
-  }
-  if (withdrawn.length === 0) {
+  if (unlisted.size === 0) {
     return [
-      { name: "unverified-revocations", ok: true, detail: "no release is withdrawn by an unverified revocation alone" },
+      {
+        name: "writers",
+        ok: true,
+        detail: "every writer whose refs are here writes under a key allowed-signers lists",
+      },
     ];
   }
-  const yours = await signingKeyPrincipals(opened, undefined);
-  return withdrawn.flatMap((release) => {
-    const subject = shortIdOf(release.record.subject);
-    const name = withdrawnIn(release, yours);
-    const revoke = `revoking it again (\`musai lab revoke ${subject} --to <audience>\`) signs one`;
-    const remedy =
-      name === "in your name"
-        ? revoke
-        : `${revoke}, if the revocation is yours, or releasing that subject again to that audience on those terms (\`musai lab release ${subject} --to <audience>\`) replaces the release, if it is not`;
-    return release.withdrawnBy.map(({ id }) => ({
-      name: "unverified-revocations",
+  return [...unlisted].map(([name, { scopes, machines }]) => {
+    const written = `writes scope${scopes.size === 1 ? "" : "s"} ${[...scopes].sort().join(", ")}`;
+    return {
+      name: "writers",
       ok: false,
-      detail: `revocation ${shortIdOf(id)}, ${name}, withdraws release ${shortIdOf(release.id)} of ${subject} with no signature that verifies, and withholds it all the same; ${showRemedy(release.id, "the release's audience and terms")}, and ${remedy}`,
-    }));
+      detail: isKeyPrincipal(name)
+        ? `${name} ${written} from ${machines.size} machine${machines.size === 1 ? "" : "s"}, and allowed-signers on the trust branch does not list its key; a person adds it there by a commit on main`
+        : `writer ${name} ${written} under no key, so no allowed signer vouches for it; it names a machine with no signing key, which \`init --key\` there gives one`,
+    };
   });
 }
 
 /** Past the threshold the next write packs; a count above it says a pack did not happen. */
 async function looseObjectsCheck(opened: Workspace): Promise<LocalCheck> {
-  const count = await gitLooseObjectCount(opened.ctx);
+  const count = await opened.storage.looseObjectCount();
   return {
     name: "loose-objects",
     ok: count < PACK_THRESHOLD,
@@ -465,7 +423,7 @@ function trustFilesCheck(): LocalCheck {
   return {
     name: "trust-files",
     ok: true,
-    detail: "allowed-signers, roles, audiences and config.json on the trust branch each read whole",
+    detail: "allowed-signers, roles, revoked-keys and config.json on the trust branch each read whole",
   };
 }
 
@@ -507,26 +465,6 @@ function malformedRequirementChecks(opened: Workspace): LocalCheck[] {
       detail: `the requirement ${entry.id} declared by ${moduleName} does not declare a binary, a version predicate, what needs it and how to install it — re-pinning ${moduleName} clears this`,
     }),
   );
-}
-
-/** One row per view worktree whose slug no case in the fold carries, named by its commit, since
- * its slug, and the path and branch spelling it, may be a sealed case's. */
-async function viewWorktreeChecks(opened: Workspace): Promise<LocalCheck[]> {
-  const worktrees = await listViewWorktrees(opened.ctx, new Set(opened.index.caseSlugs()));
-  const stale = worktrees.filter((worktree) => worktree.stale);
-  if (stale.length === 0) {
-    return [{ name: "view-worktrees", ok: true, detail: "no stale view worktree" }];
-  }
-  const list = `in the workspace, \`git --git-dir ${MUSAI_DIR} worktree list --porcelain\``;
-  const remove = "and `worktree remove` and `branch -D` under the same `--git-dir` remove it and its branch";
-  return stale.map(({ headCommit }) => ({
-    name: "view-worktrees",
-    ok: false,
-    detail:
-      headCommit === null
-        ? `a view worktree whose branch holds no commit carries a slug no case holds; ${list} lists it as a view/ branch whose HEAD is all zeros, ${remove}`
-        : `the view worktree at commit ${headCommit.slice(0, SHORT_ID_LENGTH)} carries a slug no case holds; ${list} names it beside that commit, ${remove}`,
-  }));
 }
 
 /** Written from the channel and status alone: the canary's detail can name a scratch path, and the
@@ -608,19 +546,19 @@ function processTableCheck(): LocalCheck {
   };
 }
 
-/** A seal's and a release's checks spawn ssh-keygen at every signing level, `off` included. */
+/** An attestation is signed and checked through ssh-keygen. */
 async function sshKeygenCheck(): Promise<LocalCheck> {
   const fault = await sshSigningFault();
   return fault === null
     ? {
         name: "ssh-keygen",
         ok: true,
-        detail: "ssh-keygen makes a key, signs and verifies: a seal's or a release's check runs here",
+        detail: "ssh-keygen makes a key, signs and verifies: an attestation is signed and checked here",
       }
     : {
         name: "ssh-keygen",
         ok: false,
-        detail: `ssh-keygen cannot check a signature here (${fault}): a seal's or a release's check refuses whatever the signing level, and so does a cleared open of a workspace holding either; install OpenSSH`,
+        detail: `ssh-keygen cannot check a signature here (${fault}): no attestation is signed or checked; install OpenSSH`,
       };
 }
 
@@ -631,33 +569,26 @@ export async function machineChecks(): Promise<readonly LocalCheck[]> {
 
 /** The kernel's own half of a receiver's precheck: facts about local state no module declares. */
 export async function localChecks(opened: Workspace): Promise<readonly LocalCheck[]> {
-  const localDir = join(opened.ctx.gitDir, LOCAL_DIR);
-  const forAuthor = opened.clearance === undefined;
+  const { localDir, location } = opened.storage;
   return [
     await keyFileCheck(localDir),
     ...(await bindingsChecks(opened, localDir)),
     await checkoutsFileCheck(localDir),
-    await enclosingRepositoryCheck(opened.ctx.gitDir, localDir),
-    await blobStoreCheck(opened.ctx.gitDir),
-    ...(await initHolderChecks(opened.ctx.gitDir)),
-    // The store's record and object counts include what a seal hides from a cleared fold.
-    ...(forAuthor ? [await recordLayoutCheck(opened)] : []),
+    await enclosingRepositoryCheck(location, localDir),
+    await blobStoreCheck(location),
+    ...(await initHolderChecks(location)),
+    await recordLayoutCheck(opened),
     trustFilesCheck(),
     publishedKeyCheck(opened),
-    ...(forAuthor ? [await looseObjectsCheck(opened)] : []),
-    // A session's call log is what the machine keeps for its author, sealed records included.
-    ...(forAuthor ? await callLogChecks(localDir) : []),
+    await looseObjectsCheck(opened),
+    ...(await writerChecks(opened)),
+    ...(await callLogChecks(localDir)),
     ...(await machineToolChecks(localDir)),
     indexSchemaCheck(),
     ...contributedDeclarationChecks(opened),
     ...malformedRequirementChecks(opened),
-    // A cleared fold lacks the slug of a case sealed from it, which the author's open view names.
-    ...(forAuthor ? await viewWorktreeChecks(opened) : []),
-    // A forked slot is a fact about records, which doctor under a clearance counts none of.
-    ...(forAuthor ? forkedSlotChecks(opened) : []),
-    ...(forAuthor ? forkedSlugChecks(opened) : []),
-    // A station must not learn that a seal exists.
-    ...(forAuthor ? await unverifiedChecks(opened) : []),
+    ...forkedSlotChecks(opened),
+    ...uncitedReadingChecks(opened),
     ...(await machineChecks()),
   ];
 }

@@ -1,0 +1,28 @@
+=== case an-edit-touches-only-the-queries-whose-reads-it-matches
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate colour(x: item) -> text
+predicate tag(x: item) -> text ; many
+finding red-thing() -> *
+  where colour(?x) = red
+  says "{?x} is red"
+finding tagged() -> *
+  where tag(?x) = ?t
+  says "{?x} is tagged {?t}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  colour(box) = red
+  tag(cup) = a
+--- expect
+finding red-thing(box)
+finding tagged(cup, a)
+--- after edit
++ a.stave:4 "  colour(mug) = red"
+--- expect
+affected red-thing
+finding red-thing(box)
+finding red-thing(mug)
+finding tagged(cup, a)

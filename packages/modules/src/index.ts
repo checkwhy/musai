@@ -18,10 +18,9 @@ export {
   readFoldDeclarations,
 } from "./module/fold-registry.js";
 export {
-  firstAvailableHost,
-  HOSTS,
   type HostContribution,
-  type HostDescriptor,
+  type HostFactory,
+  inProcessHost,
   invokerFromModuleHost,
   invokeThroughHost,
   type ModuleHost,
@@ -41,13 +40,23 @@ export {
   readQueryDeclarations,
 } from "./module/query-registry.js";
 export { partitionRequirementRows, readRequirementDeclarations } from "./module/requirements.js";
-export { readPresetDeclarations, readSlotDeclarations } from "./module/slot-registry.js";
+export { readSlotDeclarations } from "./module/slot-registry.js";
 export {
-  type SubprocessHandle,
-  SubprocessHost,
-  SubprocessHostError,
-  type SubprocessHostOptions,
-} from "./module/subprocess-host.js";
+  type ClaimTemplate,
+  type ClaimTemplateDeclarations,
+  ClaimTemplateRefusedError,
+  claimForItem,
+  claimTemplateFor,
+  claimTemplateFromRow,
+  ITEM_CONDITION,
+  type ItemClaim,
+  inputsForItem,
+  readClaimTemplates,
+  TEMPLATE_CONDITION,
+  type TemplateClaim,
+  type TemplateSelector,
+  VANISHED_CONDITION,
+} from "./module/template-registry.js";
 export type {
   Rule,
   RuleErrorOutput,
@@ -92,7 +101,6 @@ export {
   DEFAULT_MEMORY_LIMIT_MB,
   DEFAULT_TIME_LIMIT_MS,
   type HostInvocation,
-  INVOCATION_LIMITS_SLOT_ID,
   type InProcessHandle,
   InProcessHost,
   type InvocationLimits,

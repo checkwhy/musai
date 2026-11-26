@@ -1,0 +1,1 @@
+{"label":"holds","reason":null,"runs":[{"agrees":false,"command":["node","src/check.js"],"exitCode":0,"id":"sha256:<id-8>","outputTail":[],"trees":[{"digest":"<commit>","name":"tree"}]}],"short":"<id-4:12>","statement":"the answer is 42","via":"receipt"}

@@ -20,14 +20,14 @@ async function freshRepo(scope: string): Promise<FixtureRepo> {
 
 test("a trust branch reads each file's text at one commit, and a file it lacks as empty", async () => {
   const repo = await freshRepo("trust-read-absent");
-  await writeTrustFile(repo.ctx, "audiences", "peer\nboard\n");
+  await writeTrustFile(repo.ctx, "revoked-keys", "peer\nboard\n");
   await removeTrustFile(repo.ctx, "roles");
 
   const trust = await readTrustBranch(repo.ctx);
 
   expect(trust.roles).toBe("");
-  expect(trust.audiences).toBe("peer\nboard\n");
-  expect(trust.allowedSigners).toBe("");
+  expect(trust.revokedKeys).toBe("peer\nboard\n");
+  expect(trust.allowedSigners).toContain(`${repo.key.principal} `);
   expect(trust.config.values).toEqual({});
 });
 

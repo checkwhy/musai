@@ -13,32 +13,22 @@ interface ContributionEntry {
   readonly input: unknown;
   readonly output: unknown;
   readonly documentation: string;
+  readonly runsOnTree?: string;
 }
 
 const MODULE_NAME = "two-rulers";
 
-const KIND_ID = MODULE_NAME + "/audit";
 const CLAIM_TYPE = MODULE_NAME + "/audited@1";
 const RULE_ID = MODULE_NAME + "/audits";
-const DECLARATIVE = "musai.core/declarative";
 
-/** A kind opening one claim whose conditions name two rules: core's declarative one and its own. */
 const CONTRIBUTIONS: readonly ContributionEntry[] = [
-  {
-    kind: "kind",
-    id: KIND_ID,
-    version: "1",
-    input: true,
-    output: true,
-    documentation: "an audit's own setlist: one claim that two rules would each settle",
-  },
   {
     kind: "claim-type",
     id: CLAIM_TYPE,
     version: "1",
-    input: { identityDimensions: ["case"] },
+    input: { identityDimensions: ["entry"] },
     output: true,
-    documentation: "that an audit passes, identified by the booking it belongs to",
+    documentation: "that an audit passes, identified by the entry it audits",
   },
   {
     kind: "rule",
@@ -46,28 +36,10 @@ const CONTRIBUTIONS: readonly ContributionEntry[] = [
     version: "1",
     input: true,
     output: true,
-    documentation: "a rule that is never asked, since the claim naming it names another",
+    documentation: "a rule that judges nothing, installed beside the record-need rule",
+    runsOnTree: "never",
   },
 ];
-
-interface KindInput {
-  readonly slug: string;
-}
-
-function openSetlist(input: KindInput): unknown {
-  return {
-    claims: [
-      {
-        type: CLAIM_TYPE,
-        conditions: { case: input.slug, [DECLARATIVE]: "{}", [RULE_ID]: "{}" },
-        canonical: { case: input.slug },
-        rendering: "the audit of " + input.slug + " passes",
-        about: [],
-        exclusiveGroup: null,
-      },
-    ],
-  };
-}
 
 function respond(output: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({ ok: true, output, diagnostics: [] }));
@@ -83,9 +55,6 @@ export function invoke(requestBytes: Uint8Array): Uint8Array {
 
   if (request.contribution === "describe") {
     return respond(CONTRIBUTIONS);
-  }
-  if (request.contribution === "kind" && request.id === KIND_ID) {
-    return respond(openSetlist(request.input as KindInput));
   }
   return respondError(
     "unknown-contribution",

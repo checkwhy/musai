@@ -1,5 +1,6 @@
 {
   "name": "@musai/cli",
+  "description": "The command line, projected from any distribution's operations.",
   "private": true,
   "type": "module",
   "version": "0.0.0",
@@ -20,6 +21,7 @@
   "dependencies": {
     "@musai/api-core": "workspace:*",
     "@musai/records": "workspace:*",
+    "@musai/run": "workspace:*",
     "commander": "15.0.0"
   },
   "devDependencies": {

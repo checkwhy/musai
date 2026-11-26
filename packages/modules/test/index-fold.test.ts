@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Admission, FoldContributions, FoldExtension } from "@musai/fold";
-import { IndexDb, openIndexProvider, RuleRecordConflictError } from "@musai/fold";
+import type { FoldContributions, FoldExtension } from "@musai/fold";
+import { ContributionIdConflictError, IndexDb, openIndexProvider, RuleRecordConflictError } from "@musai/fold";
 import type {
   ClaimRecord,
   ComputedRunRecord,
@@ -15,14 +15,12 @@ import type {
 import {
   type ClaimTypeDeclaration,
   CURRENT_SCHEMA_VERSIONS,
-  canonicalBytes,
   claimTypesFrom,
   exactDecimal,
   type MusaiRecord,
   RECORD_KINDS,
   type RecordId,
   type RecordKind,
-  rawId,
   recordId,
   recordPath,
   slotFor,
@@ -36,8 +34,6 @@ import {
   commitAroundTheStore,
   commitFilesAroundTheStore,
   type FixtureRepo,
-  fixtureBrief,
-  fixtureCase,
   fixtureRunRecord,
   foldClosed,
   makeFixtureRepo,
@@ -229,6 +225,7 @@ function ruleContribution(name: string, moduleName = MODULE_NAME): ContributionE
     input: true,
     output: true,
     documentation: `The ${name} rule.`,
+    runsOnTree: "never",
   };
 }
 
@@ -263,16 +260,26 @@ async function writeTieAcrossCommits(
   const earlier = moduleDeclaring(contribution, "tied-across-commits-earlier");
   const [earlierId] = await writeFixtureRecords(repo, [{ kind: "module", value: earlier }]);
   const [laterId] = await writeFixtureRecords(repo, [
-    { kind: "module", value: moduleDeclaringBelow(contribution, earlierId!) },
+    { kind: "module", value: { ...moduleDeclaringBelow(contribution, earlierId!), supersedes: [earlierId!] } },
   ]);
   return [earlierId!, laterId!];
 }
 
 /** Two module records declaring `contribution` in one commit; answers the ids in minting order. */
-async function writeTieWithinCommit(repo: FixtureRepo, contribution: ContributionEntry): Promise<[RecordId, RecordId]> {
+async function writeTieWithinCommit(
+  repo: FixtureRepo,
+  contribution: ContributionEntry,
+  replacing: readonly RecordId[] = [],
+): Promise<[RecordId, RecordId]> {
   const [first, second] = await writeFixtureRecords(repo, [
-    { kind: "module", value: moduleDeclaring(contribution, "tied-within-commit-first") },
-    { kind: "module", value: moduleDeclaring(contribution, "tied-within-commit-second") },
+    {
+      kind: "module",
+      value: { ...moduleDeclaring(contribution, "tied-within-commit-first"), supersedes: [...replacing] },
+    },
+    {
+      kind: "module",
+      value: { ...moduleDeclaring(contribution, "tied-within-commit-second"), supersedes: [...replacing] },
+    },
   ]);
   return [first!, second!];
 }
@@ -367,59 +374,150 @@ describe("IndexDb.fold, a scope whose ref moved off the folded history", () => {
     return (await gitRevParse(repo.ctx, scopeRefName(repo.scope)))!;
   }
 
-  test("a fold refuses a watermark the scope's tip no longer descends from", async () => {
+  test("a fold whose watermark the scope's tip left is folded again from nothing, and says so", async () => {
     const repo = await makeRepo("fold-force-moved");
     repos.push(repo);
     const commits = await writeThreeCommits(repo);
-    const dbPath = await makeDbPath("index.sqlite");
-    using index = new IndexDb(dbPath);
+    const rebuilt: unknown[] = [];
+    using index = new IndexDb(await makeDbPath("index.sqlite"), undefined, (moved) => {
+      rebuilt.push(moved);
+    });
     await index.fold(storeOf(repo));
     const tip = await forceMoveTo(repo, commits[0]!);
 
-    const refusal = await index.fold(storeOf(repo)).then(
-      () => null,
-      (error: unknown) => error,
-    );
+    await index.fold(storeOf(repo));
+    await index.fold(storeOf(repo));
 
-    expect(refusal).toMatchObject({ reason: "record-corrupted" });
-    const detail = (refusal as Error).message;
-    expect(detail).toContain(commits[2]!);
-    expect(detail).toContain(tip);
-    expect(detail).toContain(dirname(dbPath));
-    expect(index.watermark()).toBe(commits[2]);
+    expect(rebuilt).toEqual([{ folded: commits[2], tip, resumed: null }]);
+    expect(index.watermark()).toBe(tip);
+    expect(index.claimAtSlot(slotOf("rewritten"))?.type).toBe(CLAIM_TYPE);
+    expect(index.claimAtSlot(slotOf("slot-1"))).toBeUndefined();
+    expect(index.claimAtSlot(slotOf("slot-2"))).toBeUndefined();
   });
 
-  test("a fold refuses a watermark the repository no longer holds at all, once the old history was pruned", async () => {
+  test("a fold whose watermark the repository no longer holds, once the old history was pruned, is folded again", async () => {
     const repo = await makeRepo("fold-pruned");
     repos.push(repo);
     const commits = await writeThreeCommits(repo);
-    const dbPath = await makeDbPath("index.sqlite");
-    using index = new IndexDb(dbPath);
+    using index = new IndexDb(await makeDbPath("index.sqlite"), undefined, () => undefined);
     await index.fold(storeOf(repo));
-    await forceMoveTo(repo, commits[0]!);
+    const tip = await forceMoveTo(repo, commits[0]!);
     await ownGit(repo.ctx.gitDir, ["reflog", "expire", "--expire=now", "--all"]);
     await ownGit(repo.ctx.gitDir, ["gc", "--quiet", "--prune=now"]);
 
-    await expect(index.fold(storeOf(repo))).rejects.toMatchObject({ reason: "record-corrupted" });
+    await index.fold(storeOf(repo));
+
+    expect(index.watermark()).toBe(tip);
+    expect(index.claimAtSlot(slotOf("slot-2"))).toBeUndefined();
   });
 
-  test("a fold rebuilt after a force-move holds only the new history", async () => {
+  test("a fold folded again after its history moved holds what a fresh fold of the new history holds", async () => {
     const repo = await makeRepo("fold-force-rebuilt");
     repos.push(repo);
     const commits = await writeThreeCommits(repo);
     const dbPath = await makeDbPath("index.sqlite");
     await foldClosed(dbPath, storeOf(repo));
+    await forceMoveTo(repo, commits[0]!);
+    {
+      using refolded = new IndexDb(dbPath, undefined, () => undefined);
+      await refolded.fold(storeOf(repo));
+    }
+    const fresh = await makeDbPath("fresh.sqlite");
+    await foldClosed(fresh, storeOf(repo));
+
+    expect(rowsHeld(dbPath)).toEqual(rowsHeld(fresh));
+  });
+
+  test("a fold moved back onto a history it walked takes up the fold set aside there, walking nothing", async () => {
+    const repo = await makeRepo("fold-set-aside-sibling");
+    repos.push(repo);
+    const commits = await writeThreeCommits(repo);
+    const rebuilt: unknown[] = [];
+    using index = new IndexDb(await makeDbPath("index.sqlite"), undefined, (moved) => {
+      rebuilt.push(moved);
+    });
+    await index.fold(storeOf(repo));
+    const sibling = await forceMoveTo(repo, commits[0]!);
+    await index.fold(storeOf(repo));
+    const steps: unknown[] = [];
+
+    await ownGit(repo.ctx.gitDir, ["update-ref", scopeRefName(repo.scope), commits[2]!]);
+    await index.fold(storeOf(repo), (step) => steps.push(step));
+    const back = index.claimAtSlot(slotOf("slot-2"))?.type;
+    await ownGit(repo.ctx.gitDir, ["update-ref", scopeRefName(repo.scope), sibling]);
+    await index.fold(storeOf(repo), (step) => steps.push(step));
+
+    expect(rebuilt).toEqual([
+      { folded: commits[2], tip: sibling, resumed: null },
+      { folded: sibling, tip: commits[2], resumed: commits[2] },
+      { folded: commits[2], tip: sibling, resumed: sibling },
+    ]);
+    expect([steps, back, index.watermark()]).toEqual([[], CLAIM_TYPE, sibling]);
+    expect(index.claimAtSlot(slotOf("slot-2"))).toBeUndefined();
+  });
+
+  test("a fold moved forward past a fold set aside on its way takes that one up, and back costs nothing", async () => {
+    const repo = await makeRepo("fold-set-aside-ancestor");
+    repos.push(repo);
+    const commits = await writeThreeCommits(repo);
+    const rebuilt: unknown[] = [];
+    using index = new IndexDb(await makeDbPath("index.sqlite"), undefined, (moved) => {
+      rebuilt.push(moved);
+    });
+    const moveTo = (commit: string) => ownGit(repo.ctx.gitDir, ["update-ref", scopeRefName(repo.scope), commit]);
+    await index.fold(storeOf(repo));
+    await moveTo(commits[0]!);
+    await index.fold(storeOf(repo));
+    const steps: unknown[] = [];
+
+    await moveTo(commits[2]!);
+    await index.fold(storeOf(repo), (step) => steps.push(step));
+    await moveTo(commits[0]!);
+    await index.fold(storeOf(repo), (step) => steps.push(step));
+
+    expect(rebuilt).toEqual([
+      { folded: commits[2], tip: commits[0], resumed: null },
+      { folded: commits[2], tip: commits[0], resumed: commits[0] },
+    ]);
+    expect([steps, index.watermark()]).toEqual([[], commits[0]]);
+    expect(index.claimAtSlot(slotOf("slot-2"))).toBeUndefined();
+  });
+
+  test("a fold keeps at most eight folds set aside, the ones folded last", async () => {
+    const repo = await makeRepo("fold-set-aside-bound");
+    repos.push(repo);
+    const commits = await writeThreeCommits(repo);
+    const dbPath = await makeDbPath("index.sqlite");
+    using index = new IndexDb(dbPath, undefined, () => undefined);
+    await index.fold(storeOf(repo));
+    const left: string[] = [];
+    for (let round = 0; round < 10; round++) {
+      left.push(index.watermark()!);
+      await ownGit(repo.ctx.gitDir, ["update-ref", scopeRefName(repo.scope), commits[0]!]);
+      await writeFixtureRecords(repo, [{ kind: "claim", value: claimAtSlot(`round-${round}`) }]);
+      await index.fold(storeOf(repo));
+    }
+
+    const aside = (await readdir(join(dirname(dbPath), "set-aside"))).sort();
+
+    expect(aside.length).toBe(8);
+    expect(aside).not.toContain(`${left[0]}.sqlite`);
+    expect(aside).toContain(`${left[9]}.sqlite`);
+  });
+
+  test("a fold told of no rebuild refuses a watermark the scope's tip left, and keeps what it held", async () => {
+    const repo = await makeRepo("fold-force-refused");
+    repos.push(repo);
+    const commits = await writeThreeCommits(repo);
+    using index = new IndexDb(await makeDbPath("index.sqlite"));
+    await index.fold(storeOf(repo));
     const tip = await forceMoveTo(repo, commits[0]!);
 
-    await rm(dirname(dbPath), { recursive: true, force: true });
-    await mkdir(dirname(dbPath), { recursive: true });
-    using rebuilt = new IndexDb(dbPath);
-    await rebuilt.fold(storeOf(repo));
+    const refusal = index.fold(storeOf(repo));
 
-    expect(rebuilt.watermark()).toBe(tip);
-    expect(rebuilt.claimAtSlot(slotOf("rewritten"))?.type).toBe(CLAIM_TYPE);
-    expect(rebuilt.claimAtSlot(slotOf("slot-1"))).toBeUndefined();
-    expect(rebuilt.claimAtSlot(slotOf("slot-2"))).toBeUndefined();
+    await expect(refusal).rejects.toMatchObject({ reason: "record-corrupted" });
+    await expect(refusal).rejects.toThrow(new RegExp(`${tip} does not descend from the folded commit ${commits[2]}`));
+    expect(index.watermark()).toBe(commits[2]);
   });
 });
 
@@ -492,47 +590,6 @@ describe("IndexDb.fold, a history longer than one transaction's group of commits
   });
 });
 
-/** The claims one case cites, as the `case_claims` table at `path` holds them. */
-function citationsHeld(path: string, caseId: RecordId): RecordId[] {
-  const raw = openIndexProvider().open(path);
-  try {
-    const rows = raw
-      .prepare("SELECT claim_id FROM case_claims WHERE case_id = ? ORDER BY claim_id ASC")
-      .all(caseId) as Array<{ claim_id: string }>;
-    return rows.map((row) => row.claim_id as RecordId);
-  } finally {
-    raw.close();
-  }
-}
-
-describe("IndexDb.fold, a case naming one claim more than once", () => {
-  test("applies the commit, holds the citation once, and answers the claim's case identically after a rebuild", async () => {
-    const repo = await makeRepo("fold-repeated-citation");
-    repos.push(repo);
-
-    const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: contributorAt("cited-twice", "only") }]);
-    const [caseId] = await writeFixtureRecords(repo, [
-      { kind: "case", value: fixtureCase("cites-one-claim-twice", [claimId!, claimId!]) },
-    ]);
-
-    const incrementalPath = await makeDbPath("incremental.sqlite");
-    using incremental = new IndexDb(incrementalPath);
-    await incremental.fold(storeOf(repo));
-
-    // The watermark at the tip shows the case's commit applied rather than rolled back.
-    expect(incremental.watermark()).toBe(await gitRevParse(repo.ctx, scopeRefName(repo.scope)));
-    expect(incremental.casesForClaim(claimId!).map(({ id }) => id)).toEqual([caseId]);
-    expect(citationsHeld(incrementalPath, caseId!)).toEqual([claimId]);
-
-    const rebuiltPath = await makeDbPath("rebuilt.sqlite");
-    using rebuilt = new IndexDb(rebuiltPath);
-    await rebuilt.fold(storeOf(repo));
-
-    expect(rebuilt.casesForClaim(claimId!)).toEqual(incremental.casesForClaim(claimId!));
-    expect(citationsHeld(rebuiltPath, caseId!)).toEqual(citationsHeld(incrementalPath, caseId!));
-  });
-});
-
 /** The contribution ids the rebuild fixture's two deliberate ties are declared under; the first
  * has a module of its own, since only the record a name resolves to answers for an id. */
 const TIED_ACROSS_MODULE_NAME = "musai.demo.tied-across";
@@ -568,7 +625,7 @@ function foldContribution(): ContributionEntry {
       },
       indexes: [["id"]],
     },
-    documentation: "One row per claim, carrying its id and where in its own commit it landed.",
+    documentation: "One row per claim, carrying its id and how many fields its input holds.",
   };
 }
 
@@ -586,7 +643,7 @@ function foldModule(): ModuleRecord {
 /** One row per claim, as a plain function: handing the fold its row functions proves it never
  * reaches for a host itself. */
 const claimRows: FoldExtension["rows"] = async (record) =>
-  record.kind === "claim" ? [{ id: record.id, position: record.position }] : [];
+  record.kind === "claim" ? [{ id: record.id, position: Object.keys(record).length }] : [];
 
 /** The index's own declarations, with the row function above for every table. */
 function foldContributions(index: IndexDb): FoldContributions {
@@ -617,14 +674,11 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
   readonly slots: readonly string[];
   readonly group: string;
   readonly predecessor: RecordId;
-  readonly artifact: RecordId;
   readonly attacked: RecordId;
   readonly recipeId: RecordId;
   /** The rule record replacing the fixture's first, the live record naming its contribution. */
   readonly ruleSuccessor: RecordId;
-  /** The fixture case's slug, so the lookup by slug asks about a case that exists. */
-  readonly caseSlug: string;
-  /** A claim the fixture case cites, so the lookup by cited claim is asked non-vacuously. */
+  /** A claim on the fixture's menu, so the latest-commit lookup reads records of two commits. */
   readonly citedClaim: RecordId;
   /** One of two principals attesting a record, so the filtered lookup answers fewer than both. */
   readonly attestingPrincipal: string;
@@ -639,13 +693,9 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
   ]);
 
   const group = "a menu of two";
-  const [menuA, menuB] = await writeFixtureRecords(repo, [
+  const [menuA] = await writeFixtureRecords(repo, [
     { kind: "claim", value: contributorWithGroup("menu-a", "only", group) },
     { kind: "claim", value: contributorWithGroup("menu-b", "only", group) },
-  ]);
-
-  const [caseId] = await writeFixtureRecords(repo, [
-    { kind: "case", value: fixtureCase("rebuild-case", [menuA!, menuB!]) },
   ]);
 
   const plain = { ...claimAtSlot("ruled"), conditions: { id: "ruled", chapter: "04" } };
@@ -659,7 +709,7 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
         over: { claim: ruledId! },
         verdict: "holds",
         reason: "the rebuild fixture's own ruling over one claim",
-        brief: recordId({ marker: "rebuild-brief" }),
+        reads: [ruledId!],
         supersedes: [],
       },
     },
@@ -671,7 +721,7 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
         over: { type: CLAIM_TYPE, scope: { chapter: { kind: "range", from: "01", to: "09" } } },
         verdict: "fails",
         reason: "the rebuild fixture's own policy over a type at a scope",
-        brief: recordId({ marker: "rebuild-policy-brief" }),
+        reads: [],
         supersedes: [],
       },
     },
@@ -720,7 +770,7 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
 
   const [moduleId] = await writeFixtureRecords(repo, [{ kind: "module", value: moduleWithContributions() }]);
   await writeTieAcrossCommits(repo, TIED_ACROSS_COMMITS);
-  await writeTieWithinCommit(repo, TIED_WITHIN_COMMIT);
+  await writeTieWithinCommit(repo, TIED_WITHIN_COMMIT, [moduleId!]);
   await writeFixtureRecords(repo, [{ kind: "module", value: foldModule() }]);
 
   const [ruleId] = await writeFixtureRecords(repo, [
@@ -773,6 +823,7 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
     via: "signature" as const,
     purpose: "made" as const,
     at: timestamp("2026-01-03T00:00:00.000Z"),
+    trust: "d".repeat(40),
     supersedes: [],
   });
   const [attestationId] = await writeFixtureRecords(repo, [
@@ -780,33 +831,44 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
     { kind: "attestation", value: attestationBy(`key:SHA256:${"b".repeat(43)}`) },
   ]);
 
-  const cited = recordId({ marker: "rebuild-cited" });
-  const label = cited.slice("sha256:".length, "sha256:".length + 12);
-  const [artifact] = await writeFixtureRecords(repo, [
+  const [readingId, refusalId, adoptionId] = await writeFixtureRecords(repo, [
     {
-      kind: "artifact",
+      kind: "reading",
       value: {
-        kind: "artifact",
-        schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-        case: caseId!,
-        lifecycle: "drafted",
-        content: [`Cited.[^${label}]`, "", "## Receipts", "", `[^${label}]: ${cited}`, ""].join("\n"),
-        format: "text/markdown",
+        kind: "reading",
+        schemaVersion: CURRENT_SCHEMA_VERSIONS.reading,
+        subject: "musai:clock#instant",
+        value: "2026-11-06T00:00:00.000Z",
+        comparator: "equal",
         supersedes: [],
       },
     },
-  ]);
-
-  const [argumentId] = await writeFixtureRecords(repo, [
     {
-      kind: "argument",
+      kind: "refusal",
       value: {
-        kind: "argument",
-        schemaVersion: CURRENT_SCHEMA_VERSIONS.argument,
-        target: ruledId!,
-        reason: "the rebuild fixture's own argument against one claim",
-        evidence: [],
-        premises: [],
+        kind: "refusal",
+        schemaVersion: CURRENT_SCHEMA_VERSIONS.refusal,
+        action: "merge.floor@1",
+        rule: "floor.refs",
+        actor: `key:SHA256:${"a".repeat(43)}`,
+        target: { uri: "git:refs/pull/7/head", digest: { gitCommit: "7".repeat(40) } },
+        reason: "the rebuild fixture's own refusal",
+        policy: { uri: "trust:policy/merge-floor.json", digest: { gitCommit: "c".repeat(40) } },
+        supersedes: [],
+      },
+    },
+    {
+      kind: "adoption",
+      value: {
+        kind: "adoption",
+        schemaVersion: CURRENT_SCHEMA_VERSIONS.adoption,
+        claims: [
+          {
+            claim: ruledId!,
+            subjects: ['musai.core/subtree({"path":"src"})#git-tree'],
+            trace: `sha256:${"7".repeat(64)}`,
+          },
+        ],
         supersedes: [],
       },
     },
@@ -819,23 +881,21 @@ async function writeRichScope(repo: FixtureRepo): Promise<{
     slots: ["corrected", "menu-a", "menu-b", "ruled"].map(slotOf),
     group,
     predecessor: predecessor!,
-    artifact: artifact!,
     attacked: ruledId!,
     recipeId: recordId(recipe),
     ruleSuccessor: ruleSuccessor!,
-    caseSlug: "rebuild-case",
     citedClaim: menuA!,
     attestingPrincipal: `key:SHA256:${"a".repeat(43)}`,
     byKind: {
       claim: ruledId!,
-      argument: argumentId!,
       run: runId!,
       ruling: rulingId!,
       rule: ruleSuccessor!,
-      case: caseId!,
-      artifact: artifact!,
       attestation: attestationId!,
       module: moduleId!,
+      reading: readingId!,
+      refusal: refusalId!,
+      adoption: adoptionId!,
     },
   };
 }
@@ -859,9 +919,9 @@ function recordIdsHeld(path: string, kind: RecordKind): RecordId[] {
   }
 }
 
-/** The ids a case's recency reads: the case, a claim it cites and the artifact citing it. */
-function caseRelated(scope: Awaited<ReturnType<typeof writeRichScope>>): RecordId[] {
-  return [scope.byKind.case, scope.citedClaim, scope.artifact];
+/** Records of two commits, so the latest of them is a question the fold answers. */
+function laterOfTwo(scope: Awaited<ReturnType<typeof writeRichScope>>): RecordId[] {
+  return [scope.citedClaim, scope.byKind.claim];
 }
 
 /** Every question the index answers, asked of two indexes, each answer first asserted non-empty.
@@ -875,36 +935,23 @@ async function expectSameAnswers(
   expect(incremental.index.claimsInGroup(scope.group)).toHaveLength(2);
   expect(incremental.index.successorsOf(scope.predecessor)).toHaveLength(1);
   expect(incremental.index.receiptByRecipe(scope.recipeId)).toBeDefined();
-  expect(incremental.index.contributionsOf("rule")).toHaveLength(2);
+  // Two records superseding one and neither the other fork the name, so its rule resolves to none.
+  expect(incremental.index.contributionsOf("rule")).toHaveLength(1);
   expect(incremental.index.contributionById(TIED_ACROSS_COMMITS.id)).toBeDefined();
-  expect(incremental.index.contributionById(TIED_WITHIN_COMMIT.id)).toBeDefined();
+  expect(incremental.index.contributionById(TIED_WITHIN_COMMIT.id)).toBeUndefined();
+  expect(incremental.index.forkedModules()).toHaveLength(1);
+  expect(rebuilt.index.forkedModules()).toEqual(incremental.index.forkedModules());
   expect(incremental.index.ruleFor(TIED_WITHIN_COMMIT.id)?.id).toBe(scope.ruleSuccessor);
-  expect(incremental.index.anchorsOf(scope.artifact)).toHaveLength(1);
   expect(incremental.index.refusals()).toHaveLength(1);
   expect(incremental.index.refusalFor(REFUSED_ID)).toBeDefined();
-  expect(incremental.index.argumentsAgainst(scope.attacked)).toHaveLength(1);
-  expect(incremental.index.casesAtSlug(scope.caseSlug)).toHaveLength(1);
-  expect(incremental.index.casesForClaim(scope.citedClaim)).toHaveLength(1);
-  expect(incremental.index.cases()).toHaveLength(1);
-  expect(incremental.index.caseSlugs()).toEqual([scope.caseSlug]);
-  expect(incremental.index.artifactsOfCase(scope.byKind.case)).toHaveLength(1);
   expect(incremental.index.attestationsBySubject(scope.attacked)).toHaveLength(2);
   expect(incremental.index.attestationsBySubject(scope.attacked, scope.attestingPrincipal)).toHaveLength(1);
-  expect(incremental.index.latestCommitTimeOf(caseRelated(scope))).not.toBeNull();
-  // The within-commit rule records share one name, so each other module resolves beside them.
+  expect(incremental.index.latestCommitTimeOf(laterOfTwo(scope))).not.toBeNull();
+  // The within-commit rule records fork one name, so each other module resolves beside them.
   const installed = incremental.index.installedModuleRecords();
-  expect(installed.map((each) => each.name)).toEqual([
-    MODULE_NAME,
-    "musai.demo.claims",
-    FOLD_MODULE_NAME,
-    TIED_ACROSS_MODULE_NAME,
-  ]);
-  const ruleModule = installed.find((each) => each.name === MODULE_NAME);
-  expect(ruleModule?.id).toBe(incremental.index.contributionById(TIED_WITHIN_COMMIT.id)?.moduleRecord);
-  expect(incremental.index.contributionsOf("rule").map((row) => row.entry.id)).toEqual([
-    TIED_ACROSS_COMMITS.id,
-    TIED_WITHIN_COMMIT.id,
-  ]);
+  expect(installed.map((each) => each.name)).toEqual(["musai.demo.claims", FOLD_MODULE_NAME, TIED_ACROSS_MODULE_NAME]);
+  expect(incremental.index.forkedModules().map((each) => each.name)).toEqual([MODULE_NAME]);
+  expect(incremental.index.contributionsOf("rule").map((row) => row.entry.id)).toEqual([TIED_ACROSS_COMMITS.id]);
   expect(incremental.index.contributionsOf("fold")[0]?.entry.id).toBe(FOLD_CONTRIBUTION_ID);
   // A contributed table is compared like any fold, or it could drift with the proof passing.
   expect(contributedRowsHeld(incremental.path)).not.toHaveLength(0);
@@ -919,11 +966,11 @@ async function expectSameAnswers(
   expect(events).not.toHaveLength(0);
   expect(events?.map((event) => event.kind)).toEqual([
     "module.installed",
+    "attestation.made",
     "claim.put",
     "claim.put",
     "claim.put",
     "claim.put",
-    "case.booked",
     "claim.put",
     "ruling.made",
     "ruling.made",
@@ -958,25 +1005,16 @@ async function expectSameAnswers(
     expect(rebuilt.index.contributionById(tied.id)).toEqual(incremental.index.contributionById(tied.id));
   }
   expect(rebuilt.index.ruleFor(TIED_WITHIN_COMMIT.id)).toEqual(incremental.index.ruleFor(TIED_WITHIN_COMMIT.id));
-  expect(rebuilt.index.anchorsOf(scope.artifact)).toEqual(incremental.index.anchorsOf(scope.artifact));
   expect(rebuilt.index.refusals()).toEqual(incremental.index.refusals());
   expect(rebuilt.index.refusalFor(REFUSED_ID)).toEqual(incremental.index.refusalFor(REFUSED_ID));
-  expect(rebuilt.index.argumentsAgainst(scope.attacked)).toEqual(incremental.index.argumentsAgainst(scope.attacked));
-  expect(rebuilt.index.casesAtSlug(scope.caseSlug)).toEqual(incremental.index.casesAtSlug(scope.caseSlug));
-  expect(rebuilt.index.casesForClaim(scope.citedClaim)).toEqual(incremental.index.casesForClaim(scope.citedClaim));
-  expect(rebuilt.index.cases()).toEqual(incremental.index.cases());
-  expect(rebuilt.index.caseSlugs()).toEqual(incremental.index.caseSlugs());
-  expect(rebuilt.index.artifactsOfCase(scope.byKind.case)).toEqual(
-    incremental.index.artifactsOfCase(scope.byKind.case),
-  );
   expect(rebuilt.index.attestationsBySubject(scope.attacked)).toEqual(
     incremental.index.attestationsBySubject(scope.attacked),
   );
   expect(rebuilt.index.attestationsBySubject(scope.attacked, scope.attestingPrincipal)).toEqual(
     incremental.index.attestationsBySubject(scope.attacked, scope.attestingPrincipal),
   );
-  expect(rebuilt.index.latestCommitTimeOf(caseRelated(scope))).toEqual(
-    incremental.index.latestCommitTimeOf(caseRelated(scope)),
+  expect(rebuilt.index.latestCommitTimeOf(laterOfTwo(scope))).toEqual(
+    incremental.index.latestCommitTimeOf(laterOfTwo(scope)),
   );
   expect(rebuilt.index.installedModuleRecords()).toEqual(incremental.index.installedModuleRecords());
   expect(rebuilt.index.eventsAfter()).toEqual(incremental.index.eventsAfter());
@@ -1097,62 +1135,6 @@ function moveWatermark(path: string, sha: string | null): void {
   }
 }
 
-/** Admits what `admits` answers for, judged once at `through` under one trust commit. */
-function admittingOnly(digest: string, through: string | null, admits: (id: RecordId) => boolean): Admission {
-  const admission: Admission = {
-    digest,
-    through,
-    trust: "trust",
-    trustTip: async () => "trust",
-    admits: ({ id }) => admits(id),
-    withholds: (id) => !admits(id),
-    verifies: () => false,
-    replaces: () => false,
-    judgedAgain: async () => admission,
-  };
-  return admission;
-}
-
-describe("IndexDb.fold, a fold reset under another admission", () => {
-  test("a reset leaves no row of the old admission in any table, nor its bytes in the file", async () => {
-    const repo = await makeRepo("fold-reset-admission");
-    repos.push(repo);
-    const [moduleId, claimId] = await writeFixtureRecords(repo, [
-      { kind: "module", value: foldModule() },
-      { kind: "claim", value: claimAtSlot("withheld after the reset") },
-    ]);
-    const path = await makeDbPath("cleared.sqlite");
-    using index = new IndexDb(path);
-    const tip = await storeOf(repo).tip();
-    await index.fold(
-      storeOf(repo),
-      undefined,
-      foldContributions(index),
-      admittingOnly("everything", tip, () => true),
-    );
-    expect(contributedRowsHeld(path).map((row) => row["record_id"])).toEqual([claimId]);
-    const raw = openIndexProvider().open(path);
-    raw.exec('CREATE TABLE "a table; named as no contribution names one" (held TEXT)');
-    raw.prepare('INSERT INTO "a table; named as no contribution names one" (held) VALUES (?)').run(claimId);
-    raw.close();
-
-    const withheld = new Set([moduleId, claimId]);
-    await index.fold(
-      storeOf(repo),
-      undefined,
-      foldContributions(index),
-      admittingOnly("withholding the module", tip, (id) => !withheld.has(id)),
-    );
-
-    const held = JSON.stringify(tablesHeld(path));
-    expect(held).not.toContain(claimId);
-    expect(held).not.toContain(moduleId);
-    const bytes = await readFile(path);
-    expect(bytes.includes(claimId)).toBe(false);
-    expect(bytes.includes(moduleId)).toBe(false);
-  });
-});
-
 describe("IndexDb.fold, a commit the index already holds", () => {
   test("applies it again without failing and leaves every table exactly as the first fold left it", async () => {
     const repo = await makeRepo("fold-reapplied");
@@ -1178,62 +1160,57 @@ describe("IndexDb.fold, a commit the index already holds", () => {
 });
 
 describe("IndexDb, a lookup resolving two rows to one", () => {
-  test("answers by the log's order and not by insertion order: the later commit wins across commits, the higher position within one, and a rebuilt fold agrees", async () => {
+  test("answers by what the records carry and never by landing: a record superseding another wins wherever it landed, two that do not fork the name, and a rebuilt fold agrees", async () => {
     const repo = await makeRepo("fold-tie-break");
     repos.push(repo);
 
-    // The first fold stops between the tie's two commits, so the later one is numbered on resume.
+    // The first fold stops between the two commits, so the later one is numbered on resume.
     using incremental = new IndexDb(await makeDbPath("incremental.sqlite"));
-    const [earlierAcross] = await writeFixtureRecords(repo, [
-      { kind: "module", value: moduleDeclaring(TIED_ACROSS_COMMITS, "tied-across-commits-earlier") },
-    ]);
+    const replaced = moduleDeclaring(TIED_ACROSS_COMMITS, "tied-across-commits-earlier");
+    // The replacing record has the higher id and lands first, so neither id nor log order answers.
+    const replacing = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
+      .map((marker) => ({ ...moduleDeclaring(TIED_ACROSS_COMMITS, marker), supersedes: [contentId(replaced)] }))
+      .find((candidate) => contentId(candidate) > contentId(replaced))!;
+    const [replacingId] = await writeFixtureRecords(repo, [{ kind: "module", value: replacing }]);
     await incremental.fold(storeOf(repo));
-    const [laterAcross] = await writeFixtureRecords(repo, [
-      { kind: "module", value: moduleDeclaringBelow(TIED_ACROSS_COMMITS, earlierAcross!) },
-    ]);
+    const [replacedId] = await writeFixtureRecords(repo, [{ kind: "module", value: replaced }]);
     const [firstWithin, secondWithin] = await writeTieWithinCommit(repo, TIED_WITHIN_COMMIT);
     await incremental.fold(storeOf(repo));
 
-    // The later commit's record has the lower id, so only an answer by the log is right.
-    expect(laterAcross! < earlierAcross!).toBe(true);
-    expect(incremental.contributionById(TIED_ACROSS_COMMITS.id)?.moduleRecord).toBe(laterAcross);
-
-    // Within one commit, paths shard by id, so the higher id sits at the higher position.
-    const higherWithin = firstWithin > secondWithin ? firstWithin : secondWithin;
-    expect(incremental.contributionById(TIED_WITHIN_COMMIT.id)?.moduleRecord).toBe(higherWithin);
+    expect(incremental.contributionById(TIED_ACROSS_COMMITS.id)?.moduleRecord).toBe(replacingId);
+    expect(replacedId).toBe(contentId(replaced));
+    // Both name the same module and neither supersedes the other: no id is the rightful install.
+    expect(incremental.contributionById(TIED_WITHIN_COMMIT.id)).toBeUndefined();
+    expect(incremental.forkedModules()).toEqual([{ name: MODULE_NAME, records: [firstWithin, secondWithin].sort() }]);
 
     using rebuilt = new IndexDb(await makeDbPath("rebuilt.sqlite"));
     await rebuilt.fold(storeOf(repo));
     expect(rebuilt.contributionById(TIED_ACROSS_COMMITS.id)).toEqual(
       incremental.contributionById(TIED_ACROSS_COMMITS.id),
     );
-    expect(rebuilt.contributionById(TIED_WITHIN_COMMIT.id)).toEqual(
-      incremental.contributionById(TIED_WITHIN_COMMIT.id),
-    );
+    expect(rebuilt.forkedModules()).toEqual(incremental.forkedModules());
   });
 
-  test("two installed names declaring one id are answered by the later record in the log, never by id order, and a rebuilt fold agrees", async () => {
+  test("two installed names declaring one id refuse its resolution naming both, whichever id is lower and whichever landed first", async () => {
     const repo = await makeRepo("fold-tie-break-across-names");
     repos.push(repo);
     const nested = ruleContribution("tie", `${MODULE_NAME}/nested`);
-    const earlierName = `${MODULE_NAME}/nested`;
+    const laterName = `${MODULE_NAME}/nested`;
 
     using incremental = new IndexDb(await makeDbPath("incremental.sqlite"));
-    const [earlier] = await writeFixtureRecords(repo, [
-      { kind: "module", value: { ...moduleDeclaring(nested, "nested-first"), name: earlierName } },
-    ]);
+    const above = { ...moduleDeclaring(nested, "nested-later"), name: laterName };
+    const lower = { ...moduleDeclaringBelow(nested, contentId(above)), name: MODULE_NAME };
+    const [lowerId] = await writeFixtureRecords(repo, [{ kind: "module", value: lower }]);
     await incremental.fold(storeOf(repo));
-    const later = moduleDeclaringBelow(nested, earlier!);
-    const [laterId] = await writeFixtureRecords(repo, [{ kind: "module", value: { ...later, name: MODULE_NAME } }]);
+    const [aboveId] = await writeFixtureRecords(repo, [{ kind: "module", value: above }]);
     await incremental.fold(storeOf(repo));
 
-    expect(laterId! < earlier!).toBe(true);
-    expect(incremental.contributionById(nested.id)?.moduleRecord).toBe(laterId);
-    expect(incremental.contributionById(nested.id)?.moduleName).toBe(MODULE_NAME);
+    expect(() => incremental.contributionById(nested.id)).toThrow(ContributionIdConflictError);
+    expect(() => incremental.contributionById(nested.id)).toThrow(`${lowerId}, ${aboveId}`);
 
     using rebuilt = new IndexDb(await makeDbPath("rebuilt.sqlite"));
     await rebuilt.fold(storeOf(repo));
-    expect(rebuilt.contributionById(nested.id)).toEqual(incremental.contributionById(nested.id));
+    expect(() => rebuilt.contributionById(nested.id)).toThrow(`${lowerId}, ${aboveId}`);
   });
 });
 
@@ -1279,11 +1256,11 @@ describe("IndexDb, two contributors sharing one slot", () => {
   });
 });
 
-describe("IndexDb.claimAtSlot, two contributors contending for one slot's exclusive group", () => {
-  test("the contributor declaring a group governs over one declaring none, regardless of which one's id sorts first and regardless of fold order", async () => {
+describe("IndexDb, two contributors contending for one slot's exclusive group", () => {
+  test("a contributor declaring a group and one declaring none fork the slot, whichever id sorts first and whichever landed first", async () => {
     const silentId = contentId(contributorWithGroup("contended-slot", "silent", null));
 
-    // Both id orderings: an ascending-id pick is right by coincidence below and wrong above.
+    // Both id orderings, so the fork reads alike whichever contributor sorts first.
     const belowTag = tagWithIdRelativeTo("contended-slot", "menu-x", silentId, "below");
     const aboveTag = tagWithIdRelativeTo("contended-slot", "menu-x", silentId, "above");
 
@@ -1318,10 +1295,14 @@ describe("IndexDb.claimAtSlot, two contributors contending for one slot's exclus
       await backwardIndex.fold(storeOf(backward));
 
       for (const index of [forwardIndex, backwardIndex]) {
-        const winner = index.claimAtSlot(slotOf("contended-slot"));
-        expect(winner?.id).toBe(declaredId);
-        expect((winner!.record as ClaimRecord).exclusiveGroup).toBe("menu-x");
+        const fork = index.forkAtSlot(slotOf("contended-slot"));
+        expect(fork.map(({ id }) => id).sort()).toEqual([declaredId, silentId].sort());
+        expect(index.forkedSlots()).toEqual([slotOf("contended-slot")]);
+        expect(index.claimsInGroup("menu-x").map(({ id }) => id)).toEqual([declaredId]);
       }
+      expect(forwardIndex.forkAtSlot(slotOf("contended-slot"))).toEqual(
+        backwardIndex.forkAtSlot(slotOf("contended-slot")),
+      );
     }
   });
 
@@ -1422,7 +1403,8 @@ describe("IndexDb folds a module's manifest without touching its bundle", () => 
     const repo = await makeRepo("fold-module-namespaced-point");
     repos.push(repo);
     const point = `${MODULE_NAME}/verdict-shape`;
-    const contribution: ContributionEntry = { ...ruleContribution("shaped"), kind: point };
+    const { runsOnTree: _ruleOnly, ...shaped } = ruleContribution("shaped");
+    const contribution: ContributionEntry = { ...shaped, kind: point };
     const [moduleId] = await writeFixtureRecords(repo, [
       { kind: "module", value: moduleDeclaring(contribution, "module-namespaced-point") },
     ]);
@@ -1491,7 +1473,7 @@ describe("IndexDb.fold, the position a record takes within its commit", () => {
       { kind: "module" as const, value: moduleWithContributions() },
       { kind: "claim" as const, value: contributorAt("positioned", "one") },
       { kind: "claim" as const, value: contributorAt("positioned", "two") },
-      { kind: "case" as const, value: fixtureCase("positioned-case", []) },
+      { kind: "claim" as const, value: contributorAt("positioned", "three") },
     ];
     const ids = await writeFixtureRecords(repo, items);
     const commit = (await gitRevParse(repo.ctx, scopeRefName(repo.scope)))!;
@@ -1553,15 +1535,16 @@ describe("IndexDb.eventsAfter, reading the fold's events past a cursor", () => {
 describe("IndexDb's refusals of one id in two commits", () => {
   test("answer the one refused first in the log, whichever commit hash sorts first", async () => {
     const path = recordPath("claim", REFUSED_ID);
-    const bytes = (n: number) => new TextEncoder().encode(`not a record, take ${n}`);
+    // The bytes name the attempt, since a fixture repository's commits are the same on every make.
+    const bytes = (attempt: number, take: number) => new TextEncoder().encode(`not a record, ${attempt}, take ${take}`);
     let repo: FixtureRepo | undefined;
     let first = "";
     let second = "";
     for (let attempt = 0; second === "" || second > first; attempt += 1) {
       repo = await makeRepo(`refused-twice-${attempt}`);
       repos.push(repo);
-      first = await commitAroundTheStore(repo, path, bytes(1));
-      second = await commitAroundTheStore(repo, path, bytes(2));
+      first = await commitAroundTheStore(repo, path, bytes(attempt, 1));
+      second = await commitAroundTheStore(repo, path, bytes(attempt, 2));
     }
     using index = new IndexDb(await makeDbPath("index.sqlite"));
     await index.fold(storeOf(repo!));
@@ -1617,74 +1600,9 @@ describe("IndexDb.fold, a module record the store contract refuses", () => {
       about: "musai.valid",
       recordId: validId,
       commit,
-      seq: 1,
     });
+    expect(validEvent.seq).toBeGreaterThan(seededEvent.seq);
     expect(events.filter((event) => event.recordId === refusedId)).toEqual([]);
-  });
-});
-
-describe("IndexDb.fold, an attestation at a version later than the kernel writes", () => {
-  /** A revocation as a later version might write it, with a field no version here defines. */
-  const laterRevocation = (subject: RecordId, supersedes: unknown) => {
-    const bytes = canonicalBytes({
-      kind: "attestation",
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation + 1,
-      subject,
-      principal: `key:SHA256:${"k".repeat(43)}`,
-      principalClass: "person",
-      via: "signature",
-      purpose: "revoked",
-      at: "2026-09-01T00:00:00.000Z",
-      supersedes,
-      scope: "a field no version this kernel reads defines",
-    });
-    const id = rawId(bytes);
-    return { id, path: recordPath("attestation", id), bytes };
-  };
-
-  test("is refused, and what every version fixes of it is kept by its subject for a reader to verify, cold or warm alike", async () => {
-    const repo = await makeRepo("later-attestation");
-    repos.push(repo);
-    const subject = recordId({ marker: "subject" });
-    const replaced = recordId({ marker: "replaced" });
-    const later = laterRevocation(subject, [replaced]);
-    const malformed = laterRevocation("not a record id" as RecordId, [replaced]);
-    using warm = new IndexDb(await makeDbPath("warm.sqlite"));
-    await warm.fold(storeOf(repo));
-    const before = warm.watermark()!;
-    const commit = await commitFilesAroundTheStore(repo, [later, malformed]);
-    await warm.fold(storeOf(repo));
-    expect(
-      warm
-        .refusals()
-        .map((refusal) => refusal.id)
-        .sort(),
-    ).toEqual([later.id, malformed.id].sort());
-    expect(warm.attestationsBySubject(subject)).toEqual([]);
-    expect(warm.withdrawingBySubject(subject)).toEqual([
-      {
-        id: later.id,
-        record: {
-          schemaVersion: CURRENT_SCHEMA_VERSIONS.attestation + 1,
-          subject,
-          principal: `key:SHA256:${"k".repeat(43)}`,
-          via: "signature",
-          purpose: "revoked",
-          at: "2026-09-01T00:00:00.000Z",
-          supersedes: [replaced],
-        },
-        verified: null,
-      },
-    ]);
-    expect(warm.laterLandedBy(later.id, commit)).toBe(true);
-    expect(warm.laterLandedBy(later.id, before)).toBe(false);
-    expect(warm.laterLandedBy(malformed.id, commit)).toBe(false);
-    expect(warm.laterLandedBy(subject, commit)).toBe(false);
-    expect(warm.withdrawingSuperseding(replaced).map((entry) => entry.id)).toEqual([later.id]);
-
-    using cold = new IndexDb(await makeDbPath("cold.sqlite"));
-    await cold.fold(storeOf(repo));
-    expect(cold.withdrawingBySubject(subject)).toEqual(warm.withdrawingBySubject(subject));
   });
 });
 
@@ -1703,22 +1621,9 @@ describe("IndexDb.latestCommitTimeOf, records landing in commits of different da
     });
     const [claimId] = await store.putMany([{ kind: "claim", value: contributorAt("dated", "only") }]);
     instant = "2026-03-02T00:00:00.000Z";
-    const [caseId] = await store.putMany([{ kind: "case", value: fixtureCase("dated-case", [claimId!]) }]);
+    const [secondId] = await store.putMany([{ kind: "claim", value: contributorAt("dated-second", "only") }]);
     instant = "2026-03-03T00:00:00.000Z";
-    const [artifactId] = await store.putMany([
-      {
-        kind: "artifact",
-        value: {
-          kind: "artifact",
-          schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-          case: caseId!,
-          lifecycle: "drafted",
-          content: "The artifact lands after the case it belongs to.",
-          format: "text/markdown",
-          supersedes: [],
-        },
-      },
-    ]);
+    const [thirdId] = await store.putMany([{ kind: "claim", value: contributorAt("dated-third", "only") }]);
 
     using index = new IndexDb(await makeDbPath("index.sqlite"));
     await index.fold(storeOf(repo));
@@ -1728,83 +1633,11 @@ describe("IndexDb.latestCommitTimeOf, records landing in commits of different da
     for await (const commit of reader.changesSince(null, (await reader.tip())!)) {
       walked.push(commit);
     }
-    const times = walked.map((commit) => commit.committedAt);
-    expect(new Set(times).size).toBe(4);
-    expect(index.latestCommitTimeOf([claimId!, caseId!, artifactId!])).toBe(times[3]);
+    const [claimAt, secondAt, thirdAt] = walked.slice(-3).map((commit) => commit.committedAt);
+    expect(new Set([claimAt, secondAt, thirdAt]).size).toBe(3);
+    expect(index.latestCommitTimeOf([claimId!, secondId!, thirdId!])).toBe(thirdAt);
     // The maximum is over the records named, not the scope.
-    expect(index.latestCommitTimeOf([claimId!, caseId!])).toBe(times[2]);
-  });
-});
-
-describe("IndexDb.anchorsOf: an artifact's own receipts section, derived at fold", () => {
-  test("the label-to-full-id map comes from parsing an artifact's content, never from a field on the record", async () => {
-    const repo = await makeRepo("fold-artifact-anchors");
-    repos.push(repo);
-
-    const citedId = recordId({ marker: "cited-record" });
-    const label = citedId.slice("sha256:".length, "sha256:".length + 12);
-    const content = [`A claim resting on a run.[^${label}]`, "", "## Receipts", "", `[^${label}]: ${citedId}`, ""].join(
-      "\n",
-    );
-
-    const artifact = {
-      kind: "artifact" as const,
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-      case: recordId({ marker: "some-case" }),
-      lifecycle: "drafted" as const,
-      content,
-      format: "markdown",
-      supersedes: [],
-    };
-    const [artifactId] = await writeFixtureRecords(repo, [{ kind: "artifact", value: artifact }]);
-
-    const dbPath = await makeDbPath("index.sqlite");
-    using index = new IndexDb(dbPath);
-    await index.fold(storeOf(repo));
-
-    expect(index.anchorsOf(artifactId!)).toEqual([{ label, fullId: citedId }]);
-    expect(Object.keys(artifact)).not.toContain("anchors");
-  });
-
-  test("re-folding an artifact whose content changed (a new record, since a record is never edited) replaces its own anchors rather than accumulating them", async () => {
-    const repo = await makeRepo("fold-artifact-anchors-again");
-    repos.push(repo);
-
-    const firstCited = recordId({ marker: "first-cited" });
-    const firstLabel = firstCited.slice("sha256:".length, "sha256:".length + 12);
-    const first = {
-      kind: "artifact" as const,
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-      case: recordId({ marker: "some-case" }),
-      lifecycle: "drafted" as const,
-      content: [`First.[^${firstLabel}]`, "", "## Receipts", "", `[^${firstLabel}]: ${firstCited}`, ""].join("\n"),
-      format: "markdown",
-      supersedes: [],
-    };
-    const [firstId] = await writeFixtureRecords(repo, [{ kind: "artifact", value: first }]);
-
-    const dbPath = await makeDbPath("index.sqlite");
-    using index = new IndexDb(dbPath);
-    await index.fold(storeOf(repo));
-    expect(index.anchorsOf(firstId!)).toHaveLength(1);
-
-    // A second draft is a new record naming the first, with its own receipts.
-    const secondCited = recordId({ marker: "second-cited" });
-    const secondLabel = secondCited.slice("sha256:".length, "sha256:".length + 12);
-    const second = {
-      kind: "artifact" as const,
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-      case: first.case,
-      lifecycle: "drafted" as const,
-      content: [`Second.[^${secondLabel}]`, "", "## Receipts", "", `[^${secondLabel}]: ${secondCited}`, ""].join("\n"),
-      format: "markdown",
-      supersedes: [firstId!],
-    };
-    await writeFixtureRecords(repo, [{ kind: "artifact", value: second }]);
-    await index.fold(storeOf(repo));
-
-    // The first artifact's anchors are governed only by its own unchanged record.
-    expect(index.anchorsOf(firstId!)).toEqual([{ label: firstLabel, fullId: firstCited }]);
+    expect(index.latestCommitTimeOf([claimId!, secondId!])).toBe(secondAt);
   });
 });
 
@@ -1817,7 +1650,7 @@ describe("succession: what a record replacing another does to the fold", () => {
       over: { claim: claimId },
       verdict,
       reason: `the fixture's own ruling that the claim ${verdict}`,
-      brief: recordId({ marker: `brief-${verdict}` }),
+      reads: [claimId],
       supersedes: [],
     };
   }
@@ -1916,6 +1749,25 @@ describe("succession: what a record replacing another does to the fold", () => {
     expect(onSlot(cold)?.successors).toEqual(landed);
   });
 
+  test("a slot's rulings come back by id, whatever order they landed in", async () => {
+    const repo = await makeRepo("rulings-landing-order");
+    repos.push(repo);
+
+    const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claimAtSlot("ruled twice") }]);
+    const [early, late] = [
+      { ...rulingOver(claimId!, "holds"), reason: "the first ruling" },
+      { ...rulingOver(claimId!, "fails"), reason: "the second ruling" },
+    ].sort((a, b) => (recordId(a) > recordId(b) ? -1 : 1));
+    const [earlyId] = await writeFixtureRecords(repo, [{ kind: "ruling", value: early! }]);
+    const [lateId] = await writeFixtureRecords(repo, [{ kind: "ruling", value: late! }]);
+
+    using index = new IndexDb(await makeDbPath("index.sqlite"));
+    await index.fold(storeOf(repo));
+
+    expect(lateId! < earlyId!).toBe(true);
+    expect(index.rulingsFor(slotOf("ruled twice"), new Map()).map((ruling) => ruling.id)).toEqual([lateId!, earlyId!]);
+  });
+
   test("a ruling over a superseded claim does not come back on the slot", async () => {
     const repo = await makeRepo("succession-claim-superseded");
     repos.push(repo);
@@ -1969,7 +1821,7 @@ describe("a ruling's extent: one claim, or a type at a scope", () => {
       over: { type, scope },
       verdict: "fails",
       reason: "the fixture's own policy over a type at a scope",
-      brief: recordId({ marker: "policy-brief" }),
+      reads: [],
       supersedes: [],
     };
   }
@@ -2111,7 +1963,7 @@ describe("a ruling's extent: one claim, or a type at a scope", () => {
           over: { claim: claimId! },
           verdict: "holds",
           reason: "the fixture's own ruling over this one claim",
-          brief: recordId({ marker: "bound-brief" }),
+          reads: [claimId!],
           supersedes: [],
         },
       },
@@ -2126,101 +1978,6 @@ describe("a ruling's extent: one claim, or a type at a scope", () => {
     expect(index.rulingsFor(slotOf("both"), new Map()).map((ruling) => ruling.id)).toEqual(
       [boundId!, policyId!].sort((a, b) => (a < b ? -1 : 1)),
     );
-  });
-});
-
-describe("IndexDb's cases under a slug", () => {
-  test("a case under a slug answers with the record replacing it, whichever id sorts first", async () => {
-    const repo = await makeRepo("case-by-slug-succession");
-    repos.push(repo);
-    const pairs = Array.from({ length: 64 }, (_, n) => {
-      const replaced = { ...fixtureCase("revised", []), projectCommit: n.toString(16).padStart(40, "0") };
-      return { replaced, replacing: { ...replaced, overrides: { revised: true }, supersedes: [contentId(replaced)] } };
-    });
-    const { replaced, replacing } = pairs.find((pair) => contentId(pair.replaced) < contentId(pair.replacing))!;
-
-    await writeFixtureRecords(repo, [{ kind: "case", value: replaced }]);
-    const [replacingId] = await writeFixtureRecords(repo, [{ kind: "case", value: replacing }]);
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.casesAtSlug("revised").map(({ id }) => id)).toEqual([replacingId!]);
-    expect(index.cases().map(({ id }) => id)).toEqual([replacingId!]);
-    expect(index.forkedSlugs()).toEqual([]);
-  });
-
-  test("two live cases under one slug both answer, and the slug reads forked rather than by id order", async () => {
-    const repo = await makeRepo("case-by-slug-fork");
-    repos.push(repo);
-    const one = { ...fixtureCase("twice", []), overrides: { side: "one" } };
-    const two = { ...fixtureCase("twice", []), overrides: { side: "two" } };
-    const [first] = await writeFixtureRecords(repo, [{ kind: "case", value: one }]);
-    const [second] = await writeFixtureRecords(repo, [{ kind: "case", value: two }]);
-    await writeFixtureRecords(repo, [{ kind: "case", value: fixtureCase("once", []) }]);
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.casesAtSlug("twice").map(({ id }) => id)).toEqual([first!, second!].sort());
-    expect(index.forkedSlugs()).toEqual(["twice"]);
-  });
-
-  test("a case replacing another answers the artifacts drafted under the case it replaces", async () => {
-    const repo = await makeRepo("case-artifacts-succession");
-    repos.push(repo);
-    const replaced = fixtureCase("inherited", []);
-    const [replacedId] = await writeFixtureRecords(repo, [{ kind: "case", value: replaced }]);
-    const [artifactId] = await writeFixtureRecords(repo, [
-      {
-        kind: "artifact",
-        value: {
-          kind: "artifact",
-          schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-          case: replacedId!,
-          lifecycle: "drafted",
-          content: "Drafted under the case a successor replaces.",
-          format: "text/markdown",
-          supersedes: [],
-        },
-      },
-    ]);
-    const replacing = { ...replaced, overrides: { kept: true }, supersedes: [replacedId!] };
-    const [replacingId] = await writeFixtureRecords(repo, [{ kind: "case", value: replacing }]);
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.artifactsOfCase(replacingId!).map(({ id }) => id)).toEqual([artifactId!]);
-  });
-
-  test("a claim two live cases cite answers both, never the lower id alone", async () => {
-    const repo = await makeRepo("case-for-claim-fork");
-    repos.push(repo);
-    const [claimId] = await writeFixtureRecords(repo, [
-      { kind: "claim", value: contributorAt("cited-by-two", "only") },
-    ]);
-    const cited = fixtureCase("cited-by-two", [claimId!]);
-    const [one] = await writeFixtureRecords(repo, [{ kind: "case", value: { ...cited, overrides: { side: "one" } } }]);
-    const [two] = await writeFixtureRecords(repo, [{ kind: "case", value: { ...cited, overrides: { side: "two" } } }]);
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.casesForClaim(claimId!).map(({ id }) => id)).toEqual([one!, two!].sort());
-  });
-
-  test("a claim answers the live case citing it, never one a successor replaced", async () => {
-    const repo = await makeRepo("case-for-claim-succession");
-    repos.push(repo);
-    const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: contributorAt("kept-cited", "only") }]);
-    const pairs = Array.from({ length: 64 }, (_, n) => {
-      const replaced = { ...fixtureCase("kept-cited", [claimId!]), projectCommit: n.toString(16).padStart(40, "0") };
-      return { replaced, replacing: { ...replaced, overrides: { kept: true }, supersedes: [contentId(replaced)] } };
-    });
-    const { replaced, replacing } = pairs.find((pair) => contentId(pair.replaced) < contentId(pair.replacing))!;
-    await writeFixtureRecords(repo, [{ kind: "case", value: replaced }]);
-    const [replacingId] = await writeFixtureRecords(repo, [{ kind: "case", value: replacing }]);
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.casesForClaim(claimId!).map(({ id }) => id)).toEqual([replacingId!]);
   });
 });
 
@@ -2341,32 +2098,6 @@ describe("what the fold makes of a sealed value", () => {
     expect(found?.rendering).toBe("[sealed]");
     expect(index.refusals()).toEqual([]);
   });
-
-  test("a sealed artifact folds no anchors, since its receipts section is inside the ciphertext", async () => {
-    const repo = await makeRepo("sealed-artifact");
-    repos.push(repo);
-
-    const [artifactId] = await writeFixtureRecords(repo, [
-      {
-        kind: "artifact",
-        value: {
-          kind: "artifact",
-          schemaVersion: CURRENT_SCHEMA_VERSIONS.artifact,
-          case: recordId({ marker: "sealed-artifact-case" }),
-          lifecycle: "drafted",
-          content: SEALED,
-          format: "text/markdown",
-          supersedes: [],
-        },
-      },
-    ]);
-
-    using index = new IndexDb(await makeDbPath("index.sqlite"));
-    await index.fold(storeOf(repo));
-
-    expect(index.anchorsOf(artifactId!)).toEqual([]);
-    expect(index.refusals()).toEqual([]);
-  });
 });
 
 describe("IndexDb, the reverse index over every run's read-set", () => {
@@ -2380,26 +2111,30 @@ describe("IndexDb, the reverse index over every run's read-set", () => {
     return { ...run, observation: { ...run.observation, reads } };
   }
 
-  function evaluation(reads: ReturnType<typeof entry>[]): ComputedRunRecord {
+  function evaluation(reads: ReturnType<typeof entry>[], claim = "read-claim"): ComputedRunRecord {
     return {
-      ...fixtureBrief("holds"),
+      kind: "run",
+      supersedes: [],
+      schemaVersion: CURRENT_SCHEMA_VERSIONS.run,
       runKind: "evaluation",
-      recipe: { command: ["evaluate", "a/rule", slotOf("read-claim")], substrates: [] },
+      performer: RUNNER_PERFORMER,
+      determinism: "deterministic",
+      recipe: { command: ["evaluate", "a/rule", slotOf(claim)], substrates: [] },
       observation: { output: "holds", reads, cost: {} },
     };
   }
 
   async function readScope(repo: FixtureRepo): Promise<Record<string, RecordId>> {
-    const [brief, testified, evaluated, command] = await writeFixtureRecords(repo, [
-      { kind: "run", value: fixtureBrief("a brief", { reads: [shared, read("only the brief read this")] }) },
+    const [first, testified, evaluated, command] = await writeFixtureRecords(repo, [
+      { kind: "run", value: evaluation([entry(shared), entry(read("only the first read this"))], "first-claim") },
       { kind: "run", value: performedReader([entry(shared)]) },
       { kind: "run", value: evaluation([entry(read("the evaluated claim"), slotKey), entry(shared)]) },
       { kind: "run", value: fixtureRunRecord("a command reads nothing beyond its recipe") },
     ]);
-    return { brief: brief!, testified: testified!, evaluated: evaluated!, command: command! };
+    return { first: first!, testified: testified!, evaluated: evaluated!, command: command! };
   }
 
-  test("every read-set entry of a performed run, a brief and an evaluation folds to a row its key answers", async () => {
+  test("every read-set entry of a performed run and of two evaluations folds to a row its key answers", async () => {
     const repo = await makeRepo("reads-kinds");
     repos.push(repo);
     const runs = await readScope(repo);
@@ -2407,13 +2142,13 @@ describe("IndexDb, the reverse index over every run's read-set", () => {
     await index.fold(storeOf(repo));
 
     expect(index.readersOf(shared).map((row) => row.reader)).toEqual(
-      expect.arrayContaining([runs["brief"], runs["testified"], runs["evaluated"]]),
+      expect.arrayContaining([runs["first"], runs["testified"], runs["evaluated"]]),
     );
     expect(index.readersOf(shared)).toHaveLength(3);
     expect(index.readersOf(slotKey)).toEqual([
       { reader: runs["evaluated"], consumed: entry(read("the evaluated claim")).consumed },
     ]);
-    expect(index.readersOf(read("only the brief read this")).map((row) => row.reader)).toEqual([runs["brief"]]);
+    expect(index.readersOf(read("only the first read this")).map((row) => row.reader)).toEqual([runs["first"]]);
     expect(index.readersOf(read("nobody read this"))).toEqual([]);
   });
 
@@ -2481,20 +2216,37 @@ describe("IndexDb, the reverse index over every run's read-set", () => {
     expect(index.reachOf(read("nobody read this"))).toEqual([]);
   });
 
-  test("a receipt for a recipe reaches the readers of the recipe that landed before it, and no reader after", async () => {
+  test("a receipt for a recipe reaches the readers of an earlier one on the inputs it read, and none of another's", async () => {
     const repo = await makeRepo("reads-recipe");
     repos.push(repo);
-    const receipt = (output: string) => fixtureRunRecord(output);
-    const recipeKey = `recipe:${recordId(receipt("any").recipe)}`;
-    const [first] = await writeFixtureRecords(repo, [{ kind: "run", value: receipt("on the first tree") }]);
-    await writeFixtureRecords(repo, [{ kind: "run", value: receipt("on another tree") }]);
+    const receipt = (output: string, tree: string, at: string): PerformedRunRecord => {
+      const run = fixtureRunRecord(output);
+      return {
+        ...run,
+        observation: {
+          ...run.observation,
+          resolved: [{ name: "tree", digest: { gitTree: tree.repeat(40) } }],
+          startedAt: timestamp(at),
+          finishedAt: timestamp(at),
+        },
+      };
+    };
+    const recipeKey = `recipe:${recordId(receipt("any", "a", "2026-01-01T00:00:00.000Z").recipe)}`;
+    const [first] = await writeFixtureRecords(repo, [
+      { kind: "run", value: receipt("on the first tree", "a", "2026-01-01T00:00:01.000Z") },
+    ]);
+    await writeFixtureRecords(repo, [
+      { kind: "run", value: receipt("on another tree", "b", "2026-01-01T00:00:02.000Z") },
+    ]);
     // Back on the first tree, the evaluation rests on the first receipt though a later one exists.
     const [reader] = await writeFixtureRecords(repo, [{ kind: "run", value: evaluation([entry(first!, recipeKey)]) }]);
     using index = new IndexDb(await makeDbPath("index.sqlite"));
     await index.fold(storeOf(repo));
     expect(index.reachOf(recipeKey)).toEqual([]);
 
-    await writeFixtureRecords(repo, [{ kind: "run", value: receipt("a receipt landed since") }]);
+    await writeFixtureRecords(repo, [
+      { kind: "run", value: receipt("on the first tree again", "a", "2026-01-01T00:00:03.000Z") },
+    ]);
     await index.fold(storeOf(repo));
 
     expect(index.reachOf(recipeKey).map((row) => row.reader)).toEqual([reader]);
@@ -2514,6 +2266,6 @@ describe("IndexDb, the reverse index over every run's read-set", () => {
     expect(reopened.watermark()).toBeNull();
     await reopened.fold(storeOf(repo));
 
-    expect(reopened.readersOf(read("only the brief read this")).map((row) => row.reader)).toEqual([runs["brief"]]);
+    expect(reopened.readersOf(read("only the first read this")).map((row) => row.reader)).toEqual([runs["first"]]);
   });
 });

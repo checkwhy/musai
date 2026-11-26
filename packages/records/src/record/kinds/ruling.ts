@@ -2,7 +2,7 @@ import { isRecordId, type RecordId } from "../../canonical/canonicalize.js";
 import { isPlainObject } from "../../canonical/plain-object.js";
 import { type Conditions, parseConditions } from "../../conditions/condition-value.js";
 import type { DraftResult, KindContract } from "../contract.js";
-import { invalid, parseRecordIdList, parseSalt, type Salted, withoutSalt } from "../fields.js";
+import { invalid, parseRecordIdList, parseSalt, type Salted } from "../fields.js";
 import { isSealedValue, type SealableText } from "../sealed.js";
 
 /** One claim, or a policy: every claim of a type whose conditions a scope contains. */
@@ -16,7 +16,9 @@ export interface RulingRecord extends Salted {
   over: RulingExtent;
   verdict: "holds" | "fails";
   reason: SealableText;
-  brief: RecordId;
+  /** The claim and the evidence its status rested on when ruled, sorted: the ruling is stale once
+   * one of them no longer stands. */
+  reads: RecordId[];
   /** The records this one replaces; a correction is a successor, never an edit. */
   supersedes: RecordId[];
 }
@@ -66,7 +68,7 @@ function validateRuling(fields: Record<string, unknown>): DraftResult<RulingDraf
       return invalid(`ruling.${removed} no longer belongs on a ruling record: ${reason}`);
     }
   }
-  const { verdict, reason, brief } = fields;
+  const { verdict, reason } = fields;
   const supersedes = parseRecordIdList(fields["supersedes"], "ruling", "supersedes", "empty when nothing is replaced");
   if (!supersedes.ok) {
     return invalid(supersedes.error);
@@ -81,8 +83,9 @@ function validateRuling(fields: Record<string, unknown>): DraftResult<RulingDraf
   if (typeof reason !== "string" && !isSealedValue(reason)) {
     return invalid("ruling.reason must be a string or a sealed value");
   }
-  if (!isRecordId(brief)) {
-    return invalid("ruling.brief must be a record id naming the brief run whose reads are this ruling's evidence");
+  const reads = parseRecordIdList(fields["reads"], "ruling", "reads", "empty for a policy ruling");
+  if (!reads.ok) {
+    return invalid(reads.error);
   }
   const salt = parseSalt(fields, "ruling");
   if (!salt.ok) {
@@ -93,7 +96,7 @@ function validateRuling(fields: Record<string, unknown>): DraftResult<RulingDraf
     over: extent.over,
     verdict: verdict as RulingRecord["verdict"],
     reason: reason as SealableText,
-    brief,
+    reads: reads.ids,
     supersedes: supersedes.ids,
     ...salt.field,
   };
@@ -102,12 +105,8 @@ function validateRuling(fields: Record<string, unknown>): DraftResult<RulingDraf
 
 export const rulingContract: KindContract<"ruling", RulingDraft> = {
   kind: "ruling",
-  version: 4,
-  normalizers: {
-    // The top-level claim moves into the extent, or the removed-fields check would refuse it.
-    2: ({ claim, ...rest }) => ({ ...withoutSalt(rest), over: { claim }, supersedes: [] }),
-    3: withoutSalt,
-  },
+  version: 5,
+  normalizers: {},
   numberPolicy: { schemaVersion: "measured" },
   sealedPaths: new Set(["$.reason"]),
   packMayDraft: false,

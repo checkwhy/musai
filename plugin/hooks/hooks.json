@@ -1,5 +1,5 @@
 {
-  "description": "The two hooks whose handlers call an operation this repository's own kernel already runs: doctor at session start, and at stop the check that mints a receipt for a turn claiming tests pass, or proposes one.",
+  "description": "The hooks whose handlers call an operation this repository's own kernel already runs: doctor at session start, and which claims checked in the folder no longer hold; after a Bash call, a pointer from a check or proof run by hand to the claim that checks it, or the check that would, and after an edit, the claims that read the edited file; and at stop the check that mints a receipt for a turn claiming tests pass, or proposes one, keeping the turn's hand runs as its testimony.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,24 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" doctor --workspace \"${CLAUDE_PROJECT_DIR}\" --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" doctor --json",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook session-start --input - --json",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook post-tool --input - --json",
             "timeout": 30
           }
         ]
@@ -19,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook stop --workspace \"${CLAUDE_PROJECT_DIR}\" --input - --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook stop --input - --json",
             "timeout": 600
           }
         ]

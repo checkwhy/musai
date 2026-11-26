@@ -1,0 +1,14 @@
+{
+  "response": {
+    "refusal": "the transcript is not Claude Code's: none of its lines is a user or assistant entry carrying a message"
+  },
+  "reads": [],
+  "rounds": [
+    {
+      "output": {
+        "refusal": "the transcript is not Claude Code's: none of its lines is a user or assistant entry carrying a message"
+      },
+      "reads": []
+    }
+  ]
+}

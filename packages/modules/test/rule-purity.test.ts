@@ -167,6 +167,25 @@ describe("checkRuleImports refuses a source declaring anything beyond a type-onl
     expect(checkRuleImports(source)).toEqual([]);
   });
 
+  test("a quote inside a regex literal opens no string, so the literals after it stay masked", () => {
+    const source = [
+      `import type { Rule } from "../../src/rule/contract.js";`,
+      `const bare = (text: string) => text.replace(/^["']+/g, "").split(/[^a-z']+/);`,
+      `const label = "export the scene from " + bare("x") + " to the import";`,
+      `export const regexRule: Rule = (_input) => ({ kind: "verdict", label: "open", reason: label });`,
+    ].join("\n");
+    expect(checkRuleImports(source)).toEqual([]);
+  });
+
+  test("a slash that divides masks nothing, so a dependency after it is still reported", () => {
+    const source = [
+      `import type { Rule } from "../../src/rule/contract.js";`,
+      `const half = (count: number) => count / 2 + Number(import("node:fs")) / 2;`,
+      `export const divideRule: Rule = (_input) => ({ kind: "verdict", label: "open", reason: String(half) });`,
+    ].join("\n");
+    expect(checkRuleImports(source)).toContainEqual({ specifier: "node:fs", line: 2 });
+  });
+
   test("a dependency declared through a form other than the one permitted is reported even when its specifier names the contract", () => {
     const source = [
       `import type { Rule } from "../../src/rule/contract.js";`,

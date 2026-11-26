@@ -8,7 +8,7 @@ import { Worker } from "node:worker_threads";
 import { versionString } from "@musai/records";
 import { gatewaySource } from "@musai/test-support";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
-import { HOSTS, type ModuleHost } from "../src/module/hosts.js";
+import type { ModuleHost } from "../src/module/hosts.js";
 import {
   ENVELOPE_PROTOCOL,
   type EnvelopeRequest,
@@ -503,24 +503,12 @@ interface RunningHost {
   readonly host: ModuleHost;
 }
 
-/** Every host this machine can run, each skipped one logged by name; since two rows are always
- * available, a run that skipped every host fails. */
+/** The host as a caller holds it, named for the soft assertions below. */
 async function everyAvailableHost(): Promise<readonly RunningHost[]> {
-  const running: RunningHost[] = [];
-  for (const descriptor of HOSTS) {
-    if (await descriptor.available()) {
-      running.push({ name: descriptor.name, host: descriptor.create() });
-    } else {
-      process.stdout.write(
-        `host: skipped ${descriptor.name} — this machine does not provide what this host needs to run\n`,
-      );
-    }
-  }
-  expect(new Set(running.map((entry) => entry.host.constructor)).size).toBeGreaterThanOrEqual(2);
-  return running;
+  return [{ name: "in-process", host: new InProcessHost() }];
 }
 
-describe("a module's source runs strict on every host, as its bundle does", () => {
+describe("a module's source runs strict, as its bundle does", () => {
   let scratchDir: string;
 
   beforeAll(async () => {
@@ -533,7 +521,7 @@ describe("a module's source runs strict on every host, as its bundle does", () =
     ]);
   });
 
-  test("refuses a module that assigns to an undeclared name, on every host", async () => {
+  test("refuses a module that assigns to an undeclared name", async () => {
     const modulePath = join(scratchDir, "assigns-an-undeclared-name.rule.ts");
     for (const { name, host } of await everyAvailableHost()) {
       try {
@@ -553,7 +541,7 @@ describe("a module's source runs strict on every host, as its bundle does", () =
     }
   });
 
-  test("a module reads its own position at the line its source puts it, on every host", async () => {
+  test("a module reads its own position at the line its source puts it", async () => {
     const modulePath = join(scratchDir, "reads-its-own-position.rule.ts");
     const line = READS_ITS_OWN_POSITION_GATEWAY.split("\n").indexOf(READS_ITS_OWN_POSITION_STATEMENT) + 1;
     expect(line, "the statement's line in the source written").toBeGreaterThan(0);
@@ -577,7 +565,7 @@ describe("a module's source runs strict on every host, as its bundle does", () =
     }
   });
 
-  test("a module whose source starts with a hashbang loads and answers, its lines where its source puts them, on every host", async () => {
+  test("a module whose source starts with a hashbang loads and answers, its lines where its source puts them", async () => {
     const modulePath = join(scratchDir, "starts-with-a-hashbang.rule.ts");
     const line = STARTS_WITH_A_HASHBANG_GATEWAY.split("\n").indexOf(READS_ITS_OWN_POSITION_STATEMENT) + 1;
     expect(line, "the statement's line in the source written").toBeGreaterThan(1);

@@ -1,0 +1,70 @@
+{
+  "response": {
+    "put": [
+      {
+        "kind": "claim",
+        "value": {
+          "kind": "claim",
+          "schemaVersion": 4,
+          "supersedes": [],
+          "type": "triple@1",
+          "about": [
+            "https://example.test/ledger/1"
+          ],
+          "conditions": {
+            "subject": "https://example.test/ledger/1",
+            "predicate": "notes",
+            "object": "owl-3 reproduces; bat-2 holds"
+          },
+          "canonical": {
+            "subject": "https://example.test/ledger/1",
+            "predicate": "notes",
+            "object": "owl-3 reproduces; bat-2 holds"
+          },
+          "rendering": "https://example.test/ledger/1 notes owl-3 reproduces; bat-2 holds",
+          "evidence": [],
+          "exclusiveGroup": null
+        }
+      }
+    ],
+    "attest": [],
+    "needs": []
+  },
+  "reads": [],
+  "rounds": [
+    {
+      "output": {
+        "put": [
+          {
+            "kind": "claim",
+            "value": {
+              "kind": "claim",
+              "schemaVersion": 4,
+              "supersedes": [],
+              "type": "triple@1",
+              "about": [
+                "https://example.test/ledger/1"
+              ],
+              "conditions": {
+                "subject": "https://example.test/ledger/1",
+                "predicate": "notes",
+                "object": "owl-3 reproduces; bat-2 holds"
+              },
+              "canonical": {
+                "subject": "https://example.test/ledger/1",
+                "predicate": "notes",
+                "object": "owl-3 reproduces; bat-2 holds"
+              },
+              "rendering": "https://example.test/ledger/1 notes owl-3 reproduces; bat-2 holds",
+              "evidence": [],
+              "exclusiveGroup": null
+            }
+          }
+        ],
+        "attest": [],
+        "needs": []
+      },
+      "reads": []
+    }
+  ]
+}

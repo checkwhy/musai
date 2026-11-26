@@ -1,16 +1,14 @@
-import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type DerivationJson, EVIDENCE_ORDER, formatFloorDecision, formatSetAsideDecision } from "@musai/evaluate";
+import { type DerivationJson, EVIDENCE_ORDER, formatFloorDecision, formatSetAsideDecision } from "@musai/api-core";
 import {
   ACTIONS,
   ANY_SCOPE,
   BRIEF_MEDIA_TYPE,
-  type CaseRecord,
   type ClaimRecord,
   type ClaimTypeDeclaration,
-  type ComputedRunRecord,
   CREW_MEDIA_TYPE,
   CURRENT_SCHEMA_VERSIONS,
   canonicalBytes,
@@ -29,16 +27,17 @@ import {
   versionString,
 } from "@musai/records";
 import { performRecipe, RUNNER_PERFORMER } from "@musai/run";
-import { gitRevParse, readTrustBranch, Store } from "@musai/store";
+import { gitRevParse, readTrustBranch, readTrustTip, Store } from "@musai/store";
 import {
   allowedSignersLine,
   commitAroundTheStore,
+  copyCleanModule,
   type FixtureRepo,
-  fixtureBrief,
   fixWorkspaceKey,
   generateTestKey,
+  landAttestation,
   makeFixtureRepo,
-  pseudonymOf,
+  operatorEnvironment,
   removeTrustFile,
   type TestKey,
   writeFixtureRecords,
@@ -47,6 +46,7 @@ import {
 import { may, mintAttestation, parseAllowedSigners, parseRoles, roleMatrix, signAttestation } from "@musai/trust";
 import { type ExecaError, execa } from "execa";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { installerKey, installerLines, vouchForModules } from "../vouch.js";
 
 const CLI_PATH = fileURLToPath(new URL("../../dist/bin/cli.js", import.meta.url));
 
@@ -131,27 +131,18 @@ function claimRecord(id: string, evidence: ClaimRecord["evidence"], statement = 
   };
 }
 
-/** A brief whose `reads` name exactly `runIds`: the evidence snapshot of a ruling citing it. */
-function briefRunCiting(...runIds: readonly RecordId[]): ComputedRunRecord {
-  return fixtureBrief(`brief citing ${runIds.join(",")}`, { reads: runIds });
-}
-
-/** Stores a ruling over `claimId`, its brief, and the made attestation naming who ruled. */
+/** Stores a ruling over `claimId`, decided over what it cites, and the attestation `by` signs. */
 async function writeRuling(
   repo: FixtureRepo,
   options: {
     readonly claimId: RecordId;
     readonly verdict: "holds" | "fails";
     readonly reason: string;
-    readonly principal: string;
+    readonly by: TestKey;
     readonly principalClass: "person" | "agent";
-    readonly via?: "elicitation" | "tty" | "signature" | "model";
-    readonly signWith?: TestKey;
     readonly citing?: readonly RecordId[];
   },
 ): Promise<RecordId> {
-  const brief = options.citing ? briefRunCiting(...options.citing) : fixtureBrief(`brief for ${options.claimId}`);
-  const [briefId] = await writeFixtureRecords(repo, [{ kind: "run", value: brief }]);
   const ruling: RulingRecord = {
     kind: "ruling",
     supersedes: [],
@@ -159,25 +150,41 @@ async function writeRuling(
     over: { claim: options.claimId },
     verdict: options.verdict,
     reason: options.reason,
-    brief: briefId!,
+    reads: [...(options.citing ?? [])],
   };
   const [rulingId] = await writeFixtureRecords(repo, [{ kind: "ruling", value: ruling }]);
-  const attestation = mintAttestation({
-    subject: rulingId!,
-    principal: options.principal,
-    principalClass: options.principalClass,
-    via: options.via ?? "tty",
-    purpose: "made",
-    at: FIXED_INSTANT,
-  });
-  if (options.signWith) {
-    const signature = await signAttestation({ attestation, keyPath: options.signWith.keyPath });
-    await writeFixtureRecords(repo, [{ kind: "attestation", value: attestation.record, signature }]);
-  } else {
-    await writeFixtureRecords(repo, [{ kind: "attestation", value: attestation.record }]);
-  }
+  await attested(repo, rulingId!, options.by, options.principalClass, "made");
   return rulingId!;
 }
+
+/** Lands `by`'s signed attestation over `subject`, under the trust's tip. */
+async function attested(
+  repo: FixtureRepo,
+  subject: RecordId,
+  by: TestKey,
+  principalClass: "person" | "agent",
+  purpose: "made" | "asserted",
+): Promise<RecordId> {
+  return landAttestation(
+    repo,
+    { subject, principal: by.principal, principalClass, via: "tty", purpose, at: FIXED_INSTANT },
+    by,
+  );
+}
+
+let arbiter: Promise<TestKey> | undefined;
+
+/** One key the tests name as a person ruling, registered only where a test's trust lists it. */
+function arbiterKey(): Promise<TestKey> {
+  arbiter ??= generateTestKey("arbiter");
+  return arbiter;
+}
+
+afterAll(async () => {
+  if (arbiter !== undefined) {
+    await rm((await arbiter).dir, { recursive: true, force: true });
+  }
+});
 
 interface StatusLine {
   readonly label: string;
@@ -249,6 +256,20 @@ async function runStatus(repo: FixtureRepo, slot: string): Promise<StatusLine> {
   return status;
 }
 
+/** Writes `roles` and `signers` beside the workspace's own key and the fixture's installer, whose
+ * signed word installs its modules. */
+async function grantRoles(repo: FixtureRepo, roles: string, signers: readonly TestKey[] = []): Promise<void> {
+  const installer = await installerLines();
+  const listed = [repo.key, ...signers].map((key) => allowedSignersLine(key)).join("");
+  await writeTrustFile(repo.ctx, "allowed-signers", `${listed}${installer.signers}`);
+  await writeTrustFile(repo.ctx, "roles", `${repo.key.principal} owner any\n${roles}${installer.roles}`);
+  await vouchForModules(
+    new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now }),
+    await installerKey(),
+    repo.now(),
+  );
+}
+
 /** The derivation's own lines from `why --full`, without the verdict or a run's details. */
 async function runWhyText(repo: FixtureRepo, slot: string): Promise<DerivationLine[]> {
   const { stdout } = await execa("node", [
@@ -300,14 +321,7 @@ describe("the labelling every verb reaches: evidence kind decides, not array ord
     receiptRunId = runId!;
     agentJudgmentRunId = testimonyId!;
 
-    const attestation = mintAttestation({
-      subject: agentJudgmentRunId,
-      principal: pseudonymOf("reviewer-bot"),
-      principalClass: "agent",
-      via: "tty",
-      purpose: "asserted",
-      at: FIXED_INSTANT,
-    });
+    await attested(repo, agentJudgmentRunId, repo.key, "agent", "asserted");
 
     const weakFirst = claimRecord("order-weak-first", [
       edge(agentJudgmentRunId, "guess"),
@@ -319,7 +333,6 @@ describe("the labelling every verb reaches: evidence kind decides, not array ord
     ]);
 
     await writeFixtureRecords(repo, [
-      { kind: "attestation", value: attestation.record },
       { kind: "claim", value: weakFirst },
       { kind: "claim", value: strongFirst },
     ]);
@@ -448,27 +461,11 @@ describe("a testimony run's evidence kind follows the vouching principal's class
       { kind: "run", value: personRun },
       { kind: "run", value: agentRun },
     ]);
-    const personAttestation = mintAttestation({
-      subject: personRunId!,
-      principal: pseudonymOf("reviewer@example.com"),
-      principalClass: "person",
-      via: "tty",
-      purpose: "asserted",
-      at: FIXED_INSTANT,
-    });
-    const agentAttestation = mintAttestation({
-      subject: agentRunId!,
-      principal: pseudonymOf("reviewer-bot"),
-      principalClass: "agent",
-      via: "tty",
-      purpose: "asserted",
-      at: FIXED_INSTANT,
-    });
+    await attested(repo, personRunId!, repo.key, "person", "asserted");
+    await attested(repo, agentRunId!, repo.key, "agent", "asserted");
     const personClaim = claimRecord("person-judgment-claim", [edge(personRunId!, "judgment")]);
     const agentClaim = claimRecord("agent-judgment-claim", [edge(agentRunId!, "judgment")]);
     await writeFixtureRecords(repo, [
-      { kind: "attestation", value: personAttestation.record },
-      { kind: "attestation", value: agentAttestation.record },
       { kind: "claim", value: personClaim },
       { kind: "claim", value: agentClaim },
     ]);
@@ -522,20 +519,12 @@ describe("a slot with two contributors is labelled from the union of their evide
       { kind: "run", value: receiptRun },
     ]);
     receiptRunId = runId!;
-    const attestation = mintAttestation({
-      subject: agentRunId!,
-      principal: pseudonymOf("reviewer-bot"),
-      principalClass: "agent",
-      via: "tty",
-      purpose: "asserted",
-      at: FIXED_INSTANT,
-    });
+    await attested(repo, agentRunId!, repo.key, "agent", "asserted");
 
     const firstContributor = claimRecord("union-claim", [edge(agentRunId!, "guess")], "first contributor");
     const secondContributor = claimRecord("union-claim", [edge(receiptRunId, "result")], "second contributor");
 
     await writeFixtureRecords(repo, [
-      { kind: "attestation", value: attestation.record },
       { kind: "claim", value: firstContributor },
       { kind: "claim", value: secondContributor },
     ]);
@@ -557,7 +546,7 @@ describe("a stored ruling decides the status the CLI prints and names itself in 
   let repo: FixtureRepo;
   let receiptRunId: RecordId;
   let rulingId: RecordId;
-  const RULING_PRINCIPAL = pseudonymOf("arbiter@example.com");
+  const rulingPrincipal = () => repo.key.principal;
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-ruling", [CLAIM_DECLARATION]);
@@ -572,7 +561,7 @@ describe("a stored ruling decides the status the CLI prints and names itself in 
       claimId: claimId!,
       verdict: "fails",
       reason: "the receipt does not reflect what actually shipped",
-      principal: RULING_PRINCIPAL,
+      by: repo.key,
       principalClass: "person",
       citing: [receiptRunId],
     });
@@ -599,24 +588,23 @@ describe("a stored ruling decides the status the CLI prints and names itself in 
     expect(stdout.trim()).toBe(`✗ fails · ${slotOf("ruled-claim").slice(7, 19)} · ruling ${rulingId.slice(7, 19)}`);
   });
 
-  test("why renders the claim, the ruling naming its authority and principal, the brief it cites, and the overruled run as a set-aside", async () => {
+  test("why renders the claim, the ruling naming its authority and principal, and the overruled run it read as a set-aside", async () => {
     const textLines = await runWhyText(repo, slotOf("ruled-claim"));
     const json = await runWhyJson(repo, slotOf("ruled-claim"));
 
-    expect(textLines).toHaveLength(4);
+    expect(textLines).toHaveLength(3);
     expect(countJsonNodes(json)).toBe(textLines.length);
 
-    const [claimLine, rulingLine, briefLine, setAsideLine] = textLines;
+    const [claimLine, rulingLine, setAsideLine] = textLines;
     expect(claimLine!.beat).toBe(`${receiptRunId}#${rendered("result")}`);
     expect(rulingLine!.label).toBe("ruling");
     expect(rulingLine!.id).toBe(rulingId);
     expect(rulingLine!.decidedBy).toContain("person");
-    expect(rulingLine!.decidedBy).toContain(RULING_PRINCIPAL);
-    expect(briefLine!.label).toBe("brief");
+    expect(rulingLine!.decidedBy).toContain(rulingPrincipal());
     expect(setAsideLine!.label).toBe("set-aside");
     expect(setAsideLine!.id).toBe(receiptRunId);
     expect(setAsideLine!.decidedBy).toBe(
-      formatSetAsideDecision(RULING_PRINCIPAL, "the receipt does not reflect what actually shipped"),
+      formatSetAsideDecision(rulingPrincipal(), "the receipt does not reflect what actually shipped"),
     );
 
     const textIds = textLines.map((line) => line.id);
@@ -638,7 +626,7 @@ describe("a stored ruling decides the status the CLI prints and names itself in 
       claimId: claimId!,
       verdict: "fails",
       reason: "",
-      principal: RULING_PRINCIPAL,
+      by: repo.key,
       principalClass: "person",
     });
 
@@ -667,7 +655,6 @@ describe("a ruling agreeing with the receipt it overlaps renders no set-aside ho
   let repo: FixtureRepo;
   let receiptRunId: RecordId;
   let rulingId: RecordId;
-  const RULING_PRINCIPAL = pseudonymOf("arbiter@example.com");
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-ruling-agrees", [CLAIM_DECLARATION]);
@@ -682,7 +669,7 @@ describe("a ruling agreeing with the receipt it overlaps renders no set-aside ho
       claimId: claimId!,
       verdict: "holds",
       reason: "the receipt is correct and the ruling confirms it",
-      principal: RULING_PRINCIPAL,
+      by: repo.key,
       principalClass: "person",
       citing: [receiptRunId],
     });
@@ -698,18 +685,17 @@ describe("a ruling agreeing with the receipt it overlaps renders no set-aside ho
     expect(status.winner).toBe(rulingId);
   });
 
-  test("why renders the claim, the ruling, the brief it cites and the receipt it read, with no set-aside label anywhere", async () => {
+  test("why renders the claim, the ruling and the receipt it read, with no set-aside label anywhere", async () => {
     const textLines = await runWhyText(repo, slotOf("agreeing-ruling-claim"));
     const json = await runWhyJson(repo, slotOf("agreeing-ruling-claim"));
 
-    expect(textLines).toHaveLength(4);
+    expect(textLines).toHaveLength(3);
     expect(countJsonNodes(json)).toBe(textLines.length);
 
-    const [claimLine, rulingLine, briefLine, runLine] = textLines;
+    const [claimLine, rulingLine, runLine] = textLines;
     expect(claimLine!.beat).toBe(`${receiptRunId}#${rendered("result")}`);
     expect(rulingLine!.label).toBe("ruling");
     expect(rulingLine!.id).toBe(rulingId);
-    expect(briefLine!.label).toBe("brief");
     expect(runLine!.label).toBe("run");
     expect(runLine!.id).toBe(receiptRunId);
 
@@ -729,19 +715,18 @@ describe("a ruling agreeing with the receipt it overlaps renders no set-aside ho
 describe("two principals agreeing over one ruling record produce one ruling, two attestations", () => {
   let repo: FixtureRepo;
   let rulingId: RecordId;
-  const FIRST_PRINCIPAL = pseudonymOf("alice@example.com");
-  const SECOND_PRINCIPAL = pseudonymOf("bob@example.com");
+  let first: TestKey;
+  let second: TestKey;
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-two-attestations", [CLAIM_DECLARATION]);
+    [first, second] = await Promise.all([generateTestKey("alice"), generateTestKey("bob")]);
+    await grantRoles(repo, `${first.principal} owner any\n${second.principal} owner any\n`, [first, second]);
     const receiptRun = runRecord("run", "the receipt two principals agree the ruling overrides");
     const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: receiptRun }]);
     const claim = claimRecord("two-attestation-claim", [edge(runId!, "result")]);
     const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
 
-    const [briefId] = await writeFixtureRecords(repo, [
-      { kind: "run", value: fixtureBrief("brief both principals saw") },
-    ]);
     const ruling: RulingRecord = {
       kind: "ruling",
       supersedes: [],
@@ -749,35 +734,19 @@ describe("two principals agreeing over one ruling record produce one ruling, two
       over: { claim: claimId! },
       verdict: "fails",
       reason: "both reviewers agree the receipt does not reflect what shipped",
-      brief: briefId!,
+      reads: [],
     };
     const [id] = await writeFixtureRecords(repo, [{ kind: "ruling", value: ruling }]);
     rulingId = id!;
 
-    const first = mintAttestation({
-      subject: rulingId,
-      principal: FIRST_PRINCIPAL,
-      principalClass: "person",
-      via: "tty",
-      purpose: "made",
-      at: FIXED_INSTANT,
-    });
-    const second = mintAttestation({
-      subject: rulingId,
-      principal: SECOND_PRINCIPAL,
-      principalClass: "person",
-      via: "tty",
-      purpose: "made",
-      at: FIXED_INSTANT,
-    });
-    await writeFixtureRecords(repo, [
-      { kind: "attestation", value: first.record },
-      { kind: "attestation", value: second.record },
-    ]);
+    await attested(repo, rulingId, first, "person", "made");
+    await attested(repo, rulingId, second, "person", "made");
   });
 
   afterAll(async () => {
     await repo.cleanup();
+    await rm(first.dir, { recursive: true, force: true });
+    await rm(second.dir, { recursive: true, force: true });
   });
 
   test("status still reports the one ruling's verdict, never duplicating it", async () => {
@@ -791,8 +760,8 @@ describe("two principals agreeing over one ruling record produce one ruling, two
     const rulingLine = textLines.find((line) => line.label === "ruling");
     expect(rulingLine).toBeDefined();
     expect(rulingLine!.id).toBe(rulingId);
-    expect(rulingLine!.decidedBy).toContain(FIRST_PRINCIPAL);
-    expect(rulingLine!.decidedBy).toContain(SECOND_PRINCIPAL);
+    expect(rulingLine!.decidedBy).toContain(first.principal);
+    expect(rulingLine!.decidedBy).toContain(second.principal);
   });
 });
 
@@ -800,10 +769,11 @@ describe("the role matrix and the trust branch's floor gate what a stored ruling
   let repo: FixtureRepo;
   let receiptRunId: RecordId;
   let rulingId: RecordId;
-  const PRINCIPAL = pseudonymOf("arbiter@example.com");
+  let arbiter: TestKey;
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-matrix", [CLAIM_DECLARATION]);
+    arbiter = await arbiterKey();
     const receiptRun = runRecord("run", "the receipt the ruling overrides");
     const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: receiptRun }]);
     receiptRunId = runId!;
@@ -811,11 +781,12 @@ describe("the role matrix and the trust branch's floor gate what a stored ruling
     const claim = claimRecord("matrix-claim", [edge(receiptRunId, "result")]);
     const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
 
+    await grantRoles(repo, `${arbiter.principal} delegate any\n`, [arbiter]);
     rulingId = await writeRuling(repo, {
       claimId: claimId!,
       verdict: "fails",
       reason: "the receipt does not reflect what actually shipped",
-      principal: PRINCIPAL,
+      by: arbiter,
       principalClass: "person",
     });
   });
@@ -824,21 +795,33 @@ describe("the role matrix and the trust branch's floor gate what a stored ruling
     await repo.cleanup();
   });
 
-  test("with both trust files empty, the ruling decides at the tier it declares", async () => {
-    const status = await runStatus(repo, slotOf("matrix-claim"));
-    expect(status.label).toBe("fails");
-    expect(status.winner).toBe(rulingId);
+  test("a ruling by a key the trust does not list decides nothing, reading the claim open with the contested-authority reason", async () => {
+    const stranger = await generateTestKey("stranger");
+    const [claimId] = await writeFixtureRecords(repo, [
+      { kind: "claim", value: claimRecord("unlisted-claim", [edge(receiptRunId, "result")]) },
+    ]);
+    await writeRuling(repo, {
+      claimId: claimId!,
+      verdict: "fails",
+      reason: "a stranger's word",
+      by: stranger,
+      principalClass: "person",
+    });
+    const status = await runStatus(repo, slotOf("unlisted-claim"));
+    expect(status.label).toBe("open");
+    expect(status.reason).toBe("contested-authority");
+    await rm(stranger.dir, { recursive: true, force: true });
   });
 
-  test("granting the principal only delegate evaluates the ruling as outside authority, reading the claim open with the contested-authority reason", async () => {
-    await writeTrustFile(repo.ctx, "roles", `${PRINCIPAL} delegate any\n`);
+  test("a ruling made by a principal granted only delegate is outside authority, reading the claim open with the contested-authority reason", async () => {
     const status = await runStatus(repo, slotOf("matrix-claim"));
     expect(status.label).toBe("open");
     expect(status.reason).toBe("contested-authority");
   });
 
-  test("granting the principal maintainer lets the ruling decide again", async () => {
-    await writeTrustFile(repo.ctx, "roles", `${PRINCIPAL} maintainer any\n`);
+  test("once the principal is granted maintainer, its attestation made under that grant lets the ruling decide", async () => {
+    await grantRoles(repo, `${arbiter.principal} maintainer any\n`, [arbiter]);
+    await attested(repo, rulingId, arbiter, "person", "made");
     const status = await runStatus(repo, slotOf("matrix-claim"));
     expect(status.label).toBe("fails");
     expect(status.winner).toBe(rulingId);
@@ -894,7 +877,7 @@ describe("a ruling committed around the store never decides a claim", () => {
       authority: "floor",
       verdict: "fails",
       reason: "a tier no ruling record may declare",
-      brief: recordId({ example: "a brief this refused ruling would have cited" }),
+      reads: [recordId({ example: "a record this refused ruling would have read" })],
     });
     refusedPath = recordPath("ruling", rawId(bytes));
     await commitAroundTheStore(repo, refusedPath, bytes);
@@ -926,16 +909,11 @@ describe("a ruling committed around the store never decides a claim", () => {
   });
 });
 
-describe("at signing level person, a human attestation counts only once its signature verifies", () => {
+describe("an attestation counts only once its signature verifies against a key the trust lists", () => {
   let repo: FixtureRepo;
   let key: TestKey;
+  let agent: TestKey;
   let testimonyId: RecordId;
-  let unsignedAttestationId: RecordId;
-  let tamperedAttestationId: RecordId;
-  let testimonyAttestationId: RecordId;
-  const UNSIGNED_PERSON = pseudonymOf("unsigned@example.com");
-  const AGENT = pseudonymOf("reviewer-bot");
-  const SET_SLUG = "signing-set";
 
   async function statusOrRefusal(slot: string): Promise<{ status?: StatusLine; refusal?: string }> {
     const result = await execa(
@@ -948,21 +926,10 @@ describe("at signing level person, a human attestation counts only once its sign
       : { refusal: `${result.stdout}${result.stderr}` };
   }
 
-  /** A verb's exit code, stdout and stderr refusal under `--json`. */
-  async function refusalUnderJson(
-    verb: readonly string[],
-  ): Promise<{ exitCode: number | undefined; stdout: string; stderr: string }> {
-    const { exitCode, stdout, stderr } = await execa(
-      "node",
-      [CLI_PATH, ...verb, "--workspace", repo.workspace, "--scope", repo.scope, "--json"],
-      { reject: false },
-    );
-    return { exitCode, stdout: String(stdout), stderr: String(stderr) };
-  }
-
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-signing", [CLAIM_DECLARATION]);
-    key = await generateTestKey("signer@example.com");
+    [key, agent] = await Promise.all([generateTestKey("signer"), generateTestKey("reviewer-bot")]);
+    await grantRoles(repo, `${key.principal} owner any\n${agent.principal} delegate any\n`, [key, agent]);
 
     const receipt = runRecord("run", "the receipt every ruling below argues with");
     const testimony = runRecord("testimony", "a person's unsigned judgment");
@@ -982,7 +949,6 @@ describe("at signing level person, a human attestation counts only once its sign
     ]);
 
     const rulingOver = async (claimId: RecordId): Promise<RecordId> => {
-      const [briefId] = await writeFixtureRecords(repo, [{ kind: "run", value: fixtureBrief(`brief for ${claimId}`) }]);
       const ruling: RulingRecord = {
         kind: "ruling",
         supersedes: [],
@@ -990,7 +956,7 @@ describe("at signing level person, a human attestation counts only once its sign
         over: { claim: claimId },
         verdict: "fails",
         reason: "the receipt measured a stale build",
-        brief: briefId!,
+        reads: [],
       };
       const [id] = await writeFixtureRecords(repo, [{ kind: "ruling", value: ruling }]);
       return id!;
@@ -1000,65 +966,32 @@ describe("at signing level person, a human attestation counts only once its sign
     const tamperedRulingId = await rulingOver(claimIds[2]!);
     const delegateRulingId = await rulingOver(claimIds[3]!);
 
-    const attest = (subject: RecordId, principal: string, principalClass: "person" | "agent") =>
-      mintAttestation({ subject, principal, principalClass, via: "tty", purpose: "made", at: FIXED_INSTANT });
-    const signedAttestation = attest(signedRulingId!, key.principal, "person");
-    const tamperedAttestation = attest(tamperedRulingId!, key.principal, "person");
-    const signature = await signAttestation({ attestation: signedAttestation, keyPath: key.keyPath });
-
-    const [, unsignedAttested, tamperedAttested, , testimonyAttested] = await writeFixtureRecords(repo, [
-      { kind: "attestation", value: signedAttestation.record, signature },
-      { kind: "attestation", value: attest(unsignedRulingId!, UNSIGNED_PERSON, "person").record },
+    await attested(repo, signedRulingId, key, "person", "made");
+    await attested(repo, delegateRulingId, agent, "agent", "made");
+    const trust = await readTrustTip(repo.ctx);
+    const attest = (subject: RecordId, purpose: "made" | "asserted") =>
+      mintAttestation({
+        subject,
+        principal: key.principal,
+        principalClass: "person",
+        via: "tty",
+        purpose,
+        at: FIXED_INSTANT,
+        trust,
+      });
+    const borrowed = await signAttestation({ attestation: attest(signedRulingId, "made"), keyPath: key.keyPath });
+    await writeFixtureRecords(repo, [
+      { kind: "attestation", value: attest(unsignedRulingId, "made").record },
       // A real signature by the right key over a different attestation's bytes.
-      { kind: "attestation", value: tamperedAttestation.record, signature },
-      { kind: "attestation", value: attest(delegateRulingId!, AGENT, "agent").record },
-      {
-        kind: "attestation",
-        value: mintAttestation({
-          subject: testimonyId,
-          principal: UNSIGNED_PERSON,
-          principalClass: "person",
-          via: "tty",
-          purpose: "asserted",
-          at: FIXED_INSTANT,
-        }).record,
-      },
+      { kind: "attestation", value: attest(tamperedRulingId, "made").record, signature: borrowed },
+      { kind: "attestation", value: attest(testimonyId, "asserted").record },
     ]);
-    unsignedAttestationId = unsignedAttested!;
-    tamperedAttestationId = tamperedAttested!;
-    testimonyAttestationId = testimonyAttested!;
-
-    // A case whose first claim's ruling verifies and whose second's carries no signature.
-    const setCase: CaseRecord = {
-      kind: "case",
-      supersedes: [],
-      schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-      type: null,
-      slug: SET_SLUG,
-      claims: [claimIds[0]!, claimIds[1]!],
-      preset: {
-        module: "musai.core",
-        contribution: "musai.core/default",
-        moduleRecord: recordId({ marker: "preset-module" }),
-      },
-      projectCommit: "0".repeat(40),
-      overrides: {},
-      evaluatorVersion: versionString("1"),
-    };
-    await writeFixtureRecords(repo, [{ kind: "case", value: setCase }]);
-
-    await writeTrustFile(repo.ctx, "allowed-signers", allowedSignersLine(key));
-    await writeTrustFile(
-      repo.ctx,
-      "roles",
-      `${key.principal} owner any\n${UNSIGNED_PERSON} owner any\n${AGENT} delegate any\n`,
-    );
-    await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ signing: "person" }));
   });
 
   afterAll(async () => {
     await repo.cleanup();
     await rm(key.dir, { recursive: true, force: true });
+    await rm(agent.dir, { recursive: true, force: true });
   });
 
   test("a person's ruling whose attestation carries a verified signature decides the claim", async () => {
@@ -1067,94 +1000,25 @@ describe("at signing level person, a human attestation counts only once its sign
     expect(status!.label).toBe("fails");
   });
 
-  test("a person's ruling whose attestation carries no signature is refused by name, and nothing advances", async () => {
-    const { status, refusal } = await statusOrRefusal(slotOf("signing-unsigned"));
-    expect(status).toBeUndefined();
-    expect(refusal).toContain(UNSIGNED_PERSON);
-    expect(refusal).toContain("carries no signature");
-    expect(refusal).toContain("signing level person");
-  });
+  test.each(["unsigned", "tampered"])(
+    "a ruling whose attestation is %s is passed over, so nothing vouches for it and it decides nothing",
+    async (name) => {
+      const { status, refusal } = await statusOrRefusal(slotOf(`signing-${name}`));
+      expect(refusal).toBeUndefined();
+      expect(status).toMatchObject({ label: "open", reason: "contested-authority", decidedBy: null });
+    },
+  );
 
-  test("a signature by the right key over other bytes is refused as invalid", async () => {
-    const { status, refusal } = await statusOrRefusal(slotOf("signing-tampered"));
-    expect(status).toBeUndefined();
-    expect(refusal).toContain("does not verify (signature-invalid)");
-  });
-
-  test("an agent's unsigned attestation is enough for a delegate ruling at level person", async () => {
+  test("an agent's signed attestation decides a ruling at the delegate tier its role grants", async () => {
     const { status, refusal } = await statusOrRefusal(slotOf("signing-delegate"));
     expect(refusal).toBeUndefined();
     expect(status!.label).toBe("fails");
   });
 
-  test("a person's unsigned testimony is refused on the evidence path too", async () => {
+  test("a testimony whose only attestation carries no signature is refused as one nobody attests, naming the run", async () => {
     const { status, refusal } = await statusOrRefusal(slotOf("signing-testimony"));
     expect(status).toBeUndefined();
-    expect(refusal).toContain("carries no signature");
-  });
-
-  test("a person's ruling whose attestation carries no signature refuses workspace-incomplete, exit 3, naming the attestation", async () => {
-    const { exitCode, stderr } = await refusalUnderJson(["status", slotOf("signing-unsigned")]);
-    expect(exitCode).toBe(3);
-    expect(JSON.parse(stderr)).toMatchObject({
-      reason: "workspace-incomplete",
-      code: "workspace",
-      about: [unsignedAttestationId],
-    });
-  });
-
-  test("a signature by the right key over other bytes refuses workspace-incomplete, exit 3", async () => {
-    const { exitCode, stderr } = await refusalUnderJson(["status", slotOf("signing-tampered")]);
-    expect(exitCode).toBe(3);
-    expect(JSON.parse(stderr)).toMatchObject({
-      reason: "workspace-incomplete",
-      code: "workspace",
-      about: [tamperedAttestationId],
-    });
-  });
-
-  test("challenge.file citing a run whose attestation carries no signature refuses workspace-incomplete, exit 3, naming the attestation", async () => {
-    const { exitCode, stderr } = await refusalUnderJson([
-      "lab",
-      "challenge",
-      slotOf("signing-testimony"),
-      "--run",
-      testimonyId,
-      "--selector",
-      "musai.core/exit-code@1:judgment",
-      "--reason",
-      "the judgment was never signed",
-    ]);
-    expect(exitCode).toBe(3);
-    expect(JSON.parse(stderr)).toMatchObject({
-      reason: "workspace-incomplete",
-      code: "workspace",
-      about: [testimonyAttestationId],
-    });
-  });
-
-  test("a reader over a set refuses whole, workspace-incomplete, exit 3, when one member's ruling carries no signature", async () => {
-    const { exitCode, stdout, stderr } = await refusalUnderJson(["lab", "progress", SET_SLUG]);
-    expect(exitCode).toBe(3);
-    expect(stdout).toBe("");
-    expect(JSON.parse(stderr)).toMatchObject({
-      reason: "workspace-incomplete",
-      code: "workspace",
-      about: [unsignedAttestationId],
-    });
-  });
-
-  test("at level all the agent's unsigned attestation is refused as well, and at level off nothing is checked", async () => {
-    await writeTrustFile(repo.ctx, "config.json", JSON.stringify({ signing: "all" }));
-    const atAll = await statusOrRefusal(slotOf("signing-delegate"));
-    expect(atAll.status).toBeUndefined();
-    expect(atAll.refusal).toContain(AGENT);
-    expect(atAll.refusal).toContain("signing level all");
-
-    await writeTrustFile(repo.ctx, "config.json", JSON.stringify({}));
-    const atOff = await statusOrRefusal(slotOf("signing-unsigned"));
-    expect(atOff.refusal).toBeUndefined();
-    expect(atOff.status!.label).toBe("fails");
+    expect(refusal).toContain(testimonyId);
   });
 });
 
@@ -1235,7 +1099,7 @@ describe("the role matrix's shape reads directly off the trust branch", () => {
     const matrix = roleMatrix(parseAllowedSigners(trust.allowedSigners), parseRoles(trust.roles), trust.commit);
     const entriesForAlice = matrix.entries.filter((entry) => entry.principal === "alice@example.com");
     expect(entriesForAlice).toHaveLength(1);
-    const union = new Set(["rule", "set-aside", "publish", "override-person"]);
+    const union = new Set(["rule", "set-aside", "override-person"]);
     expect(new Set(entriesForAlice[0]!.actions)).toEqual(union);
   });
 
@@ -1275,13 +1139,13 @@ describe("the trust branch's read is torn-free and the empty-files state is its 
     await repo.cleanup();
   });
 
-  test("with both trust files empty, the matrix reports the empty default and every action is granted", async () => {
+  test("with both trust files empty, the matrix grants no action to anyone", async () => {
     const trust = await readTrustBranch(repo.ctx);
-    const matrix = roleMatrix(parseAllowedSigners(trust.allowedSigners), parseRoles(trust.roles), trust.commit);
-    expect(matrix.emptyDefault).toBe(true);
+    const matrix = roleMatrix(parseAllowedSigners(""), parseRoles(""), trust.commit);
     expect(matrix.asymmetric).toBe(false);
     for (const action of ACTIONS) {
-      expect(may(matrix, "anyone@example.com", action, ANY_SCOPE)).toBe(true);
+      expect(may(matrix, "anyone@example.com", action, ANY_SCOPE)).toBe(false);
+      expect(may(matrix, repo.key.principal, action, ANY_SCOPE)).toBe(false);
     }
   });
 
@@ -1294,12 +1158,12 @@ describe("the trust branch's read is torn-free and the empty-files state is its 
     expect(after).toBe(before);
   });
 
-  test("an empty allowed-signers file beside a roles file holding grants is reported as its own condition, not the empty default", async () => {
+  test("an empty allowed-signers file beside a roles file holding grants is reported as its own condition", async () => {
+    await writeTrustFile(repo.ctx, "allowed-signers", "");
     await writeTrustFile(repo.ctx, "roles", "carol@example.com maintainer any\n");
     const trust = await readTrustBranch(repo.ctx);
     expect(trust.allowedSigners).toBe("");
     const matrix = roleMatrix(parseAllowedSigners(trust.allowedSigners), parseRoles(trust.roles), trust.commit);
-    expect(matrix.emptyDefault).toBe(false);
     expect(matrix.asymmetric).toBe(true);
     expect(may(matrix, "carol@example.com", "set-aside", ANY_SCOPE)).toBe(true);
   });
@@ -1334,11 +1198,12 @@ describe("one workspace carrying a pinned ruling, a set-aside and a floor, throu
   let receiptRunId: RecordId;
   let claimId: RecordId;
   let rulingId: RecordId;
-  const PRINCIPAL = pseudonymOf("arbiter@example.com");
+  let arbiter: TestKey;
   const REASON = "the receipt does not reflect what actually shipped";
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-graph", [CLAIM_DECLARATION]);
+    arbiter = await arbiterKey();
     const receiptRun = runRecord("run", "the receipt the ruling overrides");
     const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: receiptRun }]);
     receiptRunId = runId!;
@@ -1346,17 +1211,16 @@ describe("one workspace carrying a pinned ruling, a set-aside and a floor, throu
     const claim = claimRecord("graph-claim", [edge(receiptRunId, "result")]);
     const [id] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
     claimId = id!;
+    await grantRoles(repo, `${arbiter.principal} maintainer any\n`, [arbiter]);
 
     rulingId = await writeRuling(repo, {
       claimId,
       verdict: "fails",
       reason: REASON,
-      principal: PRINCIPAL,
+      by: arbiter,
       principalClass: "person",
       citing: [receiptRunId],
     });
-
-    await writeTrustFile(repo.ctx, "roles", `${PRINCIPAL} maintainer any\n`);
   });
 
   afterAll(async () => {
@@ -1370,18 +1234,17 @@ describe("one workspace carrying a pinned ruling, a set-aside and a floor, throu
     expect(status.rival).toBe(`${receiptRunId}#${rendered("result")}`);
   });
 
-  test("with no floor declared, why renders the claim, the ruling naming its authority and principal, the brief it cites, and the overruled run as a set-aside naming that principal and the ruling's reason", async () => {
+  test("with no floor declared, why renders the claim, the ruling naming its authority and principal, and the overruled run it read as a set-aside naming that principal and the ruling's reason", async () => {
     const textLines = await runWhyText(repo, slotOf("graph-claim"));
-    expect(textLines.map((line) => line.label)).toEqual(["claim", "ruling", "brief", "set-aside"]);
+    expect(textLines.map((line) => line.label)).toEqual(["claim", "ruling", "set-aside"]);
 
-    const [claimLine, rulingLine, briefLine, setAsideLine] = textLines;
+    const [claimLine, rulingLine, setAsideLine] = textLines;
     expect(claimLine!.beat).toBe(`${receiptRunId}#${rendered("result")}`);
     expect(rulingLine!.id).toBe(rulingId);
     expect(rulingLine!.decidedBy).toContain("person");
-    expect(rulingLine!.decidedBy).toContain(PRINCIPAL);
-    expect(briefLine!.label).toBe("brief");
+    expect(rulingLine!.decidedBy).toContain(arbiter.principal);
     expect(setAsideLine!.id).toBe(receiptRunId);
-    expect(setAsideLine!.decidedBy).toBe(formatSetAsideDecision(PRINCIPAL, REASON));
+    expect(setAsideLine!.decidedBy).toBe(formatSetAsideDecision(`${arbiter.name} (${arbiter.principal})`, REASON));
   });
 
   test("with the floor declared and nothing else changed, status reports the floor's verdict instead", async () => {
@@ -1420,7 +1283,7 @@ describe("one workspace carrying a pinned ruling, a set-aside and a floor, throu
       claimId: movedClaimId!,
       verdict: "fails",
       reason: REASON,
-      principal: PRINCIPAL,
+      by: arbiter,
       principalClass: "person",
       citing: [staleRunId!],
     });
@@ -1520,51 +1383,72 @@ describe("why's --json bytes are the kernel's own canonical form of the derivati
   });
 });
 
-describe("init, the module verbs, soundcheck and book, through the built binary", () => {
-  test("init creates a workspace and prints its git directory, then how to register a signing key", async () => {
+describe("init and the module verbs, through the built binary", () => {
+  test("init creates a workspace and prints its git directory, the key it minted as an owner, then how a person registers theirs", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "musai-cli-init-"));
     try {
-      const { stdout } = await execa("node", [CLI_PATH, "init", workspace]);
-      const [gitDir, registration] = stdout.trim().split("\n");
-      expect(gitDir).toBe(join(workspace, ".musai"));
+      const { stdout } = await execa("node", [CLI_PATH, "--workspace", workspace, "init"]);
+      const [gitDir, own, registration] = stdout.trim().split("\n");
+      expect(gitDir).toBe(`made the workspace ${join(workspace, ".musai")}`);
+      expect(own).toMatch(/^the workspace's own key key:SHA256:\S+ is an owner: /);
       expect(registration).toContain("init --key");
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }
   });
 
-  test("init with no directory creates the workspace in the directory it runs in", async () => {
-    // A child's working directory is the resolved path, and macOS links the temp directory.
-    const workspace = await realpath(await mkdtemp(join(tmpdir(), "musai-cli-init-here-")));
+  test("init with no directory creates the operator's workspace in their home, not where it runs", async () => {
+    const home = await mkdtemp(join(tmpdir(), "musai-cli-init-home-"));
+    const here = await mkdtemp(join(tmpdir(), "musai-cli-init-here-"));
     try {
-      const { stdout } = await execa("node", [CLI_PATH, "init"], { cwd: workspace });
-      expect(stdout.trim().split("\n")[0]).toBe(join(workspace, ".musai"));
+      const env = operatorEnvironment(home);
+      const { stdout } = await execa("node", [CLI_PATH, "init"], { cwd: here, env, extendEnv: false });
+      expect(stdout.trim().split("\n")[0]).toBe(`made the workspace ${join(home, ".musai")}`);
+      expect(await readdir(here)).toEqual([]);
     } finally {
-      await rm(workspace, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+      await rm(here, { recursive: true, force: true });
     }
   });
 
-  describe("a scaffolded module, built and tested through the module verbs", () => {
+  test("a Claude Code hook makes the operator's workspace a session finds none of, saying so beside its answer", async () => {
+    const home = await mkdtemp(join(tmpdir(), "musai-cli-hook-home-"));
+    const here = await mkdtemp(join(tmpdir(), "musai-cli-hook-here-"));
+    try {
+      const env = operatorEnvironment(home);
+      const { stdout, stderr } = await execa(
+        "node",
+        [CLI_PATH, "lab", "hook", "session-start", "--input", "-", "--json"],
+        {
+          cwd: here,
+          env,
+          extendEnv: false,
+          input: JSON.stringify({ hook_event_name: "SessionStart", cwd: here }),
+        },
+      );
+      expect(JSON.parse(stdout)).toEqual({});
+      expect(stderr).toContain(`made the workspace ${join(home, ".musai")}, as \`init\` would`);
+      expect(await readdir(join(home, ".musai"))).not.toEqual([]);
+      expect(await readdir(here)).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await rm(here, { recursive: true, force: true });
+    }
+  });
+
+  describe("a module's source, built and tested through the module verbs", () => {
     let workspace: string;
     let moduleDir: string;
 
     beforeAll(async () => {
       workspace = await mkdtemp(join(tmpdir(), "musai-cli-module-workspace-"));
-      moduleDir = await mkdtemp(join(tmpdir(), "musai-cli-module-source-"));
-      await execa("node", [CLI_PATH, "init", workspace]);
+      moduleDir = await copyCleanModule();
+      await execa("node", [CLI_PATH, "--workspace", workspace, "init"]);
     });
 
     afterAll(async () => {
       await rm(workspace, { recursive: true, force: true });
       await rm(moduleDir, { recursive: true, force: true });
-    });
-
-    test("module new scaffolds, builds and tests the default template in one call", async () => {
-      const { stdout } = await execa("node", [CLI_PATH, "lab", "module", "new", moduleDir]);
-      const lines = stdout.trim().split("\n");
-      expect(lines[0]).toBe(moduleDir);
-      expect(lines[1]).toBe("scaffolded, built and tested");
-      expect(lines[2]).toBe(`install it in this workspace: musai lab module build ${moduleDir}`);
     });
 
     test("module build's help says it installs the module in this workspace", async () => {
@@ -1600,9 +1484,8 @@ describe("init, the module verbs, soundcheck and book, through the built binary"
     });
 
     test("test exits non-zero for a module with no fixtures to run, through the command and not only through the function", async () => {
-      const emptyModuleDir = await mkdtemp(join(tmpdir(), "musai-cli-module-no-fixtures-"));
+      const emptyModuleDir = await copyCleanModule();
       try {
-        await execa("node", [CLI_PATH, "lab", "module", "new", emptyModuleDir]);
         await rm(join(emptyModuleDir, "fixtures"), { recursive: true, force: true });
 
         const { exitCode } = await execa("node", [CLI_PATH, "lab", "module", "test", emptyModuleDir], {
@@ -1614,138 +1497,11 @@ describe("init, the module verbs, soundcheck and book, through the built binary"
       }
     });
   });
-
-  describe("soundcheck prints one line per claim a case cites", () => {
-    let repo: FixtureRepo;
-
-    beforeAll(async () => {
-      repo = await makeFixtureRepo("cli-soundcheck", [CLAIM_DECLARATION]);
-      const run = runRecord("run", "the receipt behind the case's one claim");
-      const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: run }]);
-      const claim = claimRecord("soundcheck-claim", [edge(runId!, "result")]);
-      const [claimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
-      const caseRecord: CaseRecord = {
-        kind: "case",
-        supersedes: [],
-        schemaVersion: CURRENT_SCHEMA_VERSIONS.case,
-        type: null,
-        slug: "soundcheck-case",
-        claims: [claimId!],
-        preset: {
-          module: "musai.core",
-          contribution: "musai.core/default",
-          moduleRecord: recordId({ marker: "preset-module" }),
-        },
-        projectCommit: "0".repeat(40),
-        overrides: {},
-        evaluatorVersion: versionString("1"),
-      };
-      await writeFixtureRecords(repo, [{ kind: "case", value: caseRecord }]);
-    });
-
-    afterAll(async () => {
-      await repo.cleanup();
-    });
-
-    test("prints the slot and label for the case's one claim", async () => {
-      const { stdout } = await execa("node", [
-        CLI_PATH,
-        "lab",
-
-        "soundcheck",
-        "soundcheck-case",
-        "--workspace",
-        repo.workspace,
-        "--scope",
-        repo.scope,
-      ]);
-      expect(stdout.trim()).toBe(`${slotOf("soundcheck-claim")}: holds`);
-    });
-  });
-
-  describe("book mints a case a real soundcheck then reads back", () => {
-    let workspace: string;
-
-    beforeAll(async () => {
-      workspace = await mkdtemp(join(tmpdir(), "musai-cli-book-"));
-      await execa("node", [CLI_PATH, "init", workspace]);
-    });
-
-    afterAll(async () => {
-      await rm(workspace, { recursive: true, force: true });
-    });
-
-    test("book then soundcheck shows the booked case's one claim by its computed status", async () => {
-      const bookOutput = await execa("node", [
-        CLI_PATH,
-        "lab",
-
-        "book",
-        "booked-case",
-        "--about",
-        "urn:example:booked",
-        "--workspace",
-        workspace,
-      ]);
-      const caseId = bookOutput.stdout.trim();
-      expect(caseId).toMatch(/^sha256:[0-9a-f]{64}$/);
-
-      const soundcheckOutput = await execa("node", [
-        CLI_PATH,
-        "lab",
-
-        "soundcheck",
-        "booked-case",
-        "--workspace",
-        workspace,
-      ]);
-      expect(soundcheckOutput.stdout.trim()).toMatch(/^sha256:[0-9a-f]{64}: open \(no-evidence\)$/);
-    });
-
-    test("--plan previews the same case id without writing it", async () => {
-      const planned = await execa("node", [
-        CLI_PATH,
-        "lab",
-
-        "book",
-        "plan-preview-case",
-        "--about",
-        "urn:example:preview",
-        "--workspace",
-        workspace,
-        "--plan",
-      ]);
-      const planId = planned.stdout.trim();
-
-      const soundcheckAttempt = await execa(
-        "node",
-        [CLI_PATH, "lab", "soundcheck", "plan-preview-case", "--workspace", workspace],
-        {
-          reject: false,
-        },
-      );
-      expect(soundcheckAttempt.exitCode).not.toBe(0);
-
-      const performed = await execa("node", [
-        CLI_PATH,
-        "lab",
-
-        "book",
-        "plan-preview-case",
-        "--about",
-        "urn:example:preview",
-        "--workspace",
-        workspace,
-      ]);
-      expect(performed.stdout.trim()).toBe(planId);
-    });
-  });
 });
 
 describe("the principal and channel a command line asserts: the environment names who, and only a terminal makes it a person", () => {
   let repo: FixtureRepo;
   let claimId: RecordId;
-  let briefId: RecordId;
 
   beforeAll(async () => {
     repo = await makeFixtureRepo("cli-principal-environment", [CLAIM_DECLARATION]);
@@ -1753,13 +1509,8 @@ describe("the principal and channel a command line asserts: the environment name
     const run = runRecord("run", "the receipt behind the principal-environment claim");
     const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: run }]);
     const claim = claimRecord("principal-environment-claim", [edge(runId!, "result")]);
-    const brief = fixtureBrief("brief for the principal-environment claim");
-    const [mintedClaimId, mintedBriefId] = await writeFixtureRecords(repo, [
-      { kind: "claim", value: claim },
-      { kind: "run", value: brief },
-    ]);
+    const [mintedClaimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
     claimId = mintedClaimId!;
-    briefId = mintedBriefId!;
   });
 
   afterAll(async () => {
@@ -1778,8 +1529,6 @@ describe("the principal and channel a command line asserts: the environment name
       "holds",
       "--reason",
       "the environment names who is ruling",
-      "--brief",
-      briefId,
       "--workspace",
       repo.workspace,
       "--scope",
@@ -1809,22 +1558,22 @@ describe("the principal and channel a command line asserts: the environment name
     return attestationIn(stdout);
   }
 
-  test("names MUSAI_PRINCIPAL's pseudonym when the environment sets it, and with no terminal attached answers as an agent", async () => {
+  test("with no terminal attached, a call naming MUSAI_PRINCIPAL is signed by the workspace's own key, as an agent", async () => {
     const { MUSAI_PRINCIPAL: _pinned, ...unpinned } = process.env;
     const attestation = await ruledAttestation({ ...unpinned, MUSAI_PRINCIPAL: "pinned-reviewer" });
-    expect(attestation.principal).toBe(pseudonymOf("pinned-reviewer"));
+    expect(attestation.principal).toBe((await ruledAttestation(unpinned)).principal);
+    expect(attestation.principal).toMatch(/^key:SHA256:/);
     expect(attestation.via).toBe("process");
     expect(attestation.principalClass).toBe("agent");
   });
 
-  test("with no key and no name in the environment, refuses naming both remedies, and never the machine's user", async () => {
+  test("with no key and no name in the environment, a preview names the key the workspace mints, and never the machine's user", async () => {
     const { MUSAI_PRINCIPAL: _pinned, ...unpinned } = process.env;
-    const refused = await execa("node", ruleArgs(), { env: unpinned, extendEnv: false, reject: false });
-    expect(refused.exitCode).not.toBe(0);
-    expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("musai init --key");
-    expect(refused.stderr).toContain("MUSAI_PRINCIPAL");
-    expect(refused.stderr).not.toContain(`by ${userInfo().username}`);
+    const first = await ruledAttestation(unpinned);
+    const second = await ruledAttestation(unpinned);
+    expect(first.principal).toMatch(/^key:SHA256:/);
+    expect(second.principal).toBe(first.principal);
+    expect(first.principal).not.toContain(userInfo().username);
   });
 
   test("answers as a person, via tty, when standard input is an interactive terminal", async (context) => {
@@ -1848,7 +1597,6 @@ describe("the principal and channel a command line asserts: the environment name
 describe("the cross-invocation form: a plan-mode call and the performing call that follows mint the same ids", () => {
   let repo: FixtureRepo;
   let claimId: RecordId;
-  let briefId: RecordId;
   const PINNED_PRINCIPAL = "cross-invocation-ruler";
 
   beforeAll(async () => {
@@ -1856,13 +1604,8 @@ describe("the cross-invocation form: a plan-mode call and the performing call th
     const run = runRecord("run", "the receipt behind the cross-invocation claim");
     const [runId] = await writeFixtureRecords(repo, [{ kind: "run", value: run }]);
     const claim = claimRecord("cross-invocation-claim", [edge(runId!, "result")]);
-    const brief = fixtureBrief("brief for the cross-invocation claim");
-    const [mintedClaimId, mintedBriefId] = await writeFixtureRecords(repo, [
-      { kind: "claim", value: claim },
-      { kind: "run", value: brief },
-    ]);
+    const [mintedClaimId] = await writeFixtureRecords(repo, [{ kind: "claim", value: claim }]);
     claimId = mintedClaimId!;
-    briefId = mintedBriefId!;
   });
 
   afterAll(async () => {
@@ -1884,8 +1627,6 @@ describe("the cross-invocation form: a plan-mode call and the performing call th
         "holds",
         "--reason",
         "one pinned clock and one pinned principal decide this",
-        "--brief",
-        briefId,
         "--workspace",
         repo.workspace,
         "--scope",

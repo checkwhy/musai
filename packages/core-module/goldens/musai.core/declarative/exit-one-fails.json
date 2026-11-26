@@ -1,0 +1,49 @@
+{
+  "response": {
+    "kind": "verdict",
+    "label": "fails",
+    "reason": "r's exit code is 1, not 0, and an exit of 1 is taken as the command having run and decided the sentence does not hold; a command that exits 1 on any error by habit should exit another code there, or name the codes that decide with failsWith"
+  },
+  "reads": [
+    "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(1)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}",
+    "evidence:sha256:f434a404a715b48d25fa47180242d916fb60e00b9f1cd14389e6773b28db421e"
+  ],
+  "rounds": [
+    {
+      "output": {
+        "kind": "request",
+        "needs": [
+          {
+            "kind": "run",
+            "recipe": {
+              "command": [
+                "node",
+                "-e",
+                "process.exit(1)"
+              ],
+              "workingDirectory": "/",
+              "environment": {},
+              "declared": [],
+              "substrates": [],
+              "isolation": "hygiene"
+            }
+          }
+        ]
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(1)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}"
+      ]
+    },
+    {
+      "output": {
+        "kind": "verdict",
+        "label": "fails",
+        "reason": "r's exit code is 1, not 0, and an exit of 1 is taken as the command having run and decided the sentence does not hold; a command that exits 1 on any error by habit should exit another code there, or name the codes that decide with failsWith"
+      },
+      "reads": [
+        "dim:musai.core/declarative={\"recipes\":[{\"name\":\"r\",\"kind\":\"run\",\"recipe\":{\"command\":[\"node\",\"-e\",\"process.exit(1)\"],\"workingDirectory\":\"/\",\"environment\":{},\"declared\":[],\"substrates\":[],\"isolation\":\"hygiene\"}}],\"expectations\":[{\"kind\":\"exitCodeIs\",\"recipe\":\"r\",\"value\":0}]}",
+        "evidence:sha256:f434a404a715b48d25fa47180242d916fb60e00b9f1cd14389e6773b28db421e"
+      ]
+    }
+  ]
+}

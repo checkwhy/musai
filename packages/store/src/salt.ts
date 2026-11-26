@@ -1,19 +1,11 @@
-import {
-  type Audience,
-  type Clock,
-  clearanceSaltKey,
-  KernelError,
-  type MusaiRecord,
-  SALTABLE_KINDS,
-  saltFor,
-} from "@musai/records";
+import { type Clock, KernelError, type MusaiRecord, SALTABLE_KINDS, saltFor } from "@musai/records";
 import { keyMaterial, workspaceKey } from "./keys.js";
 
-/** The record salted under the workspace's current key, or the key it derives for a clearance. */
+/** The record salted under the workspace's current key. */
 export async function salted(
   localDir: string,
   record: MusaiRecord,
-  options: { readonly now: Clock; readonly clearance: Audience | undefined },
+  options: { readonly now: Clock },
 ): Promise<MusaiRecord> {
   if (!SALTABLE_KINDS.includes(record.kind)) {
     throw new KernelError({
@@ -30,6 +22,5 @@ export async function salted(
     });
   }
   const key = keyMaterial(await workspaceKey(localDir, options));
-  const saltingKey = options.clearance === undefined ? key : clearanceSaltKey(key, options.clearance);
-  return { ...record, salt: saltFor(saltingKey, record) } as MusaiRecord;
+  return { ...record, salt: saltFor(key, record) } as MusaiRecord;
 }

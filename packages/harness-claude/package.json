@@ -1,0 +1,8 @@
+{
+  "name": "musai.harness-claude",
+  "description": "Reads a Claude Code transcript so a claim names the session and the tool call behind it.",
+  "version": "1",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module"
+}

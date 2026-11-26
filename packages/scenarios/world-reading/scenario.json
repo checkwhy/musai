@@ -1,0 +1,257 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "supper",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "supper"]
+    },
+    {
+      "id": "night",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "night", "--after", "supper"]
+    },
+    {
+      "id": "inquest",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "inquest", "--after", "night"]
+    },
+    {
+      "id": "verdict",
+      "args": ["musai.world", "moment", "--world", "mill", "--name", "verdict", "--after", "inquest"]
+    },
+    {
+      "id": "killer-fixed",
+      "args": ["musai.world", "predicate", "--world", "mill", "--name", "killer", "--kind", "fixed"]
+    },
+    {
+      "id": "sister-fixed",
+      "args": ["musai.world", "predicate", "--world", "mill", "--name", "sister", "--kind", "fixed"]
+    },
+    {
+      "id": "killer",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "miller",
+        "--predicate",
+        "killer",
+        "--value",
+        "the clerk",
+        "--at",
+        "night"
+      ]
+    },
+    {
+      "id": "alibi",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "clerk",
+        "--predicate",
+        "alibi",
+        "--value",
+        "none",
+        "--at",
+        "night"
+      ]
+    },
+    {
+      "id": "letter",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--value",
+        "under the floorboard",
+        "--at",
+        "supper"
+      ]
+    },
+    {
+      "id": "brother",
+      "args": [
+        "musai.world",
+        "fact",
+        "--world",
+        "mill",
+        "--subject",
+        "clerk",
+        "--predicate",
+        "sister",
+        "--value",
+        "the widow",
+        "--at",
+        "supper"
+      ]
+    },
+    {
+      "id": "widow-sees",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "widow",
+        "--subject",
+        "letter",
+        "--predicate",
+        "location",
+        "--at",
+        "supper"
+      ]
+    },
+    {
+      "id": "inspector-learns",
+      "args": [
+        "musai.world",
+        "learn",
+        "--world",
+        "mill",
+        "--knower",
+        "inspector",
+        "--subject",
+        "miller",
+        "--predicate",
+        "killer",
+        "--at",
+        "verdict"
+      ]
+    },
+    {
+      "id": "s1",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "mill",
+        "--name",
+        "s1",
+        "--at",
+        "supper",
+        "--order",
+        "1",
+        "--asks",
+        "miller/killer",
+        "--states",
+        "{\"sentence\": \"The letter lay under the floorboard.\", \"subject\": \"letter\", \"predicate\": \"location\", \"value\": \"under the floorboard\"}"
+      ]
+    },
+    {
+      "id": "s2",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "mill",
+        "--name",
+        "s2",
+        "--at",
+        "night",
+        "--order",
+        "2",
+        "--hints",
+        "miller/killer=the clerk",
+        "--hints",
+        "letter/writer",
+        "--states",
+        "{\"sentence\": \"The widow swore the cook had done it.\", \"subject\": \"miller\", \"predicate\": \"killer\", \"value\": \"the cook\", \"voice\": \"widow\"}",
+        "--states",
+        "{\"sentence\": \"She said the clerk had been at the chapel all night.\", \"subject\": \"clerk\", \"predicate\": \"alibi\", \"value\": \"the chapel\", \"voice\": \"widow\"}"
+      ]
+    },
+    {
+      "id": "s3",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "mill",
+        "--name",
+        "s3",
+        "--at",
+        "inquest",
+        "--order",
+        "3",
+        "--reveals",
+        "miller/killer=the clerk"
+      ]
+    },
+    {
+      "id": "s4",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "mill",
+        "--name",
+        "s4",
+        "--at",
+        "inquest",
+        "--order",
+        "4",
+        "--reveals",
+        "letter/location=under the floorboard",
+        "--reveals",
+        "clerk/sister",
+        "--asks",
+        "miller/motive"
+      ]
+    },
+    {
+      "id": "s5",
+      "args": ["musai.world", "scene", "--world", "mill", "--name", "s5", "--at", "verdict", "--order", "5"]
+    },
+    {
+      "id": "reading",
+      "args": ["musai.world", "reading", "--world", "mill"]
+    },
+    {
+      "id": "reading-inspector",
+      "args": ["musai.world", "reading", "--world", "mill", "--knower", "inspector"]
+    },
+    {
+      "id": "knows-reader-s3",
+      "args": ["musai.world", "knows", "--world", "mill", "--knower", "reader", "--scene", "s3"]
+    },
+    {
+      "id": "gaps-s4",
+      "args": ["musai.world", "gaps", "--world", "mill", "--scene", "s4"]
+    },
+    {
+      "id": "asks-malformed",
+      "args": [
+        "musai.world",
+        "scene",
+        "--world",
+        "mill",
+        "--name",
+        "s6",
+        "--at",
+        "verdict",
+        "--asks",
+        "inspector:miller/killer"
+      ],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

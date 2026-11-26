@@ -1,21 +1,20 @@
 import { KernelError } from "../reason/error.js";
 import {
   type AssignableSlotLayer,
+  type CoreSlot,
   type SlotDeclaration,
   type SlotRegistry,
   validateSlotValue,
 } from "./slot-contribution.js";
 
 /** The layers a slot resolves through, in order; a later layer's assignment wins. */
-export const LAYER_ORDER = ["pack-defaults", "project", "preset", "booking"] as const;
+export const LAYER_ORDER = ["pack-defaults", "project"] as const;
 
 export type Layer = (typeof LAYER_ORDER)[number];
 
 /** Each assignable layer's slot values; pack defaults come from the slot's own declaration. */
 export interface SlotLayers {
   readonly project?: Readonly<Record<string, unknown>>;
-  readonly preset?: Readonly<Record<string, unknown>>;
-  readonly booking?: Readonly<Record<string, unknown>>;
 }
 
 export interface SlotResolution {
@@ -31,7 +30,7 @@ export class LayerRefusedError extends KernelError {
   }
 }
 
-const ASSIGNABLE_LAYER_ORDER: readonly AssignableSlotLayer[] = ["project", "preset", "booking"];
+const ASSIGNABLE_LAYER_ORDER: readonly AssignableSlotLayer[] = ["project"];
 
 function layerAssignment(
   layers: SlotLayers,
@@ -83,4 +82,24 @@ export function resolveSlot(id: string, registry: SlotRegistry, layers: SlotLaye
   }
 
   return { id, value: winner.value, layer: winner.layer };
+}
+
+/** Resolves one of the core's slots by the id the registry's core gives it, refusing by name where
+ * no core was declared or its slot is not installed. */
+export function resolveCoreSlot(slot: CoreSlot, registry: SlotRegistry, layers: SlotLayers): SlotResolution {
+  const { core } = registry;
+  if (core === undefined) {
+    throw new LayerRefusedError(
+      `refusing to resolve the ${slot} slot: this distribution declares no core module`,
+      slot,
+    );
+  }
+  const id = core.slots[slot];
+  if (!registry.has(id)) {
+    throw new LayerRefusedError(
+      `refusing to resolve ${id}: no installed module declares it; install the core module ${core.module}, which does`,
+      id,
+    );
+  }
+  return resolveSlot(id, registry, layers);
 }

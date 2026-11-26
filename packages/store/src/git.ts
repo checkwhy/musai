@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { Clock, RecordId } from "@musai/records";
 import { isRecordId, KernelError } from "@musai/records";
 import { execa } from "execa";
@@ -10,6 +10,19 @@ export interface GitContext {
   /** Reads the operator's own configuration, so a bound checkout's measurement agrees with what
    * their `git status` calls clean. */
   operatorConfig?: boolean;
+  /** Where the call's new objects go, the repository's own read through `alternates`. */
+  objects?: { readonly directory: string; readonly alternates: readonly string[] };
+}
+
+/** Git's own variables for `ctx.objects`, which `runEnv` strips from what the shell hands in. */
+function objectsEnv(ctx: GitContext): Record<string, string> {
+  if (ctx.objects === undefined) {
+    return {};
+  }
+  return {
+    GIT_OBJECT_DIRECTORY: resolve(ctx.objects.directory),
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: ctx.objects.alternates.map((path) => resolve(path)).join(delimiter),
+  };
 }
 
 export interface TreeEntry {
@@ -103,13 +116,22 @@ async function runGit(
   const gitDir = resolve(ctx.gitDir);
   const result = await execa("git", ["--git-dir", gitDir, ...args], {
     cwd: options.cwd ?? gitDir,
-    env: runEnv(gitDir, ctx.operatorConfig === true, options.env),
+    env: runEnv(gitDir, ctx.operatorConfig === true, { ...objectsEnv(ctx), ...options.env }),
     extendEnv: false,
     input: options.input,
     // Content is returned byte for byte; a listing may lose its final newline.
     stripFinalNewline: options.exact !== true,
   });
   return result.stdout;
+}
+
+/** `ctx` writing every new object into `objects` and reading the repository's own through an
+ * alternate, so working on a checkout writes nothing inside it. */
+export async function objectsOutside(ctx: GitContext, objects: string): Promise<GitContext> {
+  // A linked worktree's own git directory holds no objects; git names where its repository's are.
+  const own = await runGit({ gitDir: ctx.gitDir }, ["rev-parse", "--git-path", "objects"]);
+  await mkdir(objects, { recursive: true });
+  return { ...ctx, objects: { directory: objects, alternates: [resolve(ctx.gitDir, own)] } };
 }
 
 /** Resolved through git, so a nested checkout or a linked worktree's pointer file answers too. A
@@ -189,7 +211,7 @@ async function withMkTreeBatch<T>(
   const gitDir = resolve(ctx.gitDir);
   const subprocess = execa("git", ["--git-dir", gitDir, "mktree", "--batch"], {
     cwd: gitDir,
-    env: runEnv(gitDir, ctx.operatorConfig === true),
+    env: runEnv(gitDir, ctx.operatorConfig === true, objectsEnv(ctx)),
     extendEnv: false,
     stdin: "pipe",
     buffer: { stdout: false },
@@ -427,7 +449,7 @@ export async function* gitCatFileBatch(
   const gitDir = resolve(ctx.gitDir);
   const subprocess = execa("git", ["--git-dir", gitDir, "cat-file", "--batch"], {
     cwd: gitDir,
-    env: runEnv(gitDir),
+    env: runEnv(gitDir, false, objectsEnv(ctx)),
     extendEnv: false,
     input: `${specs.join("\n")}\n`,
     encoding: "buffer",
@@ -449,56 +471,17 @@ export async function* gitCatFileBatch(
   }
 }
 
+/** NUL-terminated, so a path reads as its own bytes rather than as git quotes it. */
 export async function gitLsTree(ctx: GitContext, treeish: string): Promise<LsTreeEntry[]> {
-  const stdout = await runGit(ctx, ["ls-tree", "-r", "--full-tree", treeish]);
+  const stdout = await runGit(ctx, ["ls-tree", "-r", "-z", "--full-tree", treeish]);
   return stdout
-    .split("\n")
+    .split("\0")
     .filter((line) => line.length > 0)
     .map((line) => {
-      const [meta, path] = line.split("\t");
-      const [mode, type, sha] = meta!.split(" ");
-      return { mode: mode!, type: type!, sha: sha!, path: path! };
+      const tab = line.indexOf("\t");
+      const [mode, type, sha] = line.slice(0, tab).split(" ");
+      return { mode: mode!, type: type!, sha: sha!, path: line.slice(tab + 1) };
     });
-}
-
-interface TreeBuildNode {
-  blobs: Map<string, string>;
-  dirs: Map<string, TreeBuildNode>;
-}
-
-function insertTreePath(root: TreeBuildNode, path: string, blobSha: string): void {
-  const parts = path.split("/");
-  let node = root;
-  for (let i = 0; i < parts.length - 1; i++) {
-    const name = parts[i]!;
-    let child = node.dirs.get(name);
-    if (!child) {
-      child = { blobs: new Map(), dirs: new Map() };
-      node.dirs.set(name, child);
-    }
-    node = child;
-  }
-  node.blobs.set(parts[parts.length - 1]!, blobSha);
-}
-
-async function writeTreeBuildNode(ctx: GitContext, node: TreeBuildNode): Promise<string> {
-  const entries: TreeEntry[] = [];
-  for (const [name, sha] of node.blobs) {
-    entries.push({ mode: "100644", type: "blob", sha, path: name });
-  }
-  for (const [name, child] of node.dirs) {
-    const sha = await writeTreeBuildNode(ctx, child);
-    entries.push({ mode: "040000", type: "tree", sha, path: name });
-  }
-  return gitMkTree(ctx, entries);
-}
-
-export async function gitBuildTree(ctx: GitContext, files: { path: string; sha: string }[]): Promise<string> {
-  const root: TreeBuildNode = { blobs: new Map(), dirs: new Map() };
-  for (const file of files) {
-    insertTreePath(root, file.path, file.sha);
-  }
-  return writeTreeBuildNode(ctx, root);
 }
 
 /** The object format is pinned to sha1 at `init`. */
@@ -622,6 +605,41 @@ export async function gitSpliceTree(
   return { sha, changed };
 }
 
+/** The paths `only` names, all of the work tree by default, but `excluded`, taken literally, and
+ * what `patterns`, written as git exclude pathspecs, leave out. */
+function excludingPathspecs(
+  excluded: readonly string[],
+  patterns: readonly string[],
+  only: readonly string[] = ["."],
+): string[] {
+  const specs = [...excluded.map((path) => `:(exclude,literal)${path}`), ...patterns];
+  return specs.length === 0 && only.length === 1 && only[0] === "." ? [] : ["--", ...only, ...specs];
+}
+
+/** Which of `paths` git ignores and the index does not track: `add` leaves them out already, and
+ * refuses a pathspec naming one. */
+async function ignoredUntracked(
+  ctx: GitContext,
+  root: string,
+  paths: readonly string[],
+  env: Record<string, string>,
+): Promise<ReadonlySet<string>> {
+  if (paths.length === 0) {
+    return new Set();
+  }
+  const input = paths.map((path) => `${path}\0`).join("");
+  try {
+    const listed = await runGit(ctx, ["--work-tree", root, "check-ignore", "-z", "--stdin"], { env, cwd: root, input });
+    return new Set(listed.split("\0").filter((path) => path.length > 0));
+  } catch (error) {
+    // check-ignore exits 1 where it ignores none of them.
+    if ((error as { exitCode?: number }).exitCode === 1) {
+      return new Set();
+    }
+    throw error;
+  }
+}
+
 /** The tree git would commit from `workTree` less each `excluded` path, in a scratch index. A
  * `seed` commit supplies only modes the disk cannot express, as `core.fileMode=false` does. */
 export async function gitWorkingTreeTree(
@@ -630,6 +648,8 @@ export async function gitWorkingTreeTree(
   indexFile: string,
   seed?: string,
   excluded: readonly string[] = [],
+  patterns: readonly string[] = [],
+  only: readonly string[] = ["."],
 ): Promise<string> {
   // Absolute, since git runs from the work tree and would read a relative one from there again.
   const root = resolve(workTree);
@@ -645,10 +665,133 @@ export async function gitWorkingTreeTree(
       options,
     );
   }
-  const pathspecs = excluded.length === 0 ? [] : ["--", ".", ...excluded.map((path) => `:(exclude,literal)${path}`)];
-  await runGit(ctx, ["--work-tree", root, "add", "-A", ...pathspecs], options);
+  if (only.length > 0) {
+    const ignored = await ignoredUntracked(ctx, root, excluded, options.env);
+    const named = excluded.filter((path) => !ignored.has(path));
+    await runGit(ctx, ["--work-tree", root, "add", "-A", ...excludingPathspecs(named, patterns, only)], options);
+  }
   const stdout = await runGit(ctx, ["write-tree"], options);
   return stdout.trim();
+}
+
+/** The tree holding only the entries of `tree` that `keep` keeps, written through an index of its
+ * own at `indexFile`. */
+export async function gitNarrowTree(
+  ctx: GitContext,
+  tree: string,
+  keep: (path: string) => boolean,
+  indexFile: string,
+): Promise<string> {
+  const listing = await runGit(ctx, ["ls-tree", "-r", "-z", "--full-tree", tree], { exact: true });
+  const kept = listing
+    .split("\0")
+    .filter((line) => line.length > 0 && keep(line.slice(line.indexOf("\t") + 1)))
+    .map((line) => `${line}\0`)
+    .join("");
+  const options = { env: { GIT_INDEX_FILE: indexFile } };
+  await runGit(ctx, ["read-tree", "--empty"], options);
+  if (kept.length > 0) {
+    await runGit(ctx, ["update-index", "-z", "--index-info"], { ...options, input: kept });
+  }
+  return (await runGit(ctx, ["write-tree"], options)).trim();
+}
+
+/** `tree` with every entry under `paths` as `commit` holds it, absent where `commit` holds none,
+ * written through an index of its own at `indexFile`. */
+export async function gitRevertedTree(
+  ctx: GitContext,
+  tree: string,
+  commit: string,
+  paths: readonly string[],
+  indexFile: string,
+): Promise<string> {
+  const under = (line: string) => {
+    const path = line.slice(line.indexOf("\t") + 1);
+    return paths.some((outer) => path === outer || path.startsWith(`${outer}/`));
+  };
+  const entries = async (treeish: string, keep: (line: string) => boolean) =>
+    (await runGit(ctx, ["ls-tree", "-r", "-z", "--full-tree", treeish], { exact: true }))
+      .split("\0")
+      .filter((line) => line.length > 0 && keep(line))
+      .map((line) => `${line}\0`);
+  const kept = [...(await entries(tree, (line) => !under(line))), ...(await entries(`${commit}^{tree}`, under))].join(
+    "",
+  );
+  const options = { env: { GIT_INDEX_FILE: indexFile } };
+  await runGit(ctx, ["read-tree", "--empty"], options);
+  if (kept.length > 0) {
+    await runGit(ctx, ["update-index", "-z", "--index-info"], { ...options, input: kept });
+  }
+  return (await runGit(ctx, ["write-tree"], options)).trim();
+}
+
+/** The kinds of object a tree reaches, a gitlink's commit aside, which no tree carries. */
+const TREE_OBJECT_TYPES = new Set(["tree", "blob"]);
+
+/** Every object `tree` reaches, itself included, each in git's uncompressed loose form,
+ * `<type> <size>\0<content>`, whose SHA-1 is its id. */
+export async function gitTreeObjects(ctx: GitContext, tree: string): Promise<Map<string, Uint8Array>> {
+  const listing = await runGit(ctx, ["ls-tree", "-r", "-t", "-z", "--full-tree", tree]);
+  const reached = [
+    { type: "tree", sha: tree },
+    ...listing
+      .split("\0")
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const [, type, sha] = line.slice(0, line.indexOf("\t")).split(" ");
+        return { type: type!, sha: sha! };
+      })
+      .filter(({ type }) => TREE_OBJECT_TYPES.has(type)),
+  ];
+  const unique = [...new Map(reached.map((object) => [object.sha, object])).values()];
+  const objects = new Map<string, Uint8Array>();
+  let at = 0;
+  for await (const content of gitCatFileBatch(
+    ctx,
+    unique.map(({ sha }) => sha),
+  )) {
+    const { type, sha } = unique[at++]!;
+    if (content === null) {
+      throw unansweredBatchSpec(sha, "the object is not held here");
+    }
+    objects.set(sha, Buffer.concat([Buffer.from(`${type} ${content.length}\0`), content]));
+  }
+  return objects;
+}
+
+/** Writes `tree`'s files into `directory`, modes and links as git keeps them, through an index of
+ * its own at `indexFile`. */
+export async function gitCheckoutTree(
+  ctx: GitContext,
+  tree: string,
+  directory: string,
+  indexFile: string,
+): Promise<void> {
+  const options = { env: { GIT_INDEX_FILE: indexFile }, cwd: resolve(directory) };
+  await runGit(ctx, ["read-tree", tree], options);
+  await runGit(ctx, ["--work-tree", resolve(directory), "checkout-index", "--all", "--force"], options);
+}
+
+/** Each file under `workTree` that the repository neither tracks nor ignores, relative to it. */
+export async function gitUntrackedFiles(
+  ctx: GitContext,
+  workTree: string,
+  excluded: readonly string[] = [],
+  options: {
+    readonly patterns?: readonly string[];
+    readonly only?: readonly string[];
+    readonly indexFile?: string;
+  } = {},
+): Promise<string[]> {
+  const root = resolve(workTree);
+  const pathspecs = excludingPathspecs(excluded, options.patterns ?? [], options.only);
+  const args = ["--work-tree", root, "ls-files", "--others", "--exclude-standard", "-z", ...pathspecs];
+  const stdout = await runGit(ctx, args, {
+    cwd: root,
+    exact: true,
+    ...(options.indexFile === undefined ? {} : { env: { GIT_INDEX_FILE: options.indexFile } }),
+  });
+  return stdout.split("\0").filter((path) => path.length > 0);
 }
 
 export interface TreeChange {
@@ -738,14 +881,6 @@ export async function gitInitBare(gitDir: string): Promise<void> {
   });
 }
 
-/** Pinned to sha1 like `gitInitBare`, so a tree measured in it is named as the store's are. */
-export async function gitInitWorkTree(dir: string): Promise<void> {
-  await execa("git", ["init", "--quiet", "--object-format=sha1", "--initial-branch", "main", dir], {
-    env: runEnv(dir),
-    extendEnv: false,
-  });
-}
-
 /** The repository's own file alone answers; any failure but the key's absence propagates. */
 export async function gitConfigLocalGet(ctx: GitContext, key: string): Promise<string | null> {
   try {
@@ -813,6 +948,8 @@ export async function gitLogChanges(ctx: GitContext, from: string | null, to: st
   const stdout = await runGit(ctx, [
     "log",
     "--no-show-signature",
+    // A writer's commits before another's merge of them, whatever either machine's clock said.
+    "--topo-order",
     "--reverse",
     "--raw",
     "--no-abbrev",
@@ -849,6 +986,36 @@ export async function gitLogChanges(ctx: GitContext, from: string | null, to: st
   return commits;
 }
 
+/** The trailer naming the harness session a commit's records were minted for: a label the log
+ * carries, signed by no one. */
+export const SESSION_TRAILER = "Musai-Session";
+
+/** Each record a commit reachable from `ref` orders, with the session its first commit names; one
+ * whose first commit names none is left out. */
+export async function gitLogMinting(ctx: GitContext, ref: string): Promise<Map<RecordId, string>> {
+  const field = (key: string) => `%(trailers:key=${key},valueonly,unfold)`;
+  const stdout = await runGit(ctx, [
+    "log",
+    "--no-show-signature",
+    "--topo-order",
+    "--reverse",
+    `--format=%x1e${field(ORDER_TRAILER)}%x1f${field(SESSION_TRAILER)}`,
+    ref,
+  ]);
+  const seen = new Set<RecordId>();
+  const minted = new Map<RecordId, string>();
+  for (const entry of stdout.split("\x1e").slice(1)) {
+    const [order = "", session = ""] = entry.split("\x1f").map((value) => value.trim());
+    for (const id of orderedIds(order)) {
+      if (!seen.has(id) && session !== "") {
+        minted.set(id, session);
+      }
+      seen.add(id);
+    }
+  }
+  return minted;
+}
+
 export type EnclosingIgnoreStatus = "ignored" | "not-ignored" | "no-repository";
 
 /** Whether an enclosing working tree's add-everything would stage `path`, asked under the
@@ -867,103 +1034,124 @@ export async function gitCheckIgnored(path: string, from: string = dirname(path)
   }
 }
 
-/** `headCommit` is `null` before any commit is checked out; `branch` is `null` when detached. */
-export interface WorktreeEntry {
-  path: string;
-  headCommit: string | null;
-  branch: string | null;
-  bare: boolean;
+/** What one ref did in an exchange with a remote; a refused ref is never forced. */
+export interface RefExchange {
+  readonly ref: string;
+  readonly status: "new" | "moved" | "current" | "refused";
+  /** The commit the ref names after the exchange, or would name, or the one it was refused. */
+  readonly tip: string;
 }
 
-function parseWorktreeListPorcelain(stdout: string): WorktreeEntry[] {
-  const entries: WorktreeEntry[] = [];
-  let current: { path?: string; headCommit?: string; branch?: string; bare?: boolean } | null = null;
-  const flush = (): void => {
-    if (current?.path !== undefined) {
-      entries.push({
-        path: current.path,
-        headCommit: current.headCommit ?? null,
-        branch: current.branch ?? null,
-        bare: current.bare === true,
-      });
-    }
-    current = null;
-  };
-  for (const line of stdout.split("\n")) {
-    if (line.length === 0) {
-      flush();
-      continue;
-    }
-    const spaceIndex = line.indexOf(" ");
-    const key = spaceIndex === -1 ? line : line.slice(0, spaceIndex);
-    const value = spaceIndex === -1 ? "" : line.slice(spaceIndex + 1);
-    current ??= {};
-    if (key === "worktree") {
-      current.path = value;
-    } else if (key === "HEAD") {
-      // Git prints the null object id for a worktree on a branch with no commit yet.
-      if (!/^0+$/.test(value)) {
-        current.headCommit = value;
-      }
-    } else if (key === "branch") {
-      // The porcelain form always prints the full ref.
-      current.branch = value.startsWith("refs/heads/") ? value.slice("refs/heads/".length) : value;
-    } else if (key === "bare") {
-      current.bare = true;
-    }
-  }
-  flush();
-  return entries;
+function unreachable(url: string, error: unknown): KernelError {
+  return new KernelError({
+    reason: "tool-unavailable",
+    about: [url],
+    detail: `git could not reach ${url}: ${subprocessStderr(error)?.trim() || String(error)}`,
+  });
 }
 
-/** The bare repository itself is one entry, with `bare: true`. */
-export async function gitWorktreeList(ctx: GitContext): Promise<WorktreeEntry[]> {
-  const stdout = await runGit(ctx, ["worktree", "list", "--porcelain"]);
-  return parseWorktreeListPorcelain(stdout);
-}
-
-/** Refuses a path already registered or occupied; it only ever adds. */
-export async function gitWorktreeAdd(ctx: GitContext, path: string, branch: string, commit: string): Promise<void> {
-  await runGit(ctx, ["worktree", "add", "--quiet", "-B", branch, path, commit]);
-}
-
-/** Passed explicitly, since this kernel never lets git discover a repository from the cwd. */
-async function worktreeGitDir(path: string): Promise<string> {
-  const dotGit = (await readFile(join(path, ".git"), "utf8")).trim();
-  const match = /^gitdir:\s*(.+)$/.exec(dotGit);
-  if (!match) {
-    throw new KernelError({
-      reason: "invalid-input",
-      detail: `${join(path, ".git")} does not name a linked worktree's own git directory`,
-      about: [path],
-    });
-  }
-  return match[1]!;
-}
-
-/** Resets a registered worktree to `commit`, which `git worktree add` cannot do a second time. */
-export async function gitWorktreeForceCheckout(
+/** Every ref the remote holds matching one of `patterns`, with its commit. */
+export async function gitRemoteRefs(
   ctx: GitContext,
-  path: string,
-  branch: string,
-  commit: string,
-): Promise<void> {
-  const gitDir = await worktreeGitDir(path);
-  await execa(
-    "git",
-    ["--git-dir", gitDir, "--work-tree", path, "checkout", "--quiet", "--force", "-B", branch, commit],
-    {
-      cwd: path,
-      env: runEnv(ctx.gitDir),
-      extendEnv: false,
-    },
+  url: string,
+  patterns: readonly string[],
+): Promise<{ ref: string; sha: string }[]> {
+  try {
+    return (await runGit(ctx, ["ls-remote", "--refs", url, ...patterns]))
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const [sha, ref] = line.split("\t") as [string, string];
+        return { ref, sha };
+      });
+  } catch (error) {
+    throw unreachable(url, error);
+  }
+}
+
+/** Git's answer whatever its exit, for a command whose porcelain names what it refused. */
+async function runGitAnswering(ctx: GitContext, args: string[]) {
+  const gitDir = resolve(ctx.gitDir);
+  return execa("git", ["--git-dir", gitDir, ...args], {
+    cwd: gitDir,
+    env: runEnv(gitDir, ctx.operatorConfig === true, objectsEnv(ctx)),
+    extendEnv: false,
+    reject: false,
+  });
+}
+
+/** The fetch porcelain's flags; a ref already current prints no line. */
+const FETCH_LINE = /^(.) ([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/;
+
+/** Fetches each ref into the same name, never forced, so a remote that rewound one is refused. */
+export async function gitFetchRefs(
+  ctx: GitContext,
+  url: string,
+  refs: readonly { ref: string; sha: string }[],
+  dryRun: boolean,
+): Promise<RefExchange[]> {
+  if (refs.length === 0) {
+    return [];
+  }
+  const args = ["fetch", "--porcelain", "--no-tags", ...(dryRun ? ["--dry-run"] : []), url];
+  const result = await runGitAnswering(ctx, [...args, ...refs.map(({ ref }) => `${ref}:${ref}`)]);
+  const lines = new Map(
+    result.stdout
+      .split("\n")
+      .map((line) => FETCH_LINE.exec(line))
+      .filter((match) => match !== null)
+      .map((match) => [match[4]!, { flag: match[1]!, to: match[3]! }]),
   );
+  if (result.exitCode !== 0 && ![...lines.values()].some(({ flag }) => flag === "!")) {
+    throw unreachable(url, result);
+  }
+  return refs.map(({ ref, sha }) => {
+    const line = lines.get(ref);
+    if (line === undefined) {
+      return { ref, status: "current", tip: sha };
+    }
+    const status = line.flag === "!" ? "refused" : line.flag === "*" ? "new" : "moved";
+    return { ref, status, tip: line.to };
+  });
 }
 
-export async function gitWorktreeRemove(ctx: GitContext, path: string): Promise<void> {
-  await runGit(ctx, ["worktree", "remove", "--force", path]);
+/** Brings a remote ref's objects here under no name of ours, for a caller that merges them in. */
+export async function gitFetchObjects(ctx: GitContext, url: string, ref: string): Promise<void> {
+  try {
+    await runGit(ctx, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, ref]);
+  } catch (error) {
+    throw unreachable(url, error);
+  }
 }
 
-export async function gitBranchDelete(ctx: GitContext, branch: string): Promise<void> {
-  await runGit(ctx, ["branch", "-D", branch]);
+/** The push porcelain's flag, source and destination. */
+const PUSH_LINE = /^(.)\t[^:]*:(\S+)\t/;
+
+/** Pushes each local ref to the same name, never forced, so a remote that moved one is refused. */
+export async function gitPushRefs(
+  ctx: GitContext,
+  url: string,
+  refs: readonly { ref: string; sha: string }[],
+  dryRun: boolean,
+): Promise<RefExchange[]> {
+  if (refs.length === 0) {
+    return [];
+  }
+  const args = ["push", "--porcelain", "--no-verify", ...(dryRun ? ["--dry-run"] : []), url];
+  const result = await runGitAnswering(ctx, [...args, ...refs.map(({ ref }) => `${ref}:${ref}`)]);
+  const lines = new Map(
+    result.stdout
+      .split("\n")
+      .map((line) => PUSH_LINE.exec(line))
+      .filter((match) => match !== null)
+      .map((match) => [match[2]!, match[1]!]),
+  );
+  if (lines.size === 0) {
+    throw unreachable(url, result);
+  }
+  return refs.map(({ ref, sha }) => {
+    const flag = lines.get(ref);
+    const status = flag === "!" ? "refused" : flag === "*" ? "new" : flag === "=" ? "current" : "moved";
+    return { ref, status, tip: sha };
+  });
 }

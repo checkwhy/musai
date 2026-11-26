@@ -1,19 +1,17 @@
 import type { ContributionEntry, RunRecipe, VersionString } from "@musai/records";
 import {
+  ATTESTATION_PURPOSES,
   type AttestationPurpose,
   canonicalBytes,
   citationRecipeFor,
   DIMENSION_ORDERS,
   type FetchRecipe,
   isPlainObject,
-  PACK_ATTEST_PURPOSES,
   PACK_MINTABLE_KINDS,
   type RecordId,
   type RecordKind,
-  type ReleaseGrant,
   recordId,
   SchemaCompiler,
-  type Seal,
 } from "@musai/records";
 import type { ValidateFunction } from "ajv";
 
@@ -80,18 +78,16 @@ export interface PlannedRecord {
   readonly about?: readonly string[];
   /** Asks the kernel to salt the draft under the workspace key, as a draft never names its salt. */
   readonly salt?: true;
+  /** What a claim draft was read from, which the kernel reads and keeps as its evidence. */
+  readonly readFrom?: readonly string[];
 }
 
-/** An attestation a plan asks for, over its own draft or a held record it re-shares, releases,
- * seals or revokes; the kernel supplies who and when. */
+/** An attestation a plan asks for, over its own draft or a held record; the kernel supplies who
+ * and when. */
 export interface AttestIntent {
   readonly subject: { readonly put: number } | { readonly record: RecordId };
   readonly purpose: AttestationPurpose;
-  /** What a release grants; never asked for by a pack. */
-  readonly release?: ReleaseGrant;
-  /** What a seal hides the record from; never asked for by a pack. */
-  readonly seal?: Seal;
-  /** The attestations this one replaces or withdraws. */
+  /** The attestations this one replaces. */
   readonly supersedes?: readonly RecordId[];
 }
 
@@ -216,6 +212,8 @@ const RULE_EVIDENCE_SCHEMA: JsonSchema = {
     runId: { type: "string" },
     exitCode: { type: "number" },
     output: { type: "string" },
+    timedOut: { const: true },
+    deadlineSeconds: { type: "number" },
   },
 };
 
@@ -290,6 +288,7 @@ const RULE_OUTPUT_SCHEMA: JsonSchema = {
         kind: { const: "verdict" },
         label: { enum: ["holds", "fails", "open"] },
         reason: { type: "string" },
+        undecided: { const: true },
       },
     },
     {
@@ -347,44 +346,6 @@ export function isWellFormedRequirementInput(value: unknown): boolean {
   return compile(REQUIREMENT_INPUT_SCHEMA)(value) === true;
 }
 
-/** Everything a booking knows of the case; a kind performs no I/O, so this is its whole world. */
-const KIND_INPUT_SCHEMA: JsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["slug", "about", "overrides"],
-  properties: {
-    slug: { type: "string" },
-    about: { type: "array", items: { type: "string" } },
-    overrides: { type: "object" },
-  },
-};
-
-/** A kind's setlist in working order. A claim carries no slot, evidence or predecessor: the kernel
- * computes the slot, and naming evidence would mint a claim's standing rather than describe it. */
-const KIND_OUTPUT_SCHEMA: JsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["claims"],
-  properties: {
-    claims: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["type", "conditions", "canonical", "rendering"],
-        properties: {
-          type: { type: "string" },
-          conditions: { type: "object" },
-          canonical: { type: "object" },
-          rendering: { type: "string" },
-          about: { type: "array", items: { type: "string" } },
-          exclusiveGroup: { type: ["string", "null"] },
-        },
-      },
-    },
-  },
-};
-
 /** A pack's plan, checked at the module boundary. It may put only `PACK_MINTABLE_KINDS` and attest
  * only its own drafts; a `put` index past the end is refused where the plan is realised. */
 const OPERATION_PLAN_SCHEMA: JsonSchema = {
@@ -395,46 +356,50 @@ const OPERATION_PLAN_SCHEMA: JsonSchema = {
     put: {
       type: "array",
       items: {
-        anyOf: [
-          {
-            type: "object",
-            additionalProperties: false,
-            required: ["kind", "value"],
-            properties: {
-              kind: { enum: PACK_MINTABLE_KINDS.filter((kind) => kind !== "case") },
-              value: { type: "object" },
-              salt: { const: true },
-            },
-          },
-          {
-            type: "object",
-            additionalProperties: false,
-            required: ["kind", "value", "about"],
-            properties: {
-              kind: { const: "case" },
-              value: { type: "object" },
-              about: { type: "array", items: { type: "string" } },
-              salt: { const: true },
-            },
-          },
-        ],
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "value"],
+        properties: {
+          kind: { enum: [...PACK_MINTABLE_KINDS] },
+          value: { type: "object" },
+          salt: { const: true },
+          readFrom: { type: "array", items: { type: "string", minLength: 1 } },
+        },
       },
     },
     attest: {
       type: "array",
       items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["subject", "purpose"],
-        properties: {
-          subject: {
+        oneOf: [
+          {
             type: "object",
             additionalProperties: false,
-            required: ["put"],
-            properties: { put: { type: "integer", minimum: 0 } },
+            required: ["subject", "purpose"],
+            properties: {
+              subject: {
+                type: "object",
+                additionalProperties: false,
+                required: ["put"],
+                properties: { put: { type: "integer", minimum: 0 } },
+              },
+              purpose: { enum: [...ATTESTATION_PURPOSES] },
+            },
           },
-          purpose: { enum: [...PACK_ATTEST_PURPOSES] },
-        },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["subject", "purpose"],
+            properties: {
+              subject: {
+                type: "object",
+                additionalProperties: false,
+                required: ["record"],
+                properties: { record: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" } },
+              },
+              purpose: { const: "asserted" },
+            },
+          },
+        ],
       },
     },
     needs: { type: "array", items: NEED_SCHEMA },
@@ -584,17 +549,15 @@ const EXPECTATION_OUTPUT_SCHEMA: JsonSchema = {
   },
 };
 
-/** One record as the fold holds it and where it landed; a row function sees every record. */
+/** One record as the fold holds it, never where it landed; a row function sees every record. */
 const FOLD_INPUT_SCHEMA: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "kind", "record", "commit", "position"],
+  required: ["id", "kind", "record"],
   properties: {
     id: { type: "string" },
     kind: { type: "string" },
     record: { type: "object" },
-    commit: { type: "string" },
-    position: { type: "number" },
   },
 };
 
@@ -608,8 +571,55 @@ const FOLD_OUTPUT_SCHEMA: JsonSchema = {
   },
 };
 
+/** One source of items: a glob over the tree, a query's `item` column, or a literal list. */
+const TEMPLATE_SELECTOR_SCHEMA: JsonSchema = {
+  oneOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["glob"],
+      properties: { glob: { type: "string", minLength: 1 } },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["query"],
+      properties: { query: { type: "string", minLength: 1 } },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["list"],
+      properties: { list: { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true } },
+    },
+  ],
+};
+
+/** A claim drafted once for every item, `$item` standing for the item in every string it holds. */
+const CLAIM_TEMPLATE_INPUT_SCHEMA: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["over", "claim"],
+  properties: {
+    over: TEMPLATE_SELECTOR_SCHEMA,
+    claim: {
+      type: "object",
+      additionalProperties: false,
+      required: ["type", "conditions", "canonical", "rendering"],
+      properties: {
+        type: { type: "string", minLength: 1 },
+        conditions: { type: "object" },
+        canonical: {},
+        rendering: { type: "string", minLength: 1 },
+        about: { type: "array", items: { type: "string", minLength: 1 } },
+      },
+    },
+    inputs: { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true },
+  },
+};
+
 /** A query's input is its parameter schema, so a surface projects it from its shape alone;
- * `statement` and `tables` are the only annotations it may carry. */
+ * `statement`, `tables` and `attested` are the only annotations it may carry. */
 const QUERY_INPUT_SCHEMA: JsonSchema = {
   type: "object",
   additionalProperties: false,
@@ -621,6 +631,20 @@ const QUERY_INPUT_SCHEMA: JsonSchema = {
     required: { type: "array", items: { type: "string" } },
     statement: { type: "string", minLength: 1 },
     tables: { type: "array", items: { type: "string" }, minItems: 1 },
+    attested: {
+      type: "object",
+      additionalProperties: false,
+      required: ["record", "principal", "shown", "actions"],
+      properties: {
+        record: { type: "string", minLength: 1 },
+        principal: { type: "string", minLength: 1 },
+        shown: { type: "string", minLength: 1 },
+        actions: { type: "string", minLength: 1 },
+        reviewed: { type: "string", minLength: 1 },
+        writings: { type: "string", minLength: 1 },
+        models: { type: "string", minLength: 1 },
+      },
+    },
   },
 };
 
@@ -648,23 +672,133 @@ const QUERY_OUTPUT_SCHEMA: JsonSchema = {
   },
 };
 
+/** A call that may ask: the caller's arguments, each query asked and its rows, each file read and
+ * each point filled, with every contribution's answer at it. */
+const ASKING_INPUT_SCHEMA: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["arguments", "answers"],
+  properties: {
+    arguments: { type: "object" },
+    answers: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "input", "rows"],
+        properties: { id: { type: "string" }, input: { type: "object" }, rows: { type: "array" } },
+      },
+    },
+    files: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["path", "text"],
+        properties: { path: { type: "string" }, text: { type: "string" } },
+      },
+    },
+    filled: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["point", "input", "answers"],
+        properties: {
+          point: { type: "string" },
+          input: { type: "object" },
+          answers: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["module", "id", "output"],
+              properties: { module: { type: "string" }, id: { type: "string" }, output: {} },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+/** Queries of the asking contribution's own module, files of the caller's folder, and a point
+ * filled by every installed module's contributions at it, provided before it is invoked again. */
+const QUERY_REQUEST_SCHEMA: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind"],
+  anyOf: [{ required: ["queries"] }, { required: ["reads"] }, { required: ["fills"] }],
+  properties: {
+    kind: { const: "request" },
+    queries: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "input"],
+        properties: { id: { type: "string" }, input: { type: "object" } },
+      },
+    },
+    reads: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["path"],
+        properties: {
+          path: { type: "string", minLength: 1 },
+          suffixes: { type: "array", items: { type: "string", minLength: 1 } },
+        },
+      },
+    },
+    fills: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["point", "input"],
+        properties: { point: { type: "string", minLength: 1 }, input: { type: "object" } },
+      },
+    },
+  },
+};
+
+/** An operation plans at once or asks its module's queries first, as a reader does. */
+const OPERATION_OUTPUT_SCHEMA: JsonSchema = { anyOf: [QUERY_REQUEST_SCHEMA, OPERATION_PLAN_SCHEMA] };
+
+/** A reader asks for queries of its own module until it can answer, and never writes. */
+const READER_OUTPUT_SCHEMA: JsonSchema = {
+  anyOf: [
+    QUERY_REQUEST_SCHEMA,
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "text", "data"],
+      properties: { kind: { const: "answer" }, text: { type: "string" }, data: {} },
+    },
+  ],
+};
+
 /** Every point the kernel ships; `point` is among them, or nothing would validate a `role`. */
 export const KERNEL_POINT_TABLE: readonly ContributionPoint[] = [
   { name: "rule", role: "invoke", input: RULE_INPUT_SCHEMA, output: RULE_OUTPUT_SCHEMA },
   { name: "parser", role: "invoke", input: UNCONSTRAINED_SCHEMA, output: UNCONSTRAINED_SCHEMA },
   { name: "slot", role: "data", input: UNCONSTRAINED_SCHEMA, output: UNCONSTRAINED_SCHEMA },
-  { name: "preset", role: "data", input: UNCONSTRAINED_SCHEMA, output: UNCONSTRAINED_SCHEMA },
-  { name: "template", role: "invoke", input: UNCONSTRAINED_SCHEMA, output: UNCONSTRAINED_SCHEMA },
   { name: "subscription", role: "invoke", input: EVENT_SCHEMA, output: RULE_OUTPUT_SCHEMA },
   { name: "requirement", role: "data", input: REQUIREMENT_INPUT_SCHEMA, output: REQUIREMENT_OUTPUT_SCHEMA },
-  { name: "kind", role: "invoke", input: KIND_INPUT_SCHEMA, output: KIND_OUTPUT_SCHEMA },
-  { name: "operation", role: "invoke", input: UNCONSTRAINED_SCHEMA, output: OPERATION_PLAN_SCHEMA },
+  { name: "operation", role: "invoke", input: ASKING_INPUT_SCHEMA, output: OPERATION_OUTPUT_SCHEMA },
+  { name: "reader", role: "invoke", input: ASKING_INPUT_SCHEMA, output: READER_OUTPUT_SCHEMA },
   { name: "point", role: "data", input: POINT_INPUT_SCHEMA, output: POINT_OUTPUT_SCHEMA },
   { name: "claim-type", role: "data", input: CLAIM_TYPE_INPUT_SCHEMA, output: { const: true } },
   { name: "dimension", role: "data", input: DIMENSION_INPUT_SCHEMA, output: { const: true } },
   { name: "fold", role: "invoke", input: FOLD_INPUT_SCHEMA, output: FOLD_OUTPUT_SCHEMA },
   { name: "query", role: "data", input: QUERY_INPUT_SCHEMA, output: QUERY_OUTPUT_SCHEMA },
   { name: "expectation", role: "invoke", input: EXPECTATION_INPUT_SCHEMA, output: EXPECTATION_OUTPUT_SCHEMA },
+  { name: "claim-template", role: "data", input: CLAIM_TEMPLATE_INPUT_SCHEMA, output: { const: true } },
 ];
 
 /** A manifest's declared schema is conjoined with these, so it can only narrow, never widen. */
@@ -687,11 +821,15 @@ const CONTRIBUTION_ENTRY_SCHEMA: JsonSchema = {
     input: {},
     output: {},
     documentation: { type: "string" },
-    // A `template`'s skill marker; the module record's parser enforces its shape.
-    skill: {},
-    // An `operation`'s effect and authority, also left to the module record's parser.
+    // An `operation`'s effect and authority, left to the module record's parser.
     effect: {},
     authority: {},
+    // A `rule`'s word on whether its runs stand on the caller's tree, left to the same parser.
+    runsOnTree: {},
+    // What one invocation may take, where the work grows with what it reads; the same parser.
+    limits: {},
+    // Whether a surface lists it outside `lab`; the same parser.
+    public: {},
   },
 };
 
@@ -772,7 +910,16 @@ export function validateEnvelopeInput(contribution: InvokedContribution, request
     };
   }
   const { entry, point } = contribution;
-  return validateAgainstConjunction(point.input, entry.input, request.input, "invalid-input", entry.id);
+  if (point.name !== "reader" && point.name !== "operation") {
+    return validateAgainstConjunction(point.input, entry.input, request.input, "invalid-input", entry.id);
+  }
+  // An asking contribution's manifest schema describes the arguments, which the call wraps.
+  const whole = validateAgainstConjunction(point.input, true, request.input, "invalid-input", entry.id);
+  if (!whole.ok) {
+    return whole;
+  }
+  const { arguments: args } = request.input as { readonly arguments: unknown };
+  return validateAgainstConjunction(true, entry.input, args, "invalid-input", entry.id);
 }
 
 /** Checks the output against the same conjunction as the input. */

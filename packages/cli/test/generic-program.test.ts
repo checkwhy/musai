@@ -85,6 +85,7 @@ const ECHO: OperationDescriptor = {
       words: { type: "array", items: { type: "string" } },
       label: { type: "string", description: "a label beside the words" },
       settings: { type: "object" },
+      entries: { type: "array", items: { type: "object" } },
     },
   },
   output: true,
@@ -97,7 +98,7 @@ const ECHO: OperationDescriptor = {
     verb: "echo",
     positional: ["first"],
     rest: "words",
-    flags: ["label", "settings"],
+    flags: ["label", "settings", "entries"],
     describe: "answer the words handed to it",
   },
   renderText: () => "",
@@ -238,8 +239,8 @@ describe("runCli", () => {
     const bare = await writtenTo(process.stdout, ["node", "/nowhere/bin.js", "echo", "x", "--label", "m/r", "--json"]);
     const rest = await writtenTo(process.stdout, ["node", "/nowhere/bin.js", "echo", "x", "--json", "--", "a", "-b"]);
 
-    expect(JSON.parse(bare)).toEqual({ first: "x", label: "m/r" });
-    expect(JSON.parse(rest)).toEqual({ first: "x", words: ["a", "-b"] });
+    expect(JSON.parse(bare)).toEqual({ first: "x", label: "m/r", entries: [] });
+    expect(JSON.parse(rest)).toEqual({ first: "x", words: ["a", "-b"], entries: [] });
   });
 
   test("an object option is read as one JSON object, and anything else is refused as the caller's to fix", async () => {
@@ -252,7 +253,7 @@ describe("runCli", () => {
       '{"suite":["npm","test"],"retries":2}',
       "--json",
     ]);
-    expect(JSON.parse(spelled)).toEqual({ first: "x", settings: { suite: ["npm", "test"], retries: 2 } });
+    expect(JSON.parse(spelled)).toEqual({ first: "x", settings: { suite: ["npm", "test"], retries: 2 }, entries: [] });
 
     for (const bad of ["not json", "[1]", "null", '"text"']) {
       process.exitCode = undefined;
@@ -260,6 +261,26 @@ describe("runCli", () => {
       expect(printed).toContain("--settings");
       expect(process.exitCode).toBe(exitCodeForClass("invocation"));
     }
+  });
+
+  test("a repeated option whose items are objects reads each value as one JSON object", async () => {
+    const spelled = await writtenTo(process.stdout, [
+      "node",
+      "/nowhere/bin.js",
+      "echo",
+      "x",
+      "--entries",
+      '{"sentence":"One."}',
+      "--entries",
+      '{"sentence":"Two."}',
+      "--json",
+    ]);
+    expect(JSON.parse(spelled)).toEqual({ first: "x", entries: [{ sentence: "One." }, { sentence: "Two." }] });
+
+    process.exitCode = undefined;
+    const printed = await writtenTo(process.stderr, ["node", "/nowhere/bin.js", "echo", "x", "--entries", "[1]"]);
+    expect(printed).toContain("--entries");
+    expect(process.exitCode).toBe(exitCodeForClass("invocation"));
   });
 
   test("a subscription's refused answer is printed as one line on standard error, naming the subscription and its event", async () => {

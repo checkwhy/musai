@@ -1,0 +1,39 @@
+world fen
+
+predicate born  fixed
+predicate in    changes ; means where someone is
+predicate purse amount ; means coins in hand
+predicate acts  many  ; means what someone does that the story turns on
+
+law dykes: travel in ; means the dyke paths across the fen
+  Saltby -- Cray 6h
+  Cray -- Mardle 3h
+law no-debt: bound purse ; least 0
+
+moment thaw      on 1702-03-01T08:00
+moment muster    after thaw  gap 4h
+moment flood     on 1702-03-02T06:00  after muster
+moment reckoning on 1702-03-04T09:00  after flood
+
+@thaw
+  odo.in = Saltby
+  odo.purse + 5
+  bryn.in = Cray
+  bryn.acts = opens the sluice ; planted the sluice key on its nail
+
+@muster
+  odo.in = Cray
+  odo.purse - 2 ; note the ferryman
+  bryn learns odo.in
+
+@flood
+  odo.in = Mardle
+  odo.purse - 1 ; note bread
+  bryn.in = Mardle
+  wyn learns bryn.acts = opens the sluice ; from odo
+
+@reckoning
+  odo.in = Cray ; voice bryn
+  odo.acts = names Bryn to the reeve
+
+moment dusk on 1702-03-04T18:00

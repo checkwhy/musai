@@ -1,27 +1,31 @@
-import { authorityFromAttestation, type CheckedAuthority, maySupersede } from "@musai/evaluate";
 import type { IndexedRulingOnSlot } from "@musai/fold";
 import {
   ANY_SCOPE,
+  type AttestationRecord,
   type ClaimRecord,
-  type MadeAttestationRecord,
   type RecordId,
   type RulingRecord,
   type Timestamp,
 } from "@musai/records";
-import { may } from "@musai/trust";
-import { verifiedAttestationsFor } from "./open-workspace.js";
+import { may, type RoleMatrix } from "@musai/trust";
+import { type CheckedAuthority, maySupersede, vouchingAttestation } from "./claims/rulings.js";
+import { grantsOf, verifiedAttestationsFor } from "./open-workspace.js";
 import type { Workspace } from "./workspace.js";
 
 /** A ruling as every reader weighs it: who stands behind it, at what tier, and what retired it. */
 export interface WeighedRuling {
   readonly id: RecordId;
   readonly record: RulingRecord;
-  readonly attestations: readonly MadeAttestationRecord[];
+  readonly attestations: readonly AttestationRecord[];
   readonly principals: readonly string[];
+  /** The attestation granted the strongest tier, `null` where nothing within the matrix vouches. */
+  readonly vouchedBy: AttestationRecord | null;
   /** `null` where nothing within the matrix vouches for it. */
   readonly tier: CheckedAuthority | null;
+  /** The roles at the trust commit the vouching attestation names, `null` where none vouches. */
+  readonly matrix: RoleMatrix | null;
   readonly decidedAt: Timestamp | null;
-  /** The successor whose succession counts, the first in landing order that the rule admits. */
+  /** The successor whose succession counts: the earliest by the record order the rule admits. */
   readonly retiredBy: RecordId | null;
 }
 
@@ -37,19 +41,23 @@ export interface Successor {
   readonly principal: string;
   readonly tier: CheckedAuthority | null;
   readonly slot: string;
+  /** The roles its attestation was made under; absent, the tip's, for one not yet written. */
+  readonly matrix?: RoleMatrix;
 }
 
-type Standing = Pick<WeighedRuling, "attestations" | "principals" | "tier" | "decidedAt">;
+type Standing = Pick<WeighedRuling, "attestations" | "principals" | "vouchedBy" | "tier" | "decidedAt" | "matrix">;
 
 async function standingOf(opened: Workspace, id: RecordId): Promise<Standing> {
-  const attestations = (await verifiedAttestationsFor(opened, id)) as readonly MadeAttestationRecord[];
-  const primary = attestations[0] ?? null;
-  const evaluated = authorityFromAttestation({ id }, primary, opened.matrix, ANY_SCOPE);
+  const attestations = (await verifiedAttestationsFor(opened, id)) as readonly AttestationRecord[];
+  const matrixOf = await grantsOf(opened, attestations);
+  const vouching = vouchingAttestation({ id }, attestations, matrixOf, ANY_SCOPE);
   return {
+    matrix: vouching === null ? null : matrixOf(vouching.attestation),
     attestations,
     principals: attestations.map((attestation) => attestation.principal),
-    tier: evaluated?.withinAuthority ? evaluated.class : null,
-    decidedAt: primary?.at ?? null,
+    vouchedBy: vouching?.attestation ?? null,
+    tier: vouching?.class ?? null,
+    decidedAt: (vouching?.attestation ?? attestations[0])?.at ?? null,
   };
 }
 
@@ -60,7 +68,7 @@ function admits(opened: Workspace, successor: Successor, name: Standing): boolea
   return maySupersede(
     { principal: successor.principal, authority: successor.tier },
     { principals: name.principals, authority: name.tier },
-    may(opened.matrix, successor.principal, "override-person", ANY_SCOPE),
+    may(successor.matrix ?? opened.matrix, successor.principal, "override-person", ANY_SCOPE),
   );
 }
 
@@ -86,8 +94,12 @@ async function firstCountingSuccessor(
       continue;
     }
     const successor = await standingOf(opened, id);
-    const principal = successor.principals[0];
-    if (principal !== undefined && admits(opened, { principal, tier: successor.tier, slot }, standing)) {
+    const principal = successor.vouchedBy?.principal;
+    const granted = successor.matrix ?? opened.matrix;
+    if (
+      principal !== undefined &&
+      admits(opened, { principal, tier: successor.tier, slot, matrix: granted }, standing)
+    ) {
       return id;
     }
   }

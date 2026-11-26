@@ -1,0 +1,452 @@
+{
+  "steps": [
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "dawn",
+      "args": ["musai.world", "moment", "--name", "dawn", "--on", "1700-05-01T06:00", "--world", "harbour"]
+    },
+    {
+      "id": "dead-once",
+      "args": [
+        "musai.world",
+        "predicate",
+        "--name",
+        "dead",
+        "--kind",
+        "once",
+        "--means",
+        "the subject is dead",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "courier-quay",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "courier",
+        "--predicate",
+        "in",
+        "--value",
+        "quay",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "courier-purse",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "courier",
+        "--predicate",
+        "coins",
+        "--add",
+        "5",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "courier-satchel",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "courier",
+        "--predicate",
+        "carries",
+        "--value",
+        "satchel",
+        "--at",
+        "dawn",
+        "--multi",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "mender-dead",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "mender",
+        "--predicate",
+        "dead",
+        "--value",
+        "yes",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "mender-tower",
+      "args": [
+        "musai.world",
+        "fact",
+        "--subject",
+        "mender",
+        "--predicate",
+        "in",
+        "--value",
+        "tower",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "law-roads",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "roads",
+        "--form",
+        "travel",
+        "--predicate",
+        "in",
+        "--routes",
+        "{\"from\": \"quay\", \"to\": \"tower\", \"takes\": \"30min\"}",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "law-purse",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "purse",
+        "--form",
+        "bound",
+        "--predicate",
+        "coins",
+        "--least",
+        "0",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "law-dead",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "the dead lie still",
+        "--form",
+        "requires",
+        "--predicate",
+        "in",
+        "--excludes",
+        "dead=yes",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "law-vault",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "vault",
+        "--form",
+        "requires",
+        "--predicate",
+        "opened",
+        "--value",
+        "vault",
+        "--needs",
+        "in=tower",
+        "--needs",
+        "carries=brass key",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "law-lamp",
+      "args": [
+        "musai.world",
+        "law",
+        "--name",
+        "the lamp is found in the cellar",
+        "--form",
+        "requires",
+        "--predicate",
+        "found",
+        "--value",
+        "lamp",
+        "--needs",
+        "searched=cellar",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "noon",
+      "args": ["musai.world", "moment", "--name", "noon", "--after", "dawn", "--gap", "10min", "--world", "harbour"]
+    },
+    {
+      "id": "move-outruns",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"in\", \"value\": \"tower\"}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "move-overspends",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"coins\", \"add\": \"-8\"}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "move-unlocked",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"opened\", \"value\": \"vault\", \"multi\": true}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "move-dead",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"mender\", \"predicate\": \"in\", \"value\": \"quay\"}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "move-half",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"coins\", \"add\": \"-2\"}",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"in\", \"value\": \"tower\"}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "move-empty",
+      "args": ["musai.world", "play", "--at", "noon", "--world", "harbour"],
+      "exit": 2
+    },
+    {
+      "id": "move-reverts",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "noon",
+        "--facts",
+        "{\"subject\": \"mender\", \"predicate\": \"dead\", \"value\": \"no\"}",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    },
+    {
+      "id": "after-refusals",
+      "args": ["musai.world", "brief", "--at", "noon", "--reads", "courier", "--world", "harbour"]
+    },
+    {
+      "id": "dusk",
+      "args": ["musai.world", "moment", "--name", "dusk", "--after", "noon", "--gap", "1h", "--world", "harbour"]
+    },
+    {
+      "id": "move-walks",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "dusk",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"in\", \"value\": \"tower\"}",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"coins\", \"add\": \"-2\", \"note\": \"the tower toll\"}",
+        "--learns",
+        "{\"knower\": \"courier\", \"subject\": \"mender\", \"predicate\": \"dead\"}",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "after-walk",
+      "args": ["musai.world", "brief", "--at", "dusk", "--reads", "courier", "--world", "harbour"]
+    },
+    {
+      "id": "courier-mind",
+      "args": ["musai.world", "mind", "--knower", "courier", "--at", "dusk", "--world", "harbour"]
+    },
+    {
+      "id": "night",
+      "args": ["musai.world", "moment", "--name", "night", "--after", "dusk", "--gap", "1h", "--world", "harbour"]
+    },
+    {
+      "id": "move-searches",
+      "args": [
+        "musai.world",
+        "play",
+        "--at",
+        "night",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"searched\", \"value\": \"cellar\", \"multi\": true}",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"searched\", \"value\": \"stair\", \"multi\": true}",
+        "--facts",
+        "{\"subject\": \"courier\", \"predicate\": \"found\", \"value\": \"lamp\", \"multi\": true}",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "after-search",
+      "args": ["musai.world", "brief", "--at", "night", "--reads", "courier", "--world", "harbour"]
+    },
+    {
+      "id": "move-mcp",
+      "mcp": {
+        "tool": "musai_world_play",
+        "arguments": {
+          "world": "harbour",
+          "at": "dusk",
+          "facts": [
+            {
+              "subject": "courier",
+              "predicate": "opened",
+              "value": "vault",
+              "multi": true
+            }
+          ]
+        },
+        "refused": true
+      }
+    },
+    {
+      "id": "town-knows",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "town",
+        "--subject",
+        "harbour",
+        "--predicate",
+        "toll",
+        "--value",
+        "2 coins",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "tower-knows",
+      "args": [
+        "musai.world",
+        "learn",
+        "--knower",
+        "tower",
+        "--subject",
+        "vault",
+        "--predicate",
+        "opened",
+        "--value",
+        "never",
+        "--at",
+        "dawn",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "courier-stage",
+      "args": [
+        "musai.world",
+        "stage",
+        "--knower",
+        "courier",
+        "--at",
+        "night",
+        "--commons",
+        "town",
+        "--world",
+        "harbour"
+      ]
+    },
+    {
+      "id": "stage-unknown-commons",
+      "args": [
+        "musai.world",
+        "stage",
+        "--knower",
+        "courier",
+        "--at",
+        "night",
+        "--commons",
+        "harbourmaster",
+        "--world",
+        "harbour"
+      ],
+      "exit": 2
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

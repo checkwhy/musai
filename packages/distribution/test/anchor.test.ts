@@ -1,6 +1,5 @@
-import type { RecordId } from "@musai/records";
+import { type RecordId, sentenceBindingLine, sentenceDigest } from "@musai/records";
 import { describe, expect, test } from "vitest";
-import { anchorGrammarFor, UngrammaredFormatError } from "../src/anchor/formats.js";
 import { ANCHOR_LABEL_WIDTH } from "../src/anchor/grammar.js";
 import { parseAnchors, RECEIPTS_HEADING, writeReceiptsSection } from "../src/anchor/markdown.js";
 
@@ -32,7 +31,7 @@ describe("parseAnchors", () => {
 
     const result = parseAnchors(bytesOf(text));
 
-    expect(result.anchors).toEqual([{ label: "aaaaaaaaaaaa", selector: null, fullId: ID_A }]);
+    expect(result.anchors).toEqual([{ label: "aaaaaaaaaaaa", selector: null, fullId: ID_A, checked: false }]);
   });
 
   test("a label absent from the receipts section is reported unresolved by name rather than guessed", () => {
@@ -40,7 +39,7 @@ describe("parseAnchors", () => {
 
     const result = parseAnchors(bytesOf(text));
 
-    expect(result.anchors).toEqual([{ label: "bbbbbbbbbbbb", selector: null, fullId: null }]);
+    expect(result.anchors).toEqual([{ label: "bbbbbbbbbbbb", selector: null, fullId: null, checked: false }]);
   });
 
   test("two records sharing a twelve-hex prefix both resolve correctly when the receipts section lists both", () => {
@@ -61,8 +60,18 @@ describe("parseAnchors", () => {
     const result = parseAnchors(bytesOf(text));
 
     expect(result.anchors).toEqual([
-      { label: `${sharedPrefix}:module/parser@1:key-one`, selector: "module/parser@1:key-one", fullId: idOne },
-      { label: `${sharedPrefix}:module/parser@1:key-two`, selector: "module/parser@1:key-two", fullId: idTwo },
+      {
+        label: `${sharedPrefix}:module/parser@1:key-one`,
+        selector: "module/parser@1:key-one",
+        fullId: idOne,
+        checked: false,
+      },
+      {
+        label: `${sharedPrefix}:module/parser@1:key-two`,
+        selector: "module/parser@1:key-two",
+        fullId: idTwo,
+        checked: false,
+      },
     ]);
   });
 
@@ -72,7 +81,9 @@ describe("parseAnchors", () => {
 
     const result = parseAnchors(bytesOf(text));
 
-    expect(result.anchors).toEqual([{ label, selector: "musai.core/numbers@1:exitCode", fullId: ID_A }]);
+    expect(result.anchors).toEqual([
+      { label, selector: "musai.core/numbers@1:exitCode", fullId: ID_A, checked: false },
+    ]);
   });
 
   test("anchors are returned in the order they appear in the text, and duplicate uses of one label collapse to one resolution", () => {
@@ -112,7 +123,7 @@ describe("parseAnchors", () => {
   test("anchors with no receipts section at all still produce a defined result, every anchor unresolved", () => {
     const text = "A claim with a footnote[^444444444444] and nothing trailing it.\n";
     expect(parseAnchors(bytesOf(text))).toEqual({
-      anchors: [{ label: "444444444444", selector: null, fullId: null }],
+      anchors: [{ label: "444444444444", selector: null, fullId: null, checked: false }],
     });
   });
 });
@@ -122,18 +133,18 @@ describe("writeReceiptsSection", () => {
     const original = bytesOf("A claim[^555555555555] rests on a run.\n");
     const resolutions = new Map<string, RecordId>([["555555555555", ID_A]]);
 
-    const written = writeReceiptsSection(original, resolutions);
+    const written = writeReceiptsSection(original, resolutions, new Map());
     const result = parseAnchors(written);
 
-    expect(result.anchors).toEqual([{ label: "555555555555", selector: null, fullId: ID_A }]);
+    expect(result.anchors).toEqual([{ label: "555555555555", selector: null, fullId: ID_A, checked: false }]);
   });
 
   test("is idempotent: writing it twice produces the same bytes", () => {
     const original = bytesOf("A claim[^666666666666] rests on a run.\n");
     const resolutions = new Map<string, RecordId>([["666666666666", ID_A]]);
 
-    const once = writeReceiptsSection(original, resolutions);
-    const twice = writeReceiptsSection(once, resolutions);
+    const once = writeReceiptsSection(original, resolutions, new Map());
+    const twice = writeReceiptsSection(once, resolutions, new Map());
 
     expect(Buffer.from(twice).equals(Buffer.from(once))).toBe(true);
   });
@@ -144,22 +155,119 @@ describe("writeReceiptsSection", () => {
     );
     const resolutions = new Map<string, RecordId>([["777777777777", ID_B]]);
 
-    const rewritten = writeReceiptsSection(original, resolutions);
+    const rewritten = writeReceiptsSection(original, resolutions, new Map());
     const text = new TextDecoder().decode(rewritten);
 
     expect(text.split(RECEIPTS_HEADING).length - 1).toBe(1);
-    expect(parseAnchors(rewritten).anchors).toEqual([{ label: "777777777777", selector: null, fullId: ID_B }]);
+    expect(parseAnchors(rewritten).anchors).toEqual([
+      { label: "777777777777", selector: null, fullId: ID_B, checked: false },
+    ]);
   });
 });
 
-describe("anchorGrammarFor", () => {
-  test('resolves the markdown grammar for format "markdown"', () => {
-    const grammar = anchorGrammarFor("markdown");
-    expect(grammar.format).toBe("markdown");
+describe("a footnote's binding as the grammar writes and reads it", () => {
+  test("each footnote's binding line follows its definition, and reads back checked for the sentence it names", () => {
+    const original = bytesOf("First claim.[^888888888888]\n\nSecond claim.[^999999999999]\n");
+    const resolutions = new Map<string, RecordId>([
+      ["999999999999", ID_B],
+      ["888888888888", ID_A],
+    ]);
+    const bindings = new Map([["888888888888", sentenceDigest("First claim.")]]);
+
+    const written = new TextDecoder().decode(writeReceiptsSection(original, resolutions, bindings));
+
+    expect(written).toBe(
+      [
+        "First claim.[^888888888888]",
+        "",
+        "Second claim.[^999999999999]",
+        "",
+        RECEIPTS_HEADING,
+        "",
+        `[^888888888888]: ${ID_A}`,
+        sentenceBindingLine("888888888888", sentenceDigest("First claim.")),
+        `[^999999999999]: ${ID_B}`,
+        "",
+      ].join("\n"),
+    );
+    expect(parseAnchors(bytesOf(written)).anchors.map(({ label, checked }) => [label, checked])).toEqual([
+      ["888888888888", true],
+      ["999999999999", false],
+    ]);
+  });
+});
+
+describe("the receipts section the grammar writes over the author's own", () => {
+  test("keeps every line that is neither a definition nor a binding in place, each binding after its definition", () => {
+    const stale = sentenceBindingLine("aaaaaaaaaaaa", sentenceDigest("Gone."));
+    const original = bytesOf(
+      [
+        "Intro.[^aaaaaaaaaaaa]",
+        "",
+        RECEIPTS_HEADING,
+        "",
+        "Notes on the sources.",
+        "",
+        stale,
+        `[^aaaaaaaaaaaa]: ${ID_A}`,
+        `[^cccccccccccc]: ${ID_B}`,
+        "",
+        "## Appendix",
+        "",
+        "More prose.",
+        "",
+      ].join("\n"),
+    );
+    const resolutions = new Map<string, RecordId>([
+      ["aaaaaaaaaaaa", ID_A],
+      ["bbbbbbbbbbbb", ID_B],
+    ]);
+    const bindings = new Map([["aaaaaaaaaaaa", sentenceDigest("Intro.")]]);
+
+    const written = new TextDecoder().decode(writeReceiptsSection(original, resolutions, bindings));
+
+    expect(written).toBe(
+      [
+        "Intro.[^aaaaaaaaaaaa]",
+        "",
+        RECEIPTS_HEADING,
+        "",
+        "Notes on the sources.",
+        "",
+        `[^aaaaaaaaaaaa]: ${ID_A}`,
+        sentenceBindingLine("aaaaaaaaaaaa", sentenceDigest("Intro.")),
+        `[^bbbbbbbbbbbb]: ${ID_B}`,
+        "",
+        "## Appendix",
+        "",
+        "More prose.",
+        "",
+      ].join("\n"),
+    );
+    expect(new TextDecoder().decode(writeReceiptsSection(bytesOf(written), resolutions, bindings))).toBe(written);
   });
 
-  test("refuses a format with no installed grammar, naming it, rather than an empty anchor list", () => {
-    expect(() => anchorGrammarFor("application/pdf")).toThrow(UngrammaredFormatError);
+  test("a section holding no definition gains its definitions after its own text, and a CRLF line keeps its ending", () => {
+    const resolutions = new Map<string, RecordId>([["aaaaaaaaaaaa", ID_A]]);
+    const noted = bytesOf(`One.[^aaaaaaaaaaaa]\n\n${RECEIPTS_HEADING}\n\nSee below.\n`);
+    const crlf = bytesOf(`One.[^aaaaaaaaaaaa]\r\n\r\n${RECEIPTS_HEADING}\r\n\r\n[^aaaaaaaaaaaa]: ${ID_B}\r\n`);
+    const bindings = new Map([["aaaaaaaaaaaa", sentenceDigest("One.")]]);
+    const binding = sentenceBindingLine("aaaaaaaaaaaa", sentenceDigest("One."));
+
+    expect(new TextDecoder().decode(writeReceiptsSection(noted, resolutions, new Map()))).toBe(
+      `One.[^aaaaaaaaaaaa]\n\n${RECEIPTS_HEADING}\n\nSee below.\n\n[^aaaaaaaaaaaa]: ${ID_A}\n`,
+    );
+    expect(new TextDecoder().decode(writeReceiptsSection(crlf, resolutions, bindings))).toBe(
+      `One.[^aaaaaaaaaaaa]\r\n\r\n${RECEIPTS_HEADING}\r\n\r\n[^aaaaaaaaaaaa]: ${ID_A}\r\n${binding}\r\n`,
+    );
+  });
+
+  test("a body with no section keeps every trailing character but the blanks the sentence rule collapses", () => {
+    const resolutions = new Map<string, RecordId>([["aaaaaaaaaaaa", ID_A]]);
+    const written = writeReceiptsSection(bytesOf("Ends wide.[^aaaaaaaaaaaa]\u00a0\u3000 \n\n"), resolutions, new Map());
+    expect(new TextDecoder().decode(written)).toBe(
+      `Ends wide.[^aaaaaaaaaaaa]\u00a0\u3000\n\n${RECEIPTS_HEADING}\n\n[^aaaaaaaaaaaa]: ${ID_A}\n`,
+    );
   });
 });
 

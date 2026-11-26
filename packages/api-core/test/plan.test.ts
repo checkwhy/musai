@@ -1,47 +1,47 @@
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { RESOLUTION_AGE_SLOT_ID } from "@musai/evaluate";
 import type { OperationPlan } from "@musai/modules";
 import {
-  type Audience,
   type ClaimRecord,
   CURRENT_SCHEMA_VERSIONS,
-  PACK_IRREVERSIBLE_SLOT_ID,
-  pseudonymFor,
   type RecordId,
-  type ReleaseGrant,
   recordId,
   slotFor,
   type Timestamp,
-  TRIPLE_CLAIM_TYPE,
-  TRIPLE_DECLARATION,
   timestamp,
   versionString,
 } from "@musai/records";
-import { LOCAL_DIR, MUSAI_DIR, workspaceKey } from "@musai/store";
-import { fixedClock, fixtureRunRecord, writeTrustFile } from "@musai/test-support";
+import { MUSAI_DIR, readTrustTip } from "@musai/store";
+import {
+  allowedSignersLine,
+  FIXTURE_CORE,
+  fixedClock,
+  fixtureRunRecord,
+  generateTestKey,
+  installFixtureCore,
+  TRIPLE_CLAIM_TYPE,
+  TRIPLE_DECLARATION,
+} from "@musai/test-support";
 import { mintAttestation } from "@musai/trust";
 import { describe, expect, test, vi } from "vitest";
 import { runHandler } from "../src/handler.js";
-import { openWorkspace } from "../src/open-workspace.js";
-import { type AdmittedDeclaration, admitPlan, perform, realisePlan } from "../src/plan.js";
+import {
+  closingWorkspaces,
+  openWorkspace,
+  verifiedAttestationFor,
+  verifiedAttestationsFor,
+} from "../src/open-workspace.js";
+import { type AdmittedDeclaration, admitPlan, attestOwn, perform, realisePlan } from "../src/plan.js";
 import type { Workspace } from "../src/workspace.js";
 import {
   FIXTURE_CLOCK,
   FIXTURE_INSTANT,
   type FixtureWorkspace,
-  fixtureGated,
+  fixtureAttested,
   fixtureWorkspace,
   fixtureWrite,
   refusalOf,
 } from "./fixture-distribution.js";
-
-const GRANT: ReleaseGrant = {
-  audience: "public" as Audience,
-  extent: "record",
-  terms: { form: "bytes", uses: ["review"], from: null, until: null, marking: null },
-};
-
-const RULING_PRINCIPAL = `key:SHA256:${"r".repeat(43)}`;
 
 const RECORD_NEED = { kind: "record", id: recordId(fixtureRunRecord("needed")) } as const;
 
@@ -61,7 +61,9 @@ function plan(overrides: Partial<OperationPlan>): OperationPlan {
 }
 
 async function opened(workspace: FixtureWorkspace, now = FIXTURE_CLOCK): Promise<Workspace> {
-  return workspace.keep(await openWorkspace({ workspace: workspace.dir, scope: workspace.scope, now }));
+  return workspace.keep(
+    await openWorkspace({ workspace: workspace.dir, scope: workspace.scope, now, core: FIXTURE_CORE }),
+  );
 }
 
 describe("admitPlan and realisePlan, the gates every operation's plan passes", () => {
@@ -71,30 +73,22 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
     const read = declaration({ id: "fixture.reads", effect: "read" });
     const run = { kind: "run", value: fixtureRunRecord("written by a read") } as const;
 
-    const putting = await refusalOf(() =>
-      admitPlan(plan({ put: [run] }), read, view, workspace.context(), RULING_PRINCIPAL),
-    );
+    const putting = await refusalOf(() => admitPlan(plan({ put: [run] }), read, view, workspace.key.principal));
     expect(putting).toMatchObject({ reason: "invalid-output", code: "bug", about: ["fixture.reads@1"] });
     expect(putting.message).toContain("fixture.reads@1 declares a read, and its plan writes records");
 
     const attesting = await refusalOf(() =>
-      admitPlan(
-        plan({ attest: [{ subject: { put: 0 }, purpose: "made" }] }),
-        read,
-        view,
-        workspace.context(),
-        RULING_PRINCIPAL,
-      ),
+      admitPlan(plan({ attest: [{ subject: { put: 0 }, purpose: "made" }] }), read, view, workspace.key.principal),
     );
     expect(attesting.message).toContain("fixture.reads@1 declares a read, and its plan writes records");
 
     const needing = await refusalOf(() =>
-      admitPlan(plan({ needs: [RECORD_NEED] }), read, view, workspace.context(), RULING_PRINCIPAL),
+      admitPlan(plan({ needs: [RECORD_NEED] }), read, view, workspace.key.principal),
     );
     expect(needing).toMatchObject({ reason: "invalid-output", about: ["fixture.reads@1"] });
     expect(needing.message).toContain("fixture.reads@1 declares a read, and its plan carries needs");
 
-    expect(admitPlan(plan({}), read, view, workspace.context(), RULING_PRINCIPAL)).toBeUndefined();
+    expect(admitPlan(plan({}), read, view, workspace.key.principal)).toBeUndefined();
   });
 
   test("admitPlan refuses needs on an operation whose effect is neither performs nor irreversible", async () => {
@@ -103,182 +97,118 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
     const needing = plan({ needs: [RECORD_NEED] });
 
     const refusal = await refusalOf(() =>
-      admitPlan(needing, declaration({ effect: "write" }), view, workspace.context(), RULING_PRINCIPAL),
+      admitPlan(needing, declaration({ effect: "write" }), view, workspace.key.principal),
     );
     expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.declared@1"] });
     expect(refusal.message).toContain("fixture.declared@1 declares write, and its plan carries needs");
 
-    expect(
-      admitPlan(needing, declaration({ effect: "performs" }), view, workspace.context(), RULING_PRINCIPAL),
-    ).toBeUndefined();
-    expect(
-      admitPlan(needing, declaration({ effect: "irreversible" }), view, workspace.context(), RULING_PRINCIPAL),
-    ).toBeUndefined();
+    expect(admitPlan(needing, declaration({ effect: "performs" }), view, workspace.key.principal)).toBeUndefined();
+    expect(admitPlan(needing, declaration({ effect: "irreversible" }), view, workspace.key.principal)).toBeUndefined();
   });
 
   test("admitPlan refuses an operation whose declared authority the acting principal does not hold, not-authorised", async () => {
-    const workspace = await fixtureWorkspace();
-    const secret = await workspaceKey(join(workspace.dir, MUSAI_DIR, LOCAL_DIR), { now: FIXTURE_CLOCK });
-    const [ruler, bystanding] = [pseudonymFor(secret, "ruler"), pseudonymFor(secret, "bystander")];
-    await writeTrustFile({ gitDir: join(workspace.dir, MUSAI_DIR) }, "roles", `${ruler} delegate any\n`);
+    const [ruler, bystander] = await Promise.all([generateTestKey("ruler"), generateTestKey("bystander")]);
+    const workspace = await fixtureWorkspace({
+      roles: `${ruler.principal} delegate any\n`,
+      allowedSigners: allowedSignersLine(ruler) + allowedSignersLine(bystander),
+    });
     const before = await workspace.head();
 
-    const bystander = await refusalOf(() =>
-      runHandler(fixtureGated, { label: "by a bystander" }, workspace.context({ principalName: "bystander" })),
+    const refused = await refusalOf(() =>
+      runHandler(
+        fixtureAttested,
+        { label: "by a bystander", key: bystander.keyPath },
+        workspace.context({ via: "tty" }),
+      ),
     );
-    expect(bystander).toMatchObject({ reason: "not-authorised", code: "authority", about: [bystanding, "rule"] });
-    expect(bystander.message).toContain(
-      `fixture.gated@1 needs rule, and the role matrix does not grant it to ${bystanding}`,
+    expect(refused).toMatchObject({
+      reason: "not-authorised",
+      code: "authority",
+      about: [bystander.principal, "rule"],
+    });
+    expect(refused.message).toContain(
+      `fixture.attested@1 needs rule, and the role matrix does not grant it to ${bystander.principal}`,
     );
 
     const previewed = await refusalOf(() =>
-      runHandler(fixtureGated, { label: "previewed" }, workspace.context({ principalName: "bystander", mode: "plan" })),
+      runHandler(
+        fixtureAttested,
+        { label: "previewed", key: bystander.keyPath },
+        workspace.context({ via: "tty", mode: "plan" }),
+      ),
     );
-    expect(previewed).toMatchObject({ reason: "not-authorised", about: [bystanding, "rule"] });
+    expect(previewed).toMatchObject({ reason: "not-authorised", about: [bystander.principal, "rule"] });
 
-    const nobody = await refusalOf(() => runHandler(fixtureGated, { label: "by nobody" }, workspace.context()));
-    expect(nobody).toMatchObject({ reason: "not-authorised", about: ["fixture.gated@1", "rule"] });
-    expect(nobody.message).toContain("no principal was established to hold it");
+    const unlisted = await refusalOf(() =>
+      runHandler(fixtureAttested, { label: "by the workspace's own key" }, workspace.context({ via: "tty" })),
+    );
+    expect(unlisted).toMatchObject({ reason: "not-authorised", about: [workspace.key.principal] });
+    expect(unlisted.message).toContain("--key");
     expect(await workspace.head()).toBe(before);
 
     const ruled = await runHandler(
-      fixtureGated,
-      { label: "by the ruler" },
-      workspace.context({ principalName: "ruler" }),
+      fixtureAttested,
+      { label: "by the ruler", key: ruler.keyPath },
+      workspace.context({ via: "tty" }),
     );
-    expect(ruled.minted.map((item) => item.id)).toEqual([recordId(fixtureRunRecord("by the ruler"))]);
+    expect(ruled.minted[0]!.id).toEqual(recordId(fixtureRunRecord("by the ruler")));
     expect(await workspace.head()).not.toBe(before);
   });
 
-  test("admitPlan refuses a release, a revocation or a re-share from an operation that does not declare publish", async () => {
+  test("admitPlan refuses a making over a record the plan does not put", async () => {
     const workspace = await fixtureWorkspace();
     const view = await opened(workspace);
-    const context = workspace.context({ via: "tty" });
-    const subject = { record: recordId(fixtureRunRecord("released")) };
-    const moving = [
-      { subject, purpose: "released", release: GRANT },
-      { subject, purpose: "revoked", supersedes: [recordId({ marker: "a release it withdraws" })] },
-      { subject, purpose: "re-shared" },
-    ] as const;
-
-    for (const intent of moving) {
-      const refusal = await refusalOf(() =>
-        admitPlan(plan({ attest: [intent] }), declaration({}), view, context, RULING_PRINCIPAL),
-      );
-      expect(refusal).toMatchObject({ reason: "not-authorised", about: ["fixture.declared@1", "publish"] });
-      expect(refusal.message).toContain(
-        `fixture.declared@1 asks for a ${intent.purpose} attestation, which moves a record across the export boundary, and declares no publish authority`,
-      );
-      expect(
-        admitPlan(plan({ attest: [intent] }), declaration({ authority: "publish" }), view, context, RULING_PRINCIPAL),
-      ).toBeUndefined();
-    }
-    expect(
-      admitPlan(
-        plan({ attest: [{ subject: { put: 0 }, purpose: "made" }] }),
-        declaration({}),
-        view,
-        context,
-        RULING_PRINCIPAL,
-      ),
-    ).toBeUndefined();
-  });
-
-  test("admitPlan refuses a seal from an operation that does not declare publish, or relayed through model", async () => {
-    const workspace = await fixtureWorkspace();
-    const view = await opened(workspace);
-    const sealing = plan({
-      attest: [
-        {
-          subject: { record: recordId(fixtureRunRecord("sealed")) },
-          purpose: "sealed",
-          seal: { audience: "cast" as Audience },
-        },
-      ],
-    });
-    const person = workspace.context({ via: "tty" });
-
-    const undeclared = await refusalOf(() => admitPlan(sealing, declaration({}), view, person, RULING_PRINCIPAL));
-    expect(undeclared).toMatchObject({ reason: "not-authorised", about: ["fixture.declared@1", "publish"] });
-    expect(undeclared.message).toContain(
-      "fixture.declared@1 asks for a sealed attestation, which decides what a station sees, and declares no publish authority",
-    );
-
-    const relayed = await refusalOf(() =>
-      admitPlan(
-        sealing,
-        declaration({ authority: "publish" }),
-        view,
-        workspace.context({ via: "model" }),
-        RULING_PRINCIPAL,
-      ),
-    );
-    expect(relayed).toMatchObject({ reason: "not-authorised", about: ["fixture.declared@1", "model"] });
-    expect(relayed.message).toContain("fixture.declared@1 asks to make a seal through model");
-
-    expect(admitPlan(sealing, declaration({ authority: "publish" }), view, person, RULING_PRINCIPAL)).toBeUndefined();
-  });
-
-  test("admitPlan refuses a release relayed through model, and admits a person's", async () => {
-    const workspace = await fixtureWorkspace();
-    const view = await opened(workspace);
-    const releasing = plan({
-      attest: [{ subject: { record: recordId(fixtureRunRecord("released")) }, purpose: "released", release: GRANT }],
-    });
-    const publishing = declaration({ authority: "publish" });
-    const by = (via: "model" | "tty") => workspace.context({ via });
-
-    const relayed = await refusalOf(() => admitPlan(releasing, publishing, view, by("model"), RULING_PRINCIPAL));
-    expect(relayed).toMatchObject({ reason: "not-authorised", about: ["fixture.declared@1", "model"] });
-    expect(relayed.message).toContain("fixture.declared@1 asks to make a release through model");
-
-    expect(admitPlan(releasing, publishing, view, by("tty"), RULING_PRINCIPAL)).toBeUndefined();
-  });
-
-  test("admitPlan refuses a making or an asserting over a record the plan does not put", async () => {
-    const workspace = await fixtureWorkspace();
-    const view = await opened(workspace);
-    const context = workspace.context({ via: "tty" });
     const held = recordId(fixtureRunRecord("held"));
 
-    for (const purpose of ["made", "asserted"] as const) {
-      const refusal = await refusalOf(() =>
-        admitPlan(
-          plan({ attest: [{ subject: { record: held }, purpose }] }),
-          declaration({ authority: "publish" }),
-          view,
-          context,
-          RULING_PRINCIPAL,
-        ),
-      );
-      expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.declared@1", held] });
-      expect(refusal.message).toContain(
-        `fixture.declared@1 asks for a ${purpose} attestation over ${held}, a record its plan does not put`,
-      );
-    }
+    const refusal = await refusalOf(() =>
+      admitPlan(
+        plan({ attest: [{ subject: { record: held }, purpose: "made" }] }),
+        declaration({ authority: "rule" }),
+        view,
+        workspace.key.principal,
+      ),
+    );
+    expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.declared@1", held] });
+    expect(refusal.message).toContain(`fixture.declared@1 asks for a made attestation over ${held}`);
   });
 
-  test("realisePlan mints an attestation over a record the store already holds", async () => {
+  test("realisePlan restates a held record once per machine writer and never for a person", async () => {
+    const workspace = await fixtureWorkspace();
+    const written = await runHandler(fixtureWrite, { label: "held" }, workspace.context({ via: "tty" }));
+    const held = written.minted[0]!.id;
+    const restating = plan({ attest: [{ subject: { record: held }, purpose: "asserted" }] });
+    const realise = async (via: "model" | "tty") =>
+      realisePlan(
+        restating,
+        await opened(workspace),
+        workspace.context({ via }),
+        "fixture.restates@1",
+        workspace.key.principal,
+      );
+
+    const machine = await realise("model");
+    expect(machine.minted).toHaveLength(1);
+    expect(machine.minted[0]!.record).toMatchObject({ subject: held, purpose: "asserted", principalClass: "agent" });
+    await expect(realise("tty")).rejects.toThrow("adds no writer to any: nothing to land");
+  });
+
+  test("realisePlan refuses a plan that attests where no principal was resolved, minting nothing", async () => {
     const workspace = await fixtureWorkspace();
     const context = workspace.context({ via: "tty" });
-    const written = await runHandler(fixtureWrite, { label: "already held" }, context);
+    const written = await runHandler(fixtureWrite, { label: "held" }, context);
     const held = written.minted[0]!.id;
+    const view = await opened(workspace);
 
-    const realised = await realisePlan(
-      plan({ attest: [{ subject: { record: held }, purpose: "released", release: GRANT }] }),
-      await opened(workspace),
-      context,
-      "fixture.releases@1",
-      RULING_PRINCIPAL,
+    const refusal = await refusalOf(() =>
+      realisePlan(
+        plan({ attest: [{ subject: { record: held }, purpose: "asserted" }] }),
+        view,
+        context,
+        "fixture.releases@1",
+        undefined,
+      ),
     );
-    expect(realised.minted).toHaveLength(1);
-    expect(realised.minted[0]!.record).toMatchObject({
-      kind: "attestation",
-      subject: held,
-      purpose: "released",
-      audience: "public",
-      extent: "record",
-    });
+    expect(refusal).toMatchObject({ reason: "invalid-input", about: ["principal"] });
   });
 
   test("realisePlan refuses an attestation over a record the store does not hold, naming it", async () => {
@@ -288,11 +218,11 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
 
     const refusal = await refusalOf(() =>
       realisePlan(
-        plan({ attest: [{ subject: { record: absent }, purpose: "released", release: GRANT }] }),
+        plan({ attest: [{ subject: { record: absent }, purpose: "asserted" }] }),
         view,
         workspace.context({ via: "tty" }),
         "fixture.attests@1",
-        RULING_PRINCIPAL,
+        workspace.key.principal,
       ),
     );
     expect(refusal).toMatchObject({ reason: "no-such-record", about: [absent] });
@@ -305,7 +235,13 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
     const malformed = { kind: "run", value: { ...fixtureRunRecord("malformed"), determinism: "sometimes" } } as const;
 
     const invalid = await refusalOf(() =>
-      realisePlan(plan({ put: [valid, malformed] }), view, workspace.context(), "fixture.write@1", RULING_PRINCIPAL),
+      realisePlan(
+        plan({ put: [valid, malformed] }),
+        view,
+        workspace.context(),
+        "fixture.write@1",
+        workspace.key.principal,
+      ),
     );
     expect(invalid).toMatchObject({ reason: "invalid-output", about: ["fixture.write@1", "put/1"] });
     expect(invalid.message).toContain("fixture.write@1 drafts a run at put 1 that is not a valid record");
@@ -316,14 +252,14 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
         view,
         workspace.context(),
         "fixture.write@1",
-        RULING_PRINCIPAL,
+        workspace.key.principal,
       ),
     );
     expect(misfiled).toMatchObject({ reason: "invalid-output", about: ["fixture.write@1", "put/0"] });
     expect(misfiled.message).toContain("fixture.write@1 drafts a claim at put 0 that is a run record");
   });
 
-  test("realisePlan refuses an attestation intent with no principal or no channel, invalid-input", async () => {
+  test("realisePlan refuses an attestation intent with no channel, invalid-input", async () => {
     const workspace = await fixtureWorkspace();
     const view = await opened(workspace);
     const attesting = plan({
@@ -331,14 +267,8 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
       attest: [{ subject: { put: 0 }, purpose: "made" }],
     });
 
-    const noPrincipal = await refusalOf(() =>
-      realisePlan(attesting, view, workspace.context({ via: "tty" }), "fixture.attests@1", undefined),
-    );
-    expect(noPrincipal).toMatchObject({ reason: "invalid-input", code: "invocation", about: ["principal"] });
-    expect(noPrincipal.message).toContain("it has no principal to attest under");
-
     const noChannel = await refusalOf(() =>
-      realisePlan(attesting, view, workspace.context(), "fixture.attests@1", RULING_PRINCIPAL),
+      realisePlan(attesting, view, workspace.context(), "fixture.attests@1", workspace.key.principal),
     );
     expect(noChannel).toMatchObject({ reason: "invalid-input", about: ["via"] });
   });
@@ -351,20 +281,22 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
       attest: [{ subject: { put: 0 }, purpose: "made" }],
     });
     const context = workspace.context({ via: "tty" });
+    const trust = await readTrustTip({ gitDir: join(workspace.dir, MUSAI_DIR) });
     const attestationAt = (at: Timestamp): RecordId =>
       mintAttestation({
         subject: recordId(drafted),
-        principal: RULING_PRINCIPAL,
+        principal: workspace.key.principal,
         principalClass: "person",
         via: "tty",
         purpose: "made",
         at,
+        trust,
       }).id;
     const expected = [recordId(drafted), attestationAt(FIXTURE_INSTANT)];
 
     const view = await opened(workspace);
-    const first = await realisePlan(attesting, view, context, "fixture.attests@1", RULING_PRINCIPAL);
-    const second = await realisePlan(attesting, view, context, "fixture.attests@1", RULING_PRINCIPAL);
+    const first = await realisePlan(attesting, view, context, "fixture.attests@1", workspace.key.principal);
+    const second = await realisePlan(attesting, view, context, "fixture.attests@1", workspace.key.principal);
 
     expect(first.minted.map((item) => item.id)).toEqual(expected);
     expect(second.minted.map((item) => item.id)).toEqual(expected);
@@ -375,7 +307,7 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
       await opened(workspace, fixedClock(later)),
       context,
       "fixture.attests@1",
-      RULING_PRINCIPAL,
+      workspace.key.principal,
     );
     expect(underLater.minted.map((item) => item.id)).toEqual([recordId(drafted), attestationAt(later)]);
   });
@@ -386,7 +318,7 @@ describe("the slots a plan is admitted and performed under, over a workspace no 
     const workspace = await fixtureWorkspace();
     const view = await opened(workspace);
     const needing = plan({ needs: [RECORD_NEED] });
-    const realised = await realisePlan(needing, view, workspace.context(), "fixture.needs@1", RULING_PRINCIPAL);
+    const realised = await realisePlan(needing, view, workspace.context(), "fixture.needs@1", workspace.key.principal);
     const before = await workspace.head();
 
     const refusal = await refusalOf(() => perform(realised, needing.needs, view));
@@ -394,9 +326,35 @@ describe("the slots a plan is admitted and performed under, over a workspace no 
     expect(refusal).toMatchObject({
       reason: "workspace-incomplete",
       code: "workspace",
-      about: [RESOLUTION_AGE_SLOT_ID],
+      about: [FIXTURE_CORE.slots.resolutionAge],
     });
     expect(await workspace.head()).toBe(before);
+  });
+
+  test("a plan with a need over a workspace whose distribution declares no core refuses workspace-incomplete naming the slot", async () => {
+    const workspace = await fixtureWorkspace();
+    await installFixtureCore(workspace.dir, workspace.scope, FIXTURE_CLOCK);
+    const view = workspace.keep(
+      await openWorkspace({ workspace: workspace.dir, scope: workspace.scope, now: FIXTURE_CLOCK }),
+    );
+    const needing = plan({ needs: [RECORD_NEED] });
+    const realised = await realisePlan(needing, view, workspace.context(), "fixture.needs@1", workspace.key.principal);
+
+    const refusal = await refusalOf(() => perform(realised, needing.needs, view));
+
+    expect(refusal).toMatchObject({ reason: "workspace-incomplete", code: "workspace", about: ["resolutionAge"] });
+  });
+
+  test("a plan with a need performs under a second distribution's core alone, its slots read by the ids it declares", async () => {
+    const workspace = await fixtureWorkspace();
+    await installFixtureCore(workspace.dir, workspace.scope, FIXTURE_CLOCK);
+    const [needed] = await workspace.store().putMany([{ kind: "run", value: fixtureRunRecord("needed") }]);
+    const view = await opened(workspace);
+    const needing = plan({ needs: [{ kind: "record", id: needed! }] });
+    const realised = await realisePlan(needing, view, workspace.context(), "fixture.needs@1", workspace.key.principal);
+
+    await expect(perform(realised, needing.needs, view)).resolves.toBeDefined();
+    expect(view.index.contributionsOf("slot").map((row) => row.moduleName)).not.toContain("musai.core");
   });
 
   test("a contributed irreversible operation over a workspace declaring no pack-irreversible slot refuses the same, naming it", async () => {
@@ -404,14 +362,12 @@ describe("the slots a plan is admitted and performed under, over a workspace no 
     const view = await opened(workspace);
     const irreversible = declaration({ id: "fixture-pack/irreversible", effect: "irreversible", contributed: true });
 
-    const refusal = await refusalOf(() =>
-      admitPlan(plan({}), irreversible, view, workspace.context(), RULING_PRINCIPAL),
-    );
+    const refusal = await refusalOf(() => admitPlan(plan({}), irreversible, view, workspace.key.principal));
 
     expect(refusal).toMatchObject({
       reason: "workspace-incomplete",
       code: "workspace",
-      about: [PACK_IRREVERSIBLE_SLOT_ID],
+      about: [FIXTURE_CORE.slots.packIrreversible],
     });
   });
 });
@@ -443,48 +399,36 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
       attest: [{ subject: { put: 0 }, purpose: "made" }],
     });
 
-    const realised = await realisePlan(salting, view, context, "fixture.salts@1", RULING_PRINCIPAL);
+    const realised = await realisePlan(salting, view, context, "fixture.salts@1", workspace.key.principal);
     const [claim, attestation] = realised.minted;
     expect(claim!.id).not.toBe(recordId(atom()));
     expect(claim!.record).toEqual({ ...atom(), salt: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(attestation!.record).toMatchObject({ subject: claim!.id });
 
-    const again = await realisePlan(salting, view, context, "fixture.salts@1", RULING_PRINCIPAL);
+    const again = await realisePlan(salting, view, context, "fixture.salts@1", workspace.key.principal);
     expect(again.minted.map((item) => item.id)).toEqual(realised.minted.map((item) => item.id));
 
     await perform(realised, [], view);
     expect(view.read(claim!.id)).toEqual(claim!.record);
   });
 
-  test("realisePlan refuses the first invalid draft in plan order, whether a case or a claim", async () => {
+  test("realisePlan refuses an invalid draft naming the position it holds in the plan", async () => {
     const workspace = await fixtureWorkspace();
     const view = await opened(workspace);
-    const invalidCase = { kind: "case", value: { kind: "case" } } as const;
     const invalidClaim = { kind: "claim", value: { kind: "claim" } } as const;
 
-    const caseFirst = await refusalOf(() =>
+    const refusal = await refusalOf(() =>
       realisePlan(
-        plan({ put: [invalidCase, invalidClaim] }),
+        plan({ put: [{ kind: "claim", value: atom() }, invalidClaim] }),
         view,
         workspace.context(),
         "fixture.drafts@1",
-        RULING_PRINCIPAL,
-      ),
-    );
-    const claimFirst = await refusalOf(() =>
-      realisePlan(
-        plan({ put: [invalidClaim, invalidCase] }),
-        view,
-        workspace.context(),
-        "fixture.drafts@1",
-        RULING_PRINCIPAL,
+        workspace.key.principal,
       ),
     );
 
-    expect(caseFirst).toMatchObject({ reason: "invalid-output", about: ["fixture.drafts@1", "put/0"] });
-    expect(caseFirst.message).toContain("drafts a case at put 0");
-    expect(claimFirst).toMatchObject({ reason: "invalid-output", about: ["fixture.drafts@1", "put/0"] });
-    expect(claimFirst.message).toContain("drafts a claim at put 0");
+    expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.drafts@1", "put/1"] });
+    expect(refusal.message).toContain("drafts a claim at put 1");
   });
 
   test("realisePlan salts nothing once an earlier draft of the plan is refused", async () => {
@@ -499,7 +443,7 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
         view,
         workspace.context(),
         "fixture.drafts@1",
-        RULING_PRINCIPAL,
+        workspace.key.principal,
       ),
     );
 
@@ -512,7 +456,7 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
     const named = { kind: "claim", value: { ...atom(), salt: "5a".repeat(32) }, salt: true } as const;
 
     const refusal = await refusalOf(() =>
-      realisePlan(plan({ put: [named] }), view, workspace.context(), "fixture.salts@1", RULING_PRINCIPAL),
+      realisePlan(plan({ put: [named] }), view, workspace.context(), "fixture.salts@1", workspace.key.principal),
     );
     expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.salts@1", "put/0"] });
     expect(refusal.message).toContain("names a salt");
@@ -527,7 +471,7 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
       view,
       context,
       "fixture.salts@1",
-      RULING_PRINCIPAL,
+      workspace.key.principal,
     );
     await perform(first, [], view);
     const held = first.minted[0]!;
@@ -537,7 +481,7 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
       view,
       context,
       "fixture.salts@1",
-      RULING_PRINCIPAL,
+      workspace.key.principal,
     );
     expect(again.minted.map((item) => item.id)).toEqual([held.id]);
   });
@@ -551,10 +495,106 @@ describe("a plan asks the kernel to salt a draft, and never names the salt", () 
         view,
         workspace.context(),
         "fixture.salts@1",
-        RULING_PRINCIPAL,
+        workspace.key.principal,
       ),
     );
     expect(refusal).toMatchObject({ reason: "invalid-output", about: ["fixture.salts@1", "put/0"] });
     expect(refusal.message).toContain("a run is never salted");
+  });
+});
+
+describe("an attestation that does not count is passed over, and the call says so", () => {
+  /** A run the store holds with no attestation, and `count` unsigned makings of it planted. */
+  async function planted(workspace: FixtureWorkspace, count: number): Promise<{ subject: RecordId; ids: RecordId[] }> {
+    const [subject] = await workspace.store().putMany([{ kind: "run", value: fixtureRunRecord("planted over") }]);
+    const trust = await readTrustTip({ gitDir: join(workspace.dir, MUSAI_DIR) });
+    const ids = await workspace.store().putMany(
+      Array.from({ length: count }, (_, at) => ({
+        kind: "attestation" as const,
+        value: mintAttestation({
+          subject: subject!,
+          principal: workspace.key.principal,
+          principalClass: "person",
+          via: "tty",
+          purpose: "made",
+          at: timestamp(`2025-06-0${at + 1}T00:00:00.000Z`),
+          trust,
+        }).record,
+      })),
+    );
+    return { subject: subject!, ids };
+  }
+
+  test("a planted unsigned making by the signer does not stand in for the signed one a verb writes", async () => {
+    const workspace = await fixtureWorkspace();
+    const { subject, ids } = await planted(workspace, 1);
+    const view = await opened(workspace);
+
+    const made = await attestOwn(view, workspace.context({ via: "tty" }), subject, "made");
+
+    expect(made).not.toBe(ids[0]);
+    expect(await workspace.store().readSidecar(made)).not.toBeNull();
+    expect(await verifiedAttestationFor(view, subject)).toMatchObject({ principal: workspace.key.principal });
+  });
+
+  test("an assertion names the session the surface was handed, and each session asserts once", async () => {
+    const workspace = await fixtureWorkspace();
+    const { subject } = await planted(workspace, 0);
+    const first = { harness: "claude-code", id: "session-one" };
+    const view = await opened(workspace);
+
+    const asserted = await attestOwn(view, workspace.context({ via: "model", session: first }), subject, "asserted");
+    const again = await attestOwn(view, workspace.context({ via: "model", session: first }), subject, "asserted");
+    const other = await attestOwn(
+      view,
+      workspace.context({ via: "model", session: { harness: "claude-code", id: "session-two" } }),
+      subject,
+      "asserted",
+    );
+
+    expect(again).toBe(asserted);
+    expect(other).not.toBe(asserted);
+    expect(view.read(asserted)).toMatchObject({ purpose: "asserted", principalClass: "agent", session: first });
+  });
+
+  test("a call whose readers pass attestations over is told once how many and why", async () => {
+    const workspace = await fixtureWorkspace();
+    const { subject } = await planted(workspace, 2);
+    const notices: string[] = [];
+
+    await closingWorkspaces(
+      async () => {
+        const view = await openWorkspace(workspace.context());
+        expect(await verifiedAttestationFor(view, subject)).toBeNull();
+        expect(await verifiedAttestationsFor(view, subject)).toEqual([]);
+      },
+      (notice) => {
+        notices.push(notice);
+      },
+    );
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("passed over 2 attestations as if absent");
+    expect(notices[0]).toContain("2 carry no signature");
+    expect(notices[0]).not.toContain("run `init`");
+  });
+
+  test("a workspace holding no signing key of its own, as one made before signing, is told to run init", async () => {
+    const workspace = await fixtureWorkspace();
+    const { subject } = await planted(workspace, 1);
+    const notices: string[] = [];
+
+    await closingWorkspaces(
+      async () => {
+        const view = await openWorkspace(workspace.context());
+        await verifiedAttestationFor(view, subject);
+        await rm(join(view.localDir, "signing"), { recursive: true, force: true });
+      },
+      (notice) => {
+        notices.push(notice);
+      },
+    );
+
+    expect(notices).toEqual([expect.stringContaining("run `init`")]);
   });
 });

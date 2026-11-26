@@ -1,0 +1,8 @@
+{
+  "version": "1",
+  "input": {
+    "claimId": "defends-readme",
+    "conditions": { "under": "docs" },
+    "evidence": [{ "runId": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "exitCode": 0, "output": "docs/README.md\nsrc/index.js\n" }]
+  }
+}

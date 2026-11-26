@@ -1,0 +1,1 @@
+{"about":["musai.world/said"],"code":"invocation","detail":"musai.world/said refused: nothing to judge: hand each claim the character's words make as --states, one JSON object each, such as {\"sentence\":\"The ferry lay at the north berth.\",\"subject\":\"ferry\",\"predicate\":\"berth\",\"value\":\"north\"}","reason":"invalid-input"}

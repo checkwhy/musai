@@ -19,6 +19,7 @@ function attestationBy(principal: string): Record<string, unknown> {
     via: "signature",
     purpose: "made",
     at: timestamp("2026-01-01T00:00:00.000Z"),
+    trust: "a".repeat(40),
     supersedes: [],
   };
 }
@@ -65,7 +66,10 @@ describe("a pseudonymous principal", () => {
   });
 
   test("an attestation minted when a name could stand carrying the reserved prefix must match the grammar", () => {
-    const minted = (principal: string) => ({ ...attestationBy(principal), schemaVersion: 5 });
+    const minted = (principal: string) => {
+      const { trust: _, ...fields } = attestationBy(principal);
+      return { ...fields, schemaVersion: 5 };
+    };
     expect(validateRecord(minted(PSEUDONYM))).toMatchObject({ ok: true });
     expect(validateRecord(minted("alice@example.com"))).toMatchObject({ ok: true });
 
@@ -76,9 +80,12 @@ describe("a pseudonymous principal", () => {
     }
   });
 
-  test("an attestation at the current version names a well-formed pseudonym, never a malformed one", () => {
-    expect(validateRecord(attestationBy(PSEUDONYM))).toMatchObject({ ok: true });
-    expect(validateRecord(attestationBy("pseudonym:key-1:short")).ok).toBe(false);
+  test("an attestation at the current version names no pseudonym, well-formed or not, since only a key signs", () => {
+    for (const principal of [PSEUDONYM, "pseudonym:key-1:short"]) {
+      const refused = validateRecord(attestationBy(principal));
+      expect(refused.ok, principal).toBe(false);
+      expect(!refused.ok && refused.error, principal).toContain("only a key signs");
+    }
   });
 
   test("a foreign performer's principal is held to the same grammar, so the prefix is reserved on every record that carries one", () => {

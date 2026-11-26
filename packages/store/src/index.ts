@@ -14,39 +14,41 @@ export {
 export {
   type EnclosingIgnoreStatus,
   type GitContext,
-  gitBranchDelete,
-  gitBuildTree,
   gitCatFile,
+  gitCatFileBatch,
   gitCheckIgnored,
+  gitCheckoutTree,
   gitCommitTree,
   gitDiffTreePaths,
   gitHashObjectBatch,
-  gitInitWorkTree,
+  gitInitBare,
+  gitIsBareRepository,
   gitLooseObjectCount,
   gitLsTree,
   gitMkTree,
+  gitNarrowTree,
   gitOldestRootCommit,
+  gitRevertedTree,
   gitRevParse,
+  gitTreeObjects,
+  gitUntrackedFiles,
   gitWorkingTreeTree,
-  gitWorktreeAdd,
-  gitWorktreeForceCheckout,
-  gitWorktreeList,
-  gitWorktreeRemove,
   isAbsentPathError,
   type LsTreeEntry,
+  objectsOutside,
+  type RefExchange,
   resolveGitDir,
   resolveWorkTree,
   type TreeEntry,
-  type WorktreeEntry,
 } from "./git.js";
 export {
   adoptWorkspace,
   CALL_LOG_DIR,
   initHolders,
   initWorkspace,
+  isMarkedWorkspace,
   LOCAL_DIR,
   MUSAI_DIR,
-  scopeClearedIndexPath,
   scopeIndexPath,
   scopeVerificationCachePath,
   type WorkspaceAdoption,
@@ -61,11 +63,13 @@ export {
   keyMaterial,
   listKeys,
   mintKeyFile,
+  oldestKey,
   readKeyFile,
   rotateKey,
   type WorkspaceKey,
   workspaceKey,
 } from "./keys.js";
+export { mintedRuns } from "./minted-runs.js";
 export { packageRootFrom } from "./paths.js";
 export type {
   ChangedPath,
@@ -83,7 +87,9 @@ export {
   type CasRetryHooks,
   type CasRetryOptions,
   DEFAULT_RETRY_POLICY,
+  PlannedTipMovedError,
   type RetryPolicy,
+  retryPause,
   withCasRetry,
 } from "./retry.js";
 export { type ScopeFile, scopeDifference } from "./scope-difference.js";
@@ -98,16 +104,13 @@ export {
   type StoreOptions,
   scopeRefName,
 } from "./store.js";
-export {
-  assertSafeSlugSegment,
-  listViewWorktrees,
-  materialiseView,
-  mintViewCommit,
-  OPEN_DIR,
-  removeViewWorktree,
-  VIEW_BRANCH_PREFIX,
-  type ViewTreeFile,
-  type ViewWorktree,
-  WorktreeBoundaryError,
-} from "./worktree.js";
+export { GIT_STORE, type StoreBackend, type WorkspaceStore } from "./workspace-store.js";
 export { writeWhole } from "./write-whole.js";
+export {
+  keyWriter,
+  machineId,
+  machineOfWriter,
+  principalOfWriter,
+  readMachineId,
+  unkeyedWriter,
+} from "./writers.js";
