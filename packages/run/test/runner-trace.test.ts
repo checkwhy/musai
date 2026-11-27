@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, join } from "node:path";
 import { versionString } from "@musai/records";
 import { makeCheckout, straceRuns } from "@musai/test-support";
 import { describe, expect, test } from "vitest";
@@ -328,6 +328,28 @@ describe.skipIf(!traceable)("a traced run, where strace runs", () => {
     await expect(
       performRecipe({ ...RECIPE, substrates: [] }, { workingRoot: ROOT, trace: "isolated" }),
     ).rejects.toBeInstanceOf(RunRefusedError);
+  });
+});
+
+describe.skipIf(!traceable)("a traced run whose isolator starts no command", () => {
+  test("is refused as no trace, though the isolator forked a child before it failed", async () => {
+    const checkout = await makeCheckout();
+    const bin = join(checkout.dir, "..", `${basename(checkout.dir)}-bin`);
+    const path = process.env["PATH"];
+    try {
+      await mkdir(bin);
+      await writeFile(join(bin, "unshare"), "#!/bin/sh\n( : ; exit 1 )\nexit 1\n", { mode: 0o755 });
+      process.env["PATH"] = `${bin}${delimiter}${path}`;
+      await mkdir(join(checkout.dir, "src"));
+      await writeFile(join(checkout.dir, "src", "a.txt"), "a");
+      await expect(performRecipe(RECIPE, { workingRoot: checkout.dir, trace: "isolated" })).rejects.toMatchObject({
+        reason: "tool-unavailable",
+      });
+    } finally {
+      process.env["PATH"] = path;
+      await rm(bin, { recursive: true, force: true });
+      await checkout.cleanup();
+    }
   });
 });
 

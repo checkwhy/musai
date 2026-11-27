@@ -33,8 +33,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The packs that adopt a narrowing trace what a claim reads, which needs strace.
+      # A trace runs its command under strace in a user namespace, which Ubuntu's AppArmor bars.
       - run: sudo apt-get update && sudo apt-get install -y strace
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - run: pnpm typecheck
 

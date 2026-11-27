@@ -420,8 +420,8 @@ function tracerMissing(error: unknown, registry: RequirementRegistry | undefined
   );
 }
 
-/** Every file of the tree at `root` a traced run's command opened, refused where strace traced
- * no command, as where the machine forbids it to attach or the command a namespace. */
+/** Every file of the tree at `root` a traced run's command opened, refused where strace saw no
+ * command start, as where the machine forbids it to attach or the command a namespace. */
 async function openedByTrace(
   traceDir: string,
   mode: TraceMode,
@@ -430,14 +430,15 @@ async function openedByTrace(
 ): Promise<TracedPaths> {
   const written = await tracesIn(traceDir);
   const traces = mode === "isolated" ? beneathIsolation(written) : written;
-  if (traces.size === 0) {
+  const paths = openedUnder(traces, await realpath(root), await realpath(workingDirectory));
+  // An isolator refused its namespace may still fork a child that dies before it runs anything.
+  if (!paths.executed.some(({ ran }) => ran)) {
     throw new RunRefusedError(
-      `refusing to trace: ${TRACER} traced no command, as where this machine forbids it to attach to a process or ${ISOLATOR} a process namespace of its own`,
+      `refusing to trace: ${TRACER} saw no command start, as where this machine forbids it to attach to a process or ${ISOLATOR} a process namespace of its own`,
       "tool-unavailable",
       [TRACER, ISOLATOR],
     );
   }
-  const paths = openedUnder(traces, await realpath(root), await realpath(workingDirectory));
   if (paths.stray.length > 0) {
     throw new RunRefusedError(
       `refusing to trace: the trace holds files no process ${TRACER} started wrote, so it is no evidence of what the run read`,
