@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import {
   applyEdit,
   commitStep,
@@ -41,6 +42,27 @@ describe("scenario normalisation", () => {
   test("an instant git spells with a numeric offset is an instant too", () => {
     const text = '{"recency":"2026-01-01T00:00:00+00:00","later":"2026-01-01T02:00:00-01:30"}';
     expect(normalise(text, context)).toBe('{"recency":"<time>","later":"<time>"}');
+  });
+
+  test("a workspace spelled as the system resolves it is the workspace, as macOS spells a temporary one", async () => {
+    const resolved = await mkdtemp(join(tmpdir(), "musai-normalise-"));
+    const workspace = join(dirname(resolved), `link-${basename(resolved)}`);
+    await symlink(resolved, workspace);
+    try {
+      expect(normalise(`"${realpathSync(workspace)}/.musai" "${workspace}/x"`, { ...context, workspace })).toBe(
+        '"<workspace>/.musai" "<workspace>/x"',
+      );
+    } finally {
+      await rm(workspace, { force: true });
+      await rm(resolved, { recursive: true, force: true });
+    }
+  });
+
+  test("a tool at a system directory reads alike on Linux and macOS, and a script's shebang is left alone", () => {
+    const text = '[{"name":"sh","path":"/usr/bin/sh"},{"name":"sh","path":"/bin/sh"}] "#!/bin/sh\\n"';
+    expect(normalise(text, context)).toBe(
+      '[{"name":"sh","path":"<path>/sh"},{"name":"sh","path":"<path>/sh"}] "#!/bin/sh\\n"',
+    );
   });
 
   test("a record id is never mistaken for a commit sha", () => {

@@ -17,7 +17,7 @@ const BOB = `key:SHA256:${"b".repeat(43)}`;
 
 describe("the attestation purposes", () => {
   test("ATTESTATION_PURPOSES names every purpose the kernel attests, in order", () => {
-    expect([...ATTESTATION_PURPOSES]).toEqual(["made", "asserted"]);
+    expect([...ATTESTATION_PURPOSES]).toEqual(["made", "asserted", "disputed"]);
   });
 
   test("a purpose outside them is refused", () => {

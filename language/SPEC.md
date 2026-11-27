@@ -615,7 +615,8 @@ coordinates. Two more read the order a slot is stated in, so a vocabulary asks f
 statements or unordered points without ranging over every pair: `next-stated(c, s, p, a, b)` holds
 when slot `p(s)` is stated in `c` at `a` and at `b` along the one ordered dimension `p` is over,
 `a` before `b` and stated at no point between; `unordered(a, b)` holds of two points of one
-dimension that its order places neither way.
+dimension that its order places neither way, and `joined(a, b)` of two points its steps join (its
+`after`, `within` or waits), whatever values such as dates order them by.
 
 A context kind may **derive** statements into its contexts:
 

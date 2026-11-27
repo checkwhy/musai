@@ -1,4 +1,4 @@
-import { type Attestation, keyPrincipalAt, resolveSigningKey, signAttestation } from "@musai/trust";
+import { type Attestation, keyPrincipalAt, resolveSigningKey, signAttestation, signAttestations } from "@musai/trust";
 import { OperationError } from "./errors.js";
 import type { Workspace } from "./workspace.js";
 import { ownSigningKey } from "./workspace-signer.js";
@@ -41,4 +41,31 @@ export async function signatureFor(
     throw heldNowhere(opened, principal, `attestation ${attestation.id}`);
   }
   return signAttestation({ attestation, keyPath });
+}
+
+/** Each attestation's signature, in order, signed a principal's batch at a time. */
+export async function signaturesFor(
+  opened: Workspace,
+  attestations: readonly Attestation[],
+  named: string | undefined,
+): Promise<string[]> {
+  const byPrincipal = new Map<string, number[]>();
+  for (const [at, { record }] of attestations.entries()) {
+    byPrincipal.set(record.principal, [...(byPrincipal.get(record.principal) ?? []), at]);
+  }
+  const signatures: string[] = [];
+  for (const [principal, positions] of byPrincipal) {
+    const keyPath = await keyOf(opened, principal, named);
+    if (keyPath === null) {
+      throw heldNowhere(opened, principal, `attestation ${attestations[positions[0]!]!.id}`);
+    }
+    const signed = await signAttestations(
+      positions.map((at) => attestations[at]!),
+      keyPath,
+    );
+    for (const [index, at] of positions.entries()) {
+      signatures[at] = signed[index]!;
+    }
+  }
+  return signatures;
 }

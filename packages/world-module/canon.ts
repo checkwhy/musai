@@ -215,6 +215,11 @@ function listOf(text: string): string[] {
 
 const NAME = /^[^\s;=#@]+$/;
 
+/** A name as a canon line writes it: quoted where a space or a mark would split it. */
+export function written(name: string): string {
+  return NAME.test(name) ? name : '"' + name + '"';
+}
+
 function nameOf(word: string | undefined, what: string): string {
   const name = word === undefined ? "" : unquoted(word);
   if (name === "" || (!word?.startsWith('"') && !NAME.test(name))) {
@@ -508,6 +513,11 @@ function factOf(line: string, at: string): Statement[] {
   }
   const add = amount === null ? undefined : (amount[2] === "-" ? "-" : "") + (amount[3] as string);
   const note = attributes.get("note");
+  if (note !== undefined && add === undefined) {
+    throw new LineProblem(
+      "; note tells two amounts at one moment apart; a fact happens at its moment, so put it under a moment on its own date",
+    );
+  }
   const until = attributes.get("until");
   const voice = attributes.get("voice");
   const cites = attributes.get("from");

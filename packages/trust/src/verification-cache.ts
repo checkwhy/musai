@@ -65,11 +65,19 @@ export class AttestationVerificationCache {
   }
 
   /** Persists `id` when `result` is good; a failure is never cached, since it can be transient. */
-  async record(id: RecordId, result: VerifyResult): Promise<void> {
-    if (!result.good) {
+  record(id: RecordId, result: VerifyResult): Promise<void> {
+    return this.recordAll([[id, result]]);
+  }
+
+  /** Persists every good result in one write. */
+  async recordAll(results: readonly (readonly [RecordId, VerifyResult])[]): Promise<void> {
+    const good = results.filter(([id, result]) => result.good && !this.verified.has(id));
+    if (good.length === 0) {
       return;
     }
-    this.verified.add(id);
+    for (const [id] of good) {
+      this.verified.add(id);
+    }
     const stored: StoredVerification = { allowedSigners: this.allowedSigners, verified: [...this.verified].sort() };
     await this.writeWhole(this.path, `${JSON.stringify(stored)}\n`);
   }

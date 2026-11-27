@@ -149,6 +149,12 @@ export interface HostPath {
   readonly path: string;
 }
 
+/** `path` where it stands whole: never a segment of a longer path, as `/tmp` is of
+ * `/musai/private/tmp`, nor a prefix of a longer name. */
+function wholePath(path: string): RegExp {
+  return new RegExp(`(?<![\\w.~/-])${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.[\\w-])`, "g");
+}
+
 /** Replaces each host path, and the real path it resolves to, the longest first, so a receipt names
  * no place on this machine and a receiver's run reads alike. */
 export async function scrubHostPaths(
@@ -168,10 +174,13 @@ export async function scrubHostPaths(
   let text = output;
   const counts = new Map<string, number>();
   for (const { name, form } of forms) {
-    const replaced = replaceAllOccurrences(text, form, `[path:${name}]`);
-    text = replaced.text;
-    if (replaced.count > 0) {
-      counts.set(name, (counts.get(name) ?? 0) + replaced.count);
+    let count = 0;
+    text = text.replace(wholePath(form), () => {
+      count += 1;
+      return `[path:${name}]`;
+    });
+    if (count > 0) {
+      counts.set(name, (counts.get(name) ?? 0) + count);
     }
   }
   return { text, report: [...counts].map(([name, count]) => ({ name: `path:${name}`, count })) };

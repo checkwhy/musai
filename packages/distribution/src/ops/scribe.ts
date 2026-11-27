@@ -415,11 +415,11 @@ function rendered(output: Omit<ScribeOutput, "text">): string {
           each.second.model +
           " wrote " +
           each.second.alike +
-          " line(s) feeding a sum alike, " +
+          " line(s) feeding a sum alike; " +
           each.second.firstOnly +
-          " only in the first, " +
+          " landed line(s) disputed, " +
           each.second.secondOnly +
-          " only in its own"),
+          " of its own not landed"),
   );
   const noticed =
     output.noticed.length === 0 ? [] : ["the world, as these passages read it:", ...output.noticed.map(findingLine)];
@@ -632,7 +632,7 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
   plans: false,
   reasons: ["invalid-input", "no-such-record"],
   documentation:
-    "Turns a text into declared canon a passage at a time, the model writing and musai keeping it honest. Each call takes the first passage not yet landed: with no canon file for it, it answers the brief to write one (the passage, the language, what earlier passages declared); with one, it builds it, and either lands it, each statement citing the passage's lines as an unreviewed machine reading (traced, also naming the session and the model that wrote it), or answers its findings, each with a file, a line, a reason from a closed set and what it rests on, for the scribe to fix and call again. Only how a line is written blocks a landing (an unread line, a moment cut loose from story order); a law broken or a contradiction is the text's and lands, listed as noticed. A passage that fails its tries stops the loop, and nothing after it lands. With a command, scribe drives it unattended until done or stuck. Statements a model scribed read as unreviewed until a person accepts their passage. Give the writing to a strong model, since it is paid once and its errors stay, and the asking to a cheap one; with --second, a different model rereads each landed passage blind for the lines feeding a running sum, and each total counts the lines both wrote alike.",
+    "Turns a text into declared canon a passage at a time, the model writing and musai keeping it honest. Each call takes the first passage not yet landed: with no canon file for it, it answers the brief to write one (the passage, the language, what earlier passages declared); with one, it builds it, and either lands it, each statement citing the passage's lines as an unreviewed machine reading (traced, also naming the session and the model that wrote it), or answers its findings, each with a file, a line, a reason from a closed set and what it rests on, for the scribe to fix and call again. Only how a line is written blocks a landing (an unread line, a moment cut loose from story order); a law broken or a contradiction is the text's and lands, listed as noticed. A passage that fails its tries stops the loop, and nothing after it lands. With a command, scribe drives it unattended until done or stuck. Statements a model scribed read as unreviewed until a person accepts their passage. A cheap model writes the whole text well; where the text has totals, --second has a stronger, different model reread each landed passage blind for the lines feeding a running sum: each total counts the lines both wrote alike and those they dispute, neither model winning by rank, and each disagreement is listed as a finding.",
   paths: ["source", "into", "conventions"],
   cli: {
     verb: "scribe",
@@ -796,7 +796,7 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
           [passageCitation(source, passage)],
           { admitDrafts, citeDrafts },
         );
-        const read =
+        const reread =
           second === null
             ? undefined
             : await secondReading(await openWorkspace(call), builder, here, briefing, written, second, {
@@ -807,9 +807,9 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
           index: at,
           file,
           minted: applied.minted.length,
-          ...(read === undefined ? {} : { second: read }),
+          ...(reread === undefined ? {} : { second: reread.read }),
         });
-        noticed.push(...found);
+        noticed.push(...found, ...(reread?.findings ?? []));
         delete (tally.built as Record<string, readonly string[]>)[file];
         opened = await openWorkspace(call);
         continue;
@@ -863,8 +863,8 @@ function secondCommand(
   return { model: second, command: command.map((each, index) => (index === at ? second : each)) };
 }
 
-/** The second model's lines over the first's file for the passage, restated where alike; the
- * first's file is put back whatever the second wrote. */
+/** The second model's reading of the lines feeding a sum, a partial reading asserting what it
+ * wrote alike and disputing what it read otherwise; the first file is put back. */
 async function secondReading(
   opened: Workspace,
   builder: Builder,
@@ -873,52 +873,71 @@ async function secondReading(
   first: string,
   second: SecondWriter,
   landing: OperationContext,
-): Promise<Second | undefined> {
+): Promise<{ readonly read: Second; readonly findings: readonly Finding[] } | undefined> {
   const rows = await rowsOf(opened, builder, briefing.world);
-  const sums = new Set(
-    rows
-      .filter((row) => row["kind"] === "predicate" && row["value"] === "amount" && row["retired"] === null)
-      .map((row) => row["name"] as string),
-  );
+  const sums = [
+    ...new Set(
+      rows
+        .filter((row) => row["kind"] === "predicate" && row["value"] === "amount" && row["retired"] === null)
+        .map((row) => row["name"] as string),
+    ),
+  ].sort();
   const mine = (all: readonly Record<string, unknown>[]) =>
     all.filter((row) => row["kind"] === "amount" && row["declared"] === briefing.file && row["retired"] === null);
-  const before = mine(rows);
-  if (sums.size === 0 || before.length === 0) {
+  if (sums.length === 0 || mine(rows).length === 0) {
     return undefined;
   }
-  const reply = await drive(second.command, secondBrief(briefing, [...sums].sort()), here);
+  const reply = await drive(second.command, secondBrief(briefing, sums), here);
   const path = join(here, briefing.file);
-  let secondOnly = 0;
+  const asked = { world: briefing.world, sources: [briefing.file], restate: true, over: sums };
+  let built: SecondBuild;
   try {
     await writeFile(path, fencedCanon(reply));
-    const built = (await answerReader(opened, builder.moduleName, builder.build, {
-      world: briefing.world,
-      sources: [briefing.file],
-      restate: true,
-    })) as { readonly data: { readonly problems: readonly unknown[]; readonly landing: SecondLanding } };
-    secondOnly = built.data.problems.length + built.data.landing.new + built.data.landing.changes;
-    if (built.data.landing.unchanged > 0) {
-      await planAndApply(
-        await openWorkspace(landing),
-        landing,
-        { moduleName: builder.moduleName, entry: builder.declare },
-        { world: briefing.world, sources: [briefing.file], restate: true },
-        undefined,
-        { admitDrafts, citeDrafts },
-      );
-    }
+    built = (await answerReader(opened, builder.moduleName, builder.build, asked)).data as SecondBuild;
+    await planAndApply(
+      await openWorkspace(landing),
+      landing,
+      { moduleName: builder.moduleName, entry: builder.declare },
+      asked,
+      undefined,
+      { admitDrafts, citeDrafts },
+    );
   } finally {
     await writeFile(path, first);
   }
   const after = mine(await rowsOf(await openWorkspace(landing), builder, briefing.world));
-  const alike = after.filter(
-    (row) => (row["models"] as number | null) !== null && (row["models"] as number) > 1,
-  ).length;
-  return { model: second.model, alike, firstOnly: before.length - alike, secondOnly };
+  const alike = after.filter((row) => ((row["models"] as number | null) ?? 0) > 1).length;
+  const firstOnly = after.filter((row) => ((row["disputes"] as number | null) ?? 0) > 0);
+  const theirs = [
+    ...built.problems.map((each) => each.words),
+    ...built.changes.filter((each) => each.change !== "unsays").map((each) => each.words),
+  ];
+  const finding = (says: string, words: string): Finding => ({
+    file: briefing.file,
+    line: 0,
+    reason: "disagreed",
+    check: "second writing",
+    blocks: false,
+    says,
+    words,
+    nearest: null,
+    restsOn: [],
+  });
+  return {
+    read: { model: second.model, alike, firstOnly: firstOnly.length, secondOnly: theirs.length },
+    findings: [
+      ...firstOnly.map((row) =>
+        finding(
+          "landed, and " + second.model + " read the passage otherwise",
+          row["subject"] + "." + row["predicate"] + " " + row["amount"] + " @" + row["at"],
+        ),
+      ),
+      ...theirs.map((words) => finding("only " + second.model + " wrote this; it did not land", words.trim())),
+    ],
+  };
 }
 
-interface SecondLanding {
-  readonly new: number;
-  readonly changes: number;
-  readonly unchanged: number;
+interface SecondBuild {
+  readonly problems: readonly { readonly words: string }[];
+  readonly changes: readonly { readonly change: string; readonly words: string }[];
 }

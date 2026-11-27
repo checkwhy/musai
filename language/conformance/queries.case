@@ -153,3 +153,28 @@ in workspace(w)
 --- expect
 hue(box) = red is holds
 hue(box) = blue is fails
+
+=== case joined-holds-of-points-the-steps-join-whatever-dates-order-them
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind point
+  part after: many point
+  part on: one date
+dimension step: dag of point ; order by after, on ; persistence inertial
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  q1 is point
+  q2 is point
+  on(p1) = 2020-01-01T00:00
+  after(p2) = p1
+  on(q1) = 2020-02-01T00:00
+  after(q2) = q1
+--- expect
+joined(p1, p2) is holds
+joined(q2, q1) is holds
+joined(p2, q2) is fails
+unordered(p2, q2) is holds

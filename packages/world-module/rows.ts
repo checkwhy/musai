@@ -71,6 +71,7 @@ export type Row = { readonly [K in keyof StoredRow]-?: StoredRow[K] | null } & {
   readonly reviewed: number | null;
   readonly writings: number | null;
   readonly models: number | null;
+  readonly disputes: number | null;
 };
 
 /** A row as one world's view holds it: `adopted` is where a merge took it in, if one did. */
@@ -101,6 +102,8 @@ export interface Statement {
   readonly reviewed: boolean;
   readonly writings: number;
   readonly models: number;
+  /** How many distinct writers read its source and wrote otherwise. */
+  readonly disputes: number;
 }
 
 /** What holds for one subject and predicate at a moment; a contested one has several values. */
@@ -217,6 +220,7 @@ const ROW = {
     "reviewed",
     "writings",
     "models",
+    "disputes",
     ...COLUMNS,
   ],
   properties: {
@@ -234,6 +238,7 @@ const ROW = {
     reviewed: { type: ["integer", "null"] },
     writings: { type: ["integer", "null"] },
     models: { type: ["integer", "null"] },
+    disputes: { type: ["integer", "null"] },
     ...Object.fromEntries(COLUMNS.map((column) => [column, { type: ["string", "null"] }])),
   },
 };
@@ -260,6 +265,7 @@ export const ATTESTED = {
   reviewed: "reviewed",
   writings: "writings",
   models: "models",
+  disputes: "disputes",
 };
 
 /** A record's place in the store, one integer, so a read can ask what stood before a scene. */
@@ -276,9 +282,9 @@ export function rowsStatement(table: string, where: string): string {
     "     WHERE s.predecessor = t.record_id) AS retired,",
     "  (SELECT MAX(c3.seq * 1000000 + r3.position) FROM attestations a",
     "     JOIN records r3 ON r3.id = a.id JOIN commits c3 ON c3.sha = r3.commit_sha",
-    "     WHERE a.subject = t.record_id) AS landed,",
+    "     WHERE a.subject = t.record_id AND a.purpose <> 'disputed') AS landed,",
     "  t.record_id AS record, NULL AS author, NULL AS by, NULL AS grants, NULL AS reviewed,",
-    "  NULL AS writings, NULL AS models",
+    "  NULL AS writings, NULL AS models, NULL AS disputes",
     "FROM " + table + " t JOIN records r ON r.id = t.record_id JOIN commits c ON c.sha = r.commit_sha",
     "WHERE " + where,
     "ORDER BY written, t.ordinal",

@@ -85,7 +85,7 @@ harness session and the model.
 session. A harness runs it; musai hands it records through `status`, `why` and the MCP tools, and
 keeps its answer as testimony.
 
-**attestation** — the one signed record: who made or asserted another record, by key, through
+**attestation** — the one signed record: who made, asserted or disputed another record, by key, through
 which channel, and for which harness session.
 
 **module** — code behind one envelope that contributes to points: rules, parsers, claim types,
@@ -141,13 +141,15 @@ kernel answers a world's rows with how many writers and how many named models st
 record and whether a person does, and a total shows what it rests on: `sum of 260 statement(s):
 251 written twice alike (251 by two models), 0 accepted by a person`. Two writings by one model
 share its misreadings, so only a traced writing, which names its model, counts as a second model.
-`scribe --second <model>` is that second writing, an option and never the default: after each
-passage lands, the different model reads it blind for the lines feeding a running sum, and its file,
-built and declared as a partial reading (`restate`: a line it leaves out is not unsaid), asserts what
-it wrote alike and lists the rest. The first file stays as written. On the 12,800-scene exam no
-payment was wrong where Haiku and Sonnet wrote it alike, in 4,688. The default stays one writer:
-give the writing to a strong model, since it is paid once and its errors stay, and the asking to a
-cheap one, since it is paid every round.
+`scribe --second <model>` is that second writing, an option and never the default: a cheap model
+writes the whole text well, and where the text has totals a stronger, different model rereads each
+landed passage blind for the lines feeding a running sum. Its file is built and declared as a
+partial reading (`restate`, `over` the sum predicates): a line it leaves out is not unsaid, a line
+held alike is asserted again, and a held fact it states otherwise is `disputed`, an attestation
+that this writer read the source and did not write it so. Neither model wins by rank, since on the
+12,800-scene exam each was right where the other was wrong; a total reads `N written twice alike,
+D disputed`, and every disagreement, the second model's own lines included, is listed as a finding.
+The first file stays as written. No payment was wrong where Haiku and Sonnet agreed, in 4,688.
 
 What decides fidelity is measured, not assumed: on the frontier exams (533 keyed questions over
 worlds of 200 to 3,200 scenes) a cheap model writing against the build and answering through the
@@ -234,6 +236,8 @@ installed contribution there, so the module owning a model never imports the one
 `musai init` makes `.musai/`, a git repository holding only musai's records; one workspace serves
 an operator across every repository, each repository's claims kept apart by a `repository`
 condition the kernel adds (`git:` and its root commit, or `folder:` and a keyed hash of the path).
+The hash keeps paths out of the records; `.musai/local/places` turns a name back into the path on
+the machine that stood there, so a claim asked from the wrong folder is refused naming the right one.
 
 - **Nine record kinds**, fixed: claim, run, ruling, rule, attestation, module, reading, refusal,
   adoption. Only claim types are extensible. Evidence is an edge from a
@@ -327,7 +331,10 @@ one model of truth.
 One declarative language for the kernel and every pack: statements under conditions, contexts,
 queries and holes; a pack is a vocabulary in it with pure functions for what it cannot say. A
 pack declared as data is typed before it runs, needs no sandbox, and a model can write one the
-kernel checks before trusting it. `packages/stave` is the evaluator and names no domain;
+kernel checks before trusting it. The evaluator is the box a stranger's pack runs in: recursion
+through a function is refused before it runs, and an evaluation stops at counted limits on steps,
+on the facts one answer holds and on the length of one value, counted rather than timed so a pack
+answers alike on every machine; the nightly fuzz runs hostile packs against them. `packages/stave` is the evaluator and names no domain;
 `packages/packs` holds the packs musai ships and the reading rules each domain adds. The
 language's grammar, meaning and conformance cases are `language/SPEC.md`, and they win over
 anything said of Stave here.

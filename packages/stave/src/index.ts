@@ -1,4 +1,13 @@
-export { type Env, Evaluator, type Fn, OPEN, type Truth } from "./eval.js";
+export {
+  DEFAULT_LIMITS,
+  type Env,
+  Evaluator,
+  type Fn,
+  LimitExceeded,
+  type Limits,
+  OPEN,
+  type Truth,
+} from "./eval.js";
 export { ParseError } from "./expr.js";
 export { kernel } from "./kernel.js";
 export type { Edit, Finding } from "./lex.js";

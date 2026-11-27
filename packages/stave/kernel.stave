@@ -148,13 +148,15 @@ query splits() -> (s: statement)
 # name-before(a, b): a's name sorts before b's, by code point, whatever their kinds' order.
 # short-by(need, have): how much need's least length exceeds have's greatest; none if it does not.
 # written-before(a, b): a is first stated about, as a subject, before b, in the order documents
-# are read; none where either is never a subject.
+# are read; none where either is never a subject. written-just-before(a, b): b is, of the things
+# of a's kinds, the one first stated about last before a.
 function contains(a: text, b: text) -> bool ; by musai.kernel/contains ; steps 1
 function starts-with(a: text, b: text) -> bool ; by musai.kernel/starts-with ; steps 1
 function has-segment(path: text, name: text) -> bool ; by musai.kernel/has-segment ; steps 1
 function name-before(a: value, b: value) -> bool ; by musai.kernel/name-before ; steps 1
 function short-by(need: duration, have: duration) -> duration ; by musai.kernel/short-by ; steps 1
 function written-before(a: value, b: value) -> bool ; by musai.kernel/written-before ; steps 1
+function written-just-before(a: value, b: value) -> bool ; by musai.kernel/written-just-before ; steps 1
 
 # plus(a, b) and times(a, b): exact decimal sum and product, no value unless both are numbers.
 # concat(a, b): a's text followed by b's.

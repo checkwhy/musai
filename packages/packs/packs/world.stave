@@ -364,11 +364,9 @@ finding relies-otherwise(sc: scene) -> (f: statement-ref, b: value)
 # does not join to the rest. One written after another start opens a line of its own, and the
 # moment written just before it is the likeliest it follows.
 derive starts-story(m: moment) when m is moment and no n: (after(m) has n or within(m) = n) and n is moment
-derive on-line(m: moment, s: moment) when starts-story(s) and (s = m or s before m)
 finding loose() -> (m: moment, w: moment)
   where m is moment and starts-story(m) and (some o in moment: starts-story(o) and written-before(o, m))
-    and w is moment and written-before(w, m)
-    and no x in moment: written-before(w, x) and written-before(x, m)
+    and w is moment and written-just-before(m, w)
   says "moment {m} opens a line of story time of its own, so nothing stated before it holds there; if it follows moment {w}, write \"moment {m} after {w}\""
   severity warning ; group story-order
 
@@ -377,8 +375,8 @@ finding loose() -> (m: moment, w: moment)
 finding unordered() -> (a: moment, b: moment)
   where unordered(a, b) and a is moment and b is moment and written-before(b, a)
     and not within(a) = within(b)
-    and (no x in moment: within(x) = a) and (no x in moment: within(x) = b)
-    and (some s in moment: on-line(a, s) and on-line(b, s))
+    and (no x: within(x) = a) and (no x: within(x) = b)
+    and joined(a, b)
   says "moment {a} has no order against {b}, so story order sets them by name; add the after that says which comes first"
   severity warning ; group story-order
 

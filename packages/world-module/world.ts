@@ -213,15 +213,20 @@ export function worldModule(name: string): (requestBytes: Uint8Array) => Uint8Ar
           return respond({ kind: "request", reads: readsFor(sources, view) });
         }
         const named = call.files.filter((file) => namedBy(sources, file.path));
-        const restating = (call.arguments as { readonly restate?: boolean }).restate === true;
-        const compilation = compileWorld(name, world, sources, named, worlds, restating);
+        const { restate, over } = call.arguments as { readonly restate?: boolean; readonly over?: readonly string[] };
+        const restating = restate === true;
+        const compilation = compileWorld(name, world, sources, named, worlds, restating, over);
         if (request.contribution === "reader") {
           const places = recordPlaces(name, world, view, call.files, named, worlds);
           return respond(answerBuild(name, compilation, worlds, named, call.filled, places));
         }
         if (restating) {
-          return compilation.held.length === 0
-            ? respondError("invalid-input", { world }, "no line of the files is held alike: nothing to restate")
+          return compilation.held.length + compilation.disputed.length === 0
+            ? respondError(
+                "invalid-input",
+                { world },
+                "no line of the files is held alike or read otherwise: nothing to restate",
+              )
             : respond(restatePlan(compilation));
         }
         if (compilation.problems.length > 0) {

@@ -40,6 +40,38 @@ const flip = (m: Mode): Mode => (m === "K" ? "U" : "K");
 export const OPEN: Value = "\u0000open";
 const UNNAMED = "\u0000unnamed";
 
+/** How far one session's evaluation may go, counted rather than timed, so a pack answers alike on
+ * every machine and a hostile one ends with a refusal rather than a hang. */
+export interface Limits {
+  /** Expressions solved and functions called, the measure of time. */
+  readonly steps: number;
+  /** Tuples one recursive solve derives, or rows one set or query keeps: the measure of memory. */
+  readonly facts: number;
+  /** Characters a function may return in one value, as a concatenation doubled in a loop would. */
+  readonly valueLength: number;
+}
+
+export const DEFAULT_LIMITS: Limits = { steps: 20_000_000, facts: 5_000_000, valueLength: 1_000_000 };
+
+/** An evaluation that ran past one of its limits. */
+export class LimitExceeded extends Error {
+  readonly limit: keyof Limits;
+  readonly bound: number;
+  constructor(limit: keyof Limits, bound: number) {
+    super("the evaluation ran past its limit of " + bound + " " + LIMIT_NOUNS[limit] + ", so it answers nothing");
+    // A host reads the name, since the error crosses into its realm from a bundled copy of Stave.
+    this.name = "LimitExceeded";
+    this.limit = limit;
+    this.bound = bound;
+  }
+}
+
+const LIMIT_NOUNS: Record<keyof Limits, string> = {
+  steps: "steps",
+  facts: "derived facts",
+  valueLength: "characters in one value",
+};
+
 export interface Env {
   readonly vars: ReadonlyMap<string, Value>;
   readonly ctx: Ctx;
@@ -112,6 +144,10 @@ interface Order {
   readonly rank: ReadonlyMap<string, number> | undefined;
   /** Reachability: `below(b)` holds every a with a < b. */
   readonly below: (b: string) => ReadonlySet<string> | undefined;
+  /** The coordinate standing for the points the dimension's steps join to `a`, values aside. */
+  readonly line: (a: string) => string;
+  /** Each coordinate's place in one topological order, which every `a < b` keeps. */
+  readonly extension: ReadonlyMap<string, number>;
 }
 
 export class Evaluator {
@@ -143,6 +179,7 @@ export class Evaluator {
   private bu: BottomUp | undefined;
   private nextId = 1_000_000;
   steps = 0;
+  limits: Limits = DEFAULT_LIMITS;
   readonly functions = new Map<string, Fn>();
   private readonly domainCache = new Map<string, Value[]>();
   private candidateCache: Value[] | undefined;
@@ -166,6 +203,20 @@ export class Evaluator {
     }
     const decl = this.program.dims.get(dim);
     const edges = new Map<string, Set<string>>();
+    const roots = new Map<string, string>();
+    const root = (a: string): string => {
+      const up = roots.get(a);
+      if (up === undefined || up === a) {
+        return a;
+      }
+      const top = root(up);
+      roots.set(a, top);
+      return top;
+    };
+    const step = (a: string, b: string): void => {
+      add(a, b);
+      roots.set(root(a), root(b));
+    };
     const add = (a: string, b: string): void => {
       const set = edges.get(b) ?? new Set();
       set.add(a);
@@ -175,21 +226,21 @@ export class Evaluator {
       const by = decl.orderBy;
       const after = by.includes("after") ? (this.byPred.get("after") ?? []) : [];
       for (const s of after) {
-        add(plain(s.value), plain(s.args[0] as Value));
+        step(plain(s.value), plain(s.args[0] as Value));
       }
       for (const s of by.includes("wait-after") ? (this.byPred.get("wait-after") ?? []) : []) {
         const v = s.value;
         if (typeof v !== "string" && v.t === "ctx") {
-          add(plain(v.args[0] as Value), plain(s.args[0] as Value));
+          step(plain(v.args[0] as Value), plain(s.args[0] as Value));
         }
       }
       if (by.includes("within")) {
         for (const s of this.byPred.get("within") ?? []) {
           const [m, w] = [plain(s.args[0] as Value), plain(s.value)];
-          add(w, m);
+          step(w, m);
           for (const a of after) {
             if (plain(a.value) === w) {
-              add(m, plain(a.args[0] as Value));
+              step(m, plain(a.args[0] as Value));
             }
           }
         }
@@ -209,10 +260,12 @@ export class Evaluator {
     let below: Map<string, Set<string>> | undefined;
     const order: Order = {
       rank,
+      extension: rank ?? linearRank(edges),
       below: (b) => {
         below ??= closure(edges);
         return below.get(b);
       },
+      line: root,
     };
     this.orders.set(dim, order);
     return order;
@@ -1219,12 +1272,13 @@ export class Evaluator {
     const card = decl?.card ?? "one";
     const entries: { s: Statement; at: Place; index: number }[] = [];
     const spelling = new Map<string, string>();
+    const partial = this.partial(dim);
     for (const [index, s] of seen.entries()) {
       const cond = s.conds.get(dim);
       if (s.conds.size !== 1 || cond?.k !== "point" || s.held !== undefined || s.attrs.has("until")) {
         return undefined;
       }
-      const at = this.placeOf(dim, cond.v);
+      const at = partial ? this.extensionPlace(dim, cond.v) : this.placeOf(dim, cond.v);
       if (at === undefined) {
         return undefined;
       }
@@ -1236,6 +1290,14 @@ export class Evaluator {
       entries.push({ s, at, index });
     }
     entries.sort((a, b) => (before(a.at, b.at) ? -1 : before(b.at, a.at) ? 1 : a.index - b.index));
+    const pointOf = (s: Statement): Value => (s.conds.get(dim) as { v: Value }).v;
+    // Along a partial order a timeline holds only a slot whose points one chain orders.
+    if (
+      partial &&
+      entries.some((e, i) => i > 0 && !this.le(dim, pointOf((entries[i - 1] as typeof e).s), pointOf(e.s)))
+    ) {
+      return undefined;
+    }
     const classes = new Map<string, number[]>();
     const classOf = entries.map(({ s }, i) => {
       const c = voiceClass(s, card);
@@ -1260,6 +1322,8 @@ export class Evaluator {
     return {
       dim,
       card,
+      chained: partial,
+      points: entries.map((e) => pointOf(e.s)),
       statements: entries.map((e) => e.s),
       places: entries.map((e) => e.at),
       indexes: entries.map((e) => e.index),
@@ -1285,11 +1349,24 @@ export class Evaluator {
   ): { live: Statement[] } | { slot: Slot } | undefined {
     const tl = this.timelineOf(seen, decl);
     if (tl === undefined) {
-      return undefined;
+      return this.strandsRead(seen, decl, coords, env);
     }
     const x = coords.get(tl.dim);
     let end = tl.statements.length;
-    if (x !== undefined) {
+    if (x !== undefined && tl.chained) {
+      // On a chain the points at or before x are a prefix of it, whatever x is unordered against.
+      const points = tl.points;
+      let [lo, hi] = [0, points.length];
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.le(tl.dim, points[mid] as Value, x)) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      end = lo;
+    } else if (x !== undefined) {
       const at = this.placeOf(tl.dim, x);
       if (at === undefined) {
         return undefined;
@@ -1301,6 +1378,71 @@ export class Evaluator {
       end = upperBound(tl.places, at);
     }
     return this.timelineLive(tl, seen, decl, end, env);
+  }
+
+  private readonly strandCache = new WeakMap<readonly Statement[], (readonly Statement[])[] | null>();
+
+  /** A slot's statements along a partial order split into chains of it, each read as a timeline;
+   * undefined where they cannot be, or for a sum, whose total counts across them. */
+  private strandsOf(seen: readonly Statement[], decl: PredDecl | undefined): (readonly Statement[])[] | undefined {
+    const known = this.strandCache.get(seen);
+    if (known !== undefined) {
+      return known ?? undefined;
+    }
+    const first = seen[0];
+    const dim = first === undefined || first.conds.size !== 1 ? undefined : ([...first.conds.keys()][0] as string);
+    let strands: (readonly Statement[])[] | undefined;
+    if (dim !== undefined && this.partial(dim) && (decl?.card ?? "one") !== "sum") {
+      const pointOf = (x: Statement): Value | undefined => {
+        const cond = x.conds.get(dim);
+        return x.conds.size === 1 && cond?.k === "point" ? cond.v : undefined;
+      };
+      if (seen.every((x) => pointOf(x) !== undefined)) {
+        const placed = seen.map((x) => ({ x, at: this.extensionPlace(dim, pointOf(x) as Value) }));
+        placed.sort((a, b) => (before(a.at, b.at) ? -1 : before(b.at, a.at) ? 1 : 0));
+        const chains: Statement[][] = [];
+        for (const { x } of placed) {
+          const onto = chains.find((c) => this.le(dim, pointOf(c.at(-1) as Statement) as Value, pointOf(x) as Value));
+          if (onto === undefined) {
+            chains.push([x]);
+          } else {
+            onto.push(x);
+          }
+        }
+        const order = new Map(seen.map((x, i) => [x, i]));
+        strands = chains.map((c) => c.sort((a, b) => (order.get(a) as number) - (order.get(b) as number)));
+        if (strands.some((c) => this.timelineOf(c, decl) === undefined)) {
+          strands = undefined;
+        }
+      }
+    }
+    this.strandCache.set(seen, strands ?? null);
+    return strands;
+  }
+
+  /** A slot's live statements read off its strands: each strand's live ones, less those a later
+   * one in another strand supersedes, since what a strand supersedes its live ones do too. */
+  private strandsRead(
+    seen: readonly Statement[],
+    decl: PredDecl | undefined,
+    coords: ReadonlyMap<string, Value>,
+    env: Env,
+  ): { live: Statement[] } | undefined {
+    const strands = this.strandsOf(seen, decl);
+    if (strands === undefined) {
+      return undefined;
+    }
+    const live: Statement[] = [];
+    for (const strand of strands) {
+      const read = this.timelineRead(strand, decl, coords, env);
+      if (read === undefined || !("live" in read)) {
+        return undefined;
+      }
+      live.push(...read.live);
+    }
+    const order = new Map(seen.map((x, i) => [x, i]));
+    const kept = this.unsuperseded(live, live, decl, coords, undefined, undefined);
+    return { live: kept.sort((a, b) => (order.get(a) as number) - (order.get(b) as number)) };
   }
 
   /** What a timeline holds live before position `end`: a sum's total, else its live statements. */
@@ -1408,8 +1550,13 @@ export class Evaluator {
         }
       }
     }
+    const crowned = new Map<string, Map<string, Value[]>>();
     for (const d of dims) {
       const x = coords.get(d);
+      if (this.partial(d)) {
+        crowned.set(d, this.crowns(d, all, x, card, voiceOf));
+        continue;
+      }
       const upTo = x === undefined ? undefined : this.placeOf(d, x);
       if (x !== undefined && upTo === undefined) {
         return slow();
@@ -1450,6 +1597,16 @@ export class Evaluator {
         }
       }
       for (const [d, cond] of s.conds) {
+        const crowns = crowned.get(d);
+        if (crowns !== undefined && cond.k === "point") {
+          const voice = "v:" + (s.attrs.get("voice") ?? "");
+          for (const g of [rivalGroup(s, d, card, voice), rivalGroup(s, d, card, "none")]) {
+            if (crowns.get(g)?.some((m) => this.lt(d, cond.v, m))) {
+              return false;
+            }
+          }
+          continue;
+        }
         const groups = latest.get(d);
         if (groups === undefined || cond.k !== "point") {
           continue;
@@ -1468,6 +1625,47 @@ export class Evaluator {
       }
       return true;
     });
+  }
+
+  /** A coordinate's place in its dimension's topological order, which every `a < b` keeps. */
+  private extensionPlace(d: string, v: Value): Place {
+    const at = stepped(plain(v));
+    return [this.orderOf(d).extension.get(at.base) ?? -1, at.step];
+  }
+
+  /** Whether a dimension's order is a graph of steps that leaves some coordinates unordered. */
+  private partial(d: string): boolean {
+    const order = this.program.dims.get(d)?.order;
+    return (order === undefined || !COMPARED_ORDERS.has(order)) && this.orderOf(d).rank === undefined;
+  }
+
+  /** In each rival group, the latest points at or before `x` along a partial order: a point is
+   * superseded where one is after it, since any rival after it is at or before one of them. */
+  private crowns(
+    d: string,
+    all: readonly Statement[],
+    x: Value | undefined,
+    card: string,
+    voiceOf: (s: Statement) => string,
+  ): Map<string, Value[]> {
+    const rivals: { readonly s: Statement; readonly v: Value; readonly at: Place }[] = [];
+    for (const other of all) {
+      const o = other.conds.get(d);
+      if (o?.k === "point" && (x === undefined || equal(o.v, x) || this.lt(d, o.v, x))) {
+        rivals.push({ s: other, v: o.v, at: this.extensionPlace(d, o.v) });
+      }
+    }
+    rivals.sort((a, b) => (before(a.at, b.at) ? 1 : before(b.at, a.at) ? -1 : 0));
+    const crowns = new Map<string, Value[]>();
+    for (const { s, v } of rivals) {
+      const g = rivalGroup(s, d, card, voiceOf(s));
+      const kept = crowns.get(g) ?? [];
+      if (!kept.some((m) => equal(m, v) || this.lt(d, v, m))) {
+        kept.push(v);
+        crowns.set(g, kept);
+      }
+    }
+    return crowns;
   }
 
   /** A coordinate's place along a totally ordered dimension, or undefined where none is known. */
@@ -1605,6 +1803,43 @@ export class Evaluator {
         }
       }
     }
+  }
+
+  /** `joined(a, b)`: two coordinates of one dimension its steps join, whatever their values. */
+  private *joined(args: readonly [Term, Term], env: Env, mode: Mode): Generator<Env> {
+    for (const d of this.program.dims.keys()) {
+      const lines = this.linesOf(d);
+      for (const a of this.coordinates(d)) {
+        const one = this.unify(args[0], a, env, mode);
+        if (one === undefined) {
+          continue;
+        }
+        for (const b of lines.get(this.orderOf(d).line(stepped(plain(a)).base)) ?? []) {
+          const two = this.unify(args[1], b, one, mode);
+          if (two !== undefined) {
+            yield two;
+          }
+        }
+      }
+    }
+  }
+
+  private readonly linesCache = new Map<string, ReadonlyMap<string, readonly Value[]>>();
+
+  /** A dimension's coordinates grouped by the line its steps join them into. */
+  private linesOf(d: string): ReadonlyMap<string, readonly Value[]> {
+    const kept = this.linesCache.get(d);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const order = this.orderOf(d);
+    const lines = new Map<string, Value[]>();
+    for (const v of this.coordinates(d)) {
+      const at = order.line(stepped(plain(v)).base);
+      lines.set(at, [...(lines.get(at) ?? []), v]);
+    }
+    this.linesCache.set(d, lines);
+    return lines;
   }
 
   private readonly unorderedCache = new Map<string, readonly (readonly [Value, Value])[]>();
@@ -1852,6 +2087,7 @@ export class Evaluator {
     let crossed = false;
     const lfp = (pass: Mode, other: Solved): Solved => {
       const cur = new Map<string, Relation>();
+      let derived = 0;
       const b: BottomUp = { pass, cur, other, delta: new Map(), occ: undefined, envs, scc, added: false, crossed };
       this.bu = b;
       const started = new Set<string>();
@@ -1862,6 +2098,9 @@ export class Evaluator {
           const tk = tuple.map(key).join("\u0001");
           if (cur.get(relKey)?.has(tk) || next.get(relKey)?.has(tk)) {
             return;
+          }
+          if (++derived > this.limits.facts) {
+            throw new LimitExceeded("facts", this.limits.facts);
           }
           const rel = next.get(relKey) ?? new Map<string, Value[]>();
           rel.set(tk, tuple);
@@ -2199,8 +2438,31 @@ export class Evaluator {
     return false;
   }
 
+  private step(): void {
+    if (++this.steps > this.limits.steps) {
+      throw new LimitExceeded("steps", this.limits.steps);
+    }
+  }
+
+  /** A row or member kept for one answer, which may hold no more than the facts limit. */
+  private hold<T>(into: Map<string, T>, at: string, value: T): void {
+    if (into.size >= this.limits.facts && !into.has(at)) {
+      throw new LimitExceeded("facts", this.limits.facts);
+    }
+    into.set(at, value);
+  }
+
+  private measure(result: Value | readonly Value[] | undefined): void {
+    const values = result === undefined ? [] : Array.isArray(result) ? (result as readonly Value[]) : [result as Value];
+    for (const value of values) {
+      if (typeof value === "string" && value.length > this.limits.valueLength) {
+        throw new LimitExceeded("valueLength", this.limits.valueLength);
+      }
+    }
+  }
+
   *solve(e: Expr, env: Env, mode: Mode): Generator<Env> {
-    this.steps++;
+    this.step();
     switch (e.k) {
       case "const":
         if (e.v) {
@@ -3041,6 +3303,10 @@ export class Evaluator {
       yield* this.unordered(t.args as readonly [Term, Term], env, mode);
       return;
     }
+    if (t.k === "call" && t.f === "joined" && t.args.length === 2) {
+      yield* this.joined(t.args as readonly [Term, Term], env, mode);
+      return;
+    }
     if (t.k === "call" && t.f === "next-stated" && t.args.length === 5) {
       yield* this.nextStated(t.args as readonly [Term, Term, Term, Term, Term], env, mode);
       return;
@@ -3440,8 +3706,9 @@ export class Evaluator {
     for (const b of this.bindAll(s.binders, 0, env, mode)) {
       const passes = s.where === undefined ? [b] : this.solve(s.where, b, mode);
       for (const b2 of passes) {
+        this.step();
         for (const [v] of this.termValues(s.t, b2, mode)) {
-          out.set(key(v), v);
+          this.hold(out, key(v), v);
         }
       }
     }
@@ -3572,8 +3839,9 @@ export class Evaluator {
             this.split = true;
             return mode === "U" ? [[OPEN, env2]] : [];
           }
-          this.steps++;
+          this.step();
           const r = impl(vals, this);
+          this.measure(r);
           if (r === undefined) {
             this.split = true;
             return mode === "U" ? [[OPEN, env2]] : [];
@@ -3797,13 +4065,14 @@ export class Evaluator {
     const typed: Env = { ...env, types: new Map(cols.map((c) => [c, typeOf(c)])) };
     const out = new Map<string, Value[]>();
     for (const sol of this.solve(q.where, typed, mode)) {
+      this.step();
       const missing = cols.filter((c) => !sol.vars.has(c));
       // A column the body leaves unbound ranges over its kind.
       const fill = (j: number, e: Env): void => {
         if (j === missing.length) {
           if (missing.length === 0 || this.test(q.where, e, mode)) {
             const r = cols.map((c) => e.vars.get(c) as Value);
-            out.set(r.map(key).join("|"), r);
+            this.hold(out, r.map(key).join("|"), r);
           }
           return;
         }
@@ -4390,6 +4659,10 @@ interface Timeline {
   readonly classOf: readonly string[];
   /** For a sum, the total of the first n statements, a repeated amount counted once. */
   readonly totals: readonly string[];
+  /** Whether the dimension's order is partial and the slot's points lie on one chain of it. */
+  readonly chained: boolean;
+  /** Each statement's point along the dimension, in the timeline's order. */
+  readonly points: readonly Value[];
 }
 
 /** A statement's voice and key, the classes whose later statements end it being `voiceClass`'s
@@ -4526,6 +4799,25 @@ function totalRank(edges: ReadonlyMap<string, ReadonlySet<string>>): Map<string,
     }
   }
   return rank.size === waiting.size ? rank : undefined;
+}
+
+/** Each coordinate's place in one topological order of the edges, whatever else is unordered. */
+function linearRank(edges: ReadonlyMap<string, ReadonlySet<string>>): Map<string, number> {
+  const rank = new Map<string, number>();
+  const visit = (b: string, seen: Set<string>): void => {
+    if (rank.has(b) || seen.has(b)) {
+      return;
+    }
+    seen.add(b);
+    for (const a of edges.get(b) ?? []) {
+      visit(a, seen);
+    }
+    rank.set(b, rank.size);
+  };
+  for (const b of edges.keys()) {
+    visit(b, new Set());
+  }
+  return rank;
 }
 
 /** Reachability over the edges, each coordinate's set of those before it. */

@@ -274,6 +274,7 @@ export class Worlds {
       reviewed: null,
       writings: null,
       models: null,
+      disputes: null,
     } as Row;
     const byWorld = new Map(this.byWorld);
     byWorld.set(world, [...(byWorld.get(world) ?? []), merge]);
@@ -679,6 +680,7 @@ export function statementOf(row: Row): Statement {
     reviewed: row.reviewed === 1,
     writings: row.writings ?? 0,
     models: row.models ?? 0,
+    disputes: row.disputes ?? 0,
   };
 }
 

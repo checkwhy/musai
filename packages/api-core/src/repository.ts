@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { parse, resolve } from "node:path";
 import { type Clock, FOLDER_PREFIX, keyedHash, namesFolder } from "@musai/records";
-import { gitOldestRootCommit, keyMaterial, oldestKey, resolveGitDir, resolveWorkTree } from "@musai/store";
+import { gitOldestRootCommit, keyMaterial, oldestKey, recordPlace, resolveGitDir, resolveWorkTree } from "@musai/store";
 
 /** The place a call's runs stand in: a git working tree, or a folder outside any. */
 export interface CheckoutRepository {
@@ -44,10 +44,13 @@ async function real(path: string): Promise<string> {
 /** Hashed into every folder's name; changing it moves every claim made in a folder. */
 const FOLDER_NAME_PURPOSE = "musai/folder/v1";
 
-/** A folder's name keyed by the workspace, so it tells two folders apart and never their paths. */
+/** A folder's name keyed by the workspace, so it tells two folders apart and never their paths;
+ * this machine notes the path, so a refusal elsewhere can name where the claim was made. */
 async function folderName(top: string, workspace: WorkspaceHolding): Promise<string> {
   const key = keyMaterial(await oldestKey(workspace.localDir, { now: workspace.now }));
-  return `${FOLDER_PREFIX}${keyedHash(key, FOLDER_NAME_PURPOSE, "folder", top)}`;
+  const name = `${FOLDER_PREFIX}${keyedHash(key, FOLDER_NAME_PURPOSE, "folder", top)}`;
+  await recordPlace(workspace.localDir, name, top);
+  return name;
 }
 
 /** `directory` itself, as `git init` there would make it a repository's top; `null` for a home

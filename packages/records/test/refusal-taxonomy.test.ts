@@ -25,6 +25,7 @@ const ERROR_SUBCLASS_ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ["stave/expr.ts", "a Stave expression that does not parse, which the loader turns into a finding at its line"],
   ["stave/lex.ts", "a Stave line that does not lex, which the loader turns into a finding at its line"],
   ["stave/solver.ts", "a spent budget, caught inside the solver and answered as open; it never leaves"],
+  ["stave/eval.ts", "a pack past a counted limit; Stave names no kernel reason, so its host reports the message"],
 ]);
 
 /** Files allowed a bare `Error` throw, a defect no caller can act on. The count keeps a new throw

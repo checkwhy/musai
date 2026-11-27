@@ -289,6 +289,8 @@ export const ANSWERED_BY_THE_DECLARATION: Record<ErrorCode, boolean> = {
   "protocol-mismatch": false,
   "time-limit": false,
   "memory-limit": false,
+  // A declared language's limit is passed or not by what the records hold, which moves unpinned.
+  "evaluation-limit": false,
   "need-refused": false,
   "unsupported-need": false,
   stall: false,

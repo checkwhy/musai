@@ -100,6 +100,7 @@ interface Attested {
   readonly reviewed?: string;
   readonly writings?: string;
   readonly models?: string;
+  readonly disputes?: string;
 }
 
 interface Author {
@@ -109,9 +110,18 @@ interface Author {
   readonly reviewed: number;
   readonly writings: number;
   readonly models: number;
+  readonly disputes: number;
 }
 
-const UNATTESTED: Author = { principal: null, shown: null, actions: null, reviewed: 0, writings: 0, models: 0 };
+const UNATTESTED: Author = {
+  principal: null,
+  shown: null,
+  actions: null,
+  reviewed: 0,
+  writings: 0,
+  models: 0,
+  disputes: 0,
+};
 
 /** Each row with its record's author as the kernel reads it, never as the row's own bytes say:
  * a module reads no signature, so only the kernel can tell an author from a forgery. */
@@ -135,16 +145,23 @@ async function attestedRows(
       ...(attested.reviewed === undefined ? {} : { [attested.reviewed]: author.reviewed }),
       ...(attested.writings === undefined ? {} : { [attested.writings]: author.writings }),
       ...(attested.models === undefined ? {} : { [attested.models]: author.models }),
+      ...(attested.disputes === undefined ? {} : { [attested.disputes]: author.disputes }),
     });
   }
   return answered;
 }
 
 /** The first counting maker's principal, else asserter's, with what its trust grants, whether a
- * person's attestation counts, and how many distinct machine writers' and models' do. */
+ * person's attestation counts, and how many distinct machine writers, models and disputers do. */
 async function authorOf(opened: Workspace, subject: RecordId): Promise<Author> {
-  const giving = opened.index
-    .attestationsBySubject(subject)
+  const all = opened.index.attestationsBySubject(subject);
+  const disputers = new Set<string>();
+  for (const attestation of all.filter(({ record }) => record.purpose === "disputed")) {
+    if ((await signatureCheck(opened, attestation)).good) {
+      disputers.add(writerOf(attestation.record));
+    }
+  }
+  const giving = all
     .filter(({ record }) => givesPrincipalClass(record))
     .sort((a, b) =>
       a.record.purpose !== b.record.purpose
@@ -157,7 +174,7 @@ async function authorOf(opened: Workspace, subject: RecordId): Promise<Author> {
             ? 1
             : 0,
     );
-  let author: Omit<Author, "reviewed" | "writings" | "models"> | null = null;
+  let author: Omit<Author, "reviewed" | "writings" | "models" | "disputes"> | null = null;
   let reviewed = 0;
   const writers = new Set<string>();
   const models = new Set<string>();
@@ -181,7 +198,9 @@ async function authorOf(opened: Workspace, subject: RecordId): Promise<Author> {
       author = { principal, shown: shownPrincipal(opened.allowedSigners, principal), actions: JSON.stringify(granted) };
     }
   }
-  return author === null ? UNATTESTED : { ...author, reviewed, writings: writers.size, models: models.size };
+  return author === null
+    ? UNATTESTED
+    : { ...author, reviewed, writings: writers.size, models: models.size, disputes: disputers.size };
 }
 
 interface Invoker {
@@ -369,8 +388,14 @@ function isAsking(output: unknown): output is {
 
 /** Any refusal but the boundary's own two names something the workspace could not answer with. */
 export function reasonForEnvelopeRefusal(error: EnvelopeError): Reason {
-  return error.code === "invalid-input" || error.code === "invalid-output" ? error.code : "no-such-record";
+  if (error.code === "invalid-input" || error.code === "invalid-output") {
+    return error.code;
+  }
+  return OVER_BUDGET.has(error.code) ? "over-budget" : "no-such-record";
 }
+
+/** Each a bound the invocation ran past, which a smaller question or a larger bound answers. */
+const OVER_BUDGET: ReadonlySet<EnvelopeError["code"]> = new Set(["time-limit", "memory-limit", "evaluation-limit"]);
 
 /** A verb's refusal in its module's own words, carrying the calls its data names under `next`. */
 export function verbRefusal(about: string, error: EnvelopeError): OperationError {

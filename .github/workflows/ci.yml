@@ -107,8 +107,8 @@ jobs:
         run: echo "tarball=$RUNNER_TEMP/$(npm pack --pack-destination "$RUNNER_TEMP" | tail -n 1)" >> "$GITHUB_OUTPUT"
 
       - run: |
-          node packages/distribution/dist/bin/cli.js init
-          node packages/distribution/dist/bin/cli.js check "the plugin has a README" -- test -f plugin/README.md
+          node packages/distribution/dist/bin/cli.js init .
+          node packages/distribution/dist/bin/cli.js check "the plugin has a README" --workspace . -- test -f plugin/README.md
 
       - uses: ./action
         with:

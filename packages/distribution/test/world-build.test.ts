@@ -47,4 +47,41 @@ describe("build over declared canon, in process, with no workspace", () => {
     expect(text).toContain("[contradiction] margit.in holds two values at market\n    rests on canon/ferrow.canon:79");
     expect(text).not.toContain("[parse/unread]");
   });
+
+  test("asks whether two spellings a letter apart are one name, with the same line that joins them", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")) + "\n@market\n  margot.in = Quarry\n";
+    const { text } = await built(canon);
+    expect(text).toContain(
+      'canon/ferrow.canon:80: [may-be-one] "margot" (1 line(s)) may be "margit" (3 line(s)) misspelt; ' +
+        "if they are one, write: same margot = margit",
+    );
+  });
+
+  test("asks nothing of two spellings once a same line joins them", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")) + "\nsame margot = margit\n@market\n  margot.in = Quarry\n";
+    const { text } = await built(canon);
+    expect(text).not.toContain("[may-be-one]");
+  });
+
+  test("asks nothing of two event names a letter apart, since an event is never one name misspelt", async () => {
+    const canon =
+      (await readFile(TOUR_CANON, "utf8")) +
+      "\nevent market-talk at market\n  with margit\nevent market-walk at market\n  with margit\n";
+    const { text } = await built(canon);
+    expect(text).not.toContain("[may-be-one]");
+  });
+
+  test("quotes a name with a space in the same line it offers", async () => {
+    const canon =
+      (await readFile(TOUR_CANON, "utf8")) + '\n@market\n  "old margit".in = Quarry\n  "old margot".in = Quarry\n';
+    const { text } = await built(canon);
+    expect(text).toContain('write: same "old margit" = "old margot"');
+  });
+
+  test("reads a note on a fact that is not an amount as unread, since the fact's time is its moment", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")) + "\n@market\n  margit.in = Quarry ; note the day before\n";
+    const { text } = await built(canon);
+    expect(text).toContain("1 line(s) unread");
+    expect(text).toContain("; note tells two amounts at one moment apart");
+  });
 });

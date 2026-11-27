@@ -3,9 +3,13 @@ import { zoned } from "./clock.ts";
 import { type Compilation, declaredWorlds, type Filled, type Landing, located } from "./declare.ts";
 import { begins, breakLine, breaksOf, ends, fallsAfter, fallsOn, Lawbook, lawsOf, StoryClock, ZERO } from "./laws.ts";
 import { type Finding, gapOfBook, lintOf, Manuscript } from "./lint.ts";
+import { namesThatMayBeOne } from "./names.ts";
 import { ids } from "./rows.ts";
 import { type Brought, type Found, type FoundRow, staveChecks } from "./stave.ts";
 import type { Worlds } from "./worlds.ts";
+
+/** Asked of the author, never counted against the world: two spellings may be two people. */
+const NAMES = "names that may be one";
 
 /** A problem as a person reads it: where, what is wrong, and the line's own words. */
 export function problemLine(found: Problem): string {
@@ -109,6 +113,7 @@ export function answerBuild(
   for (const [title, found] of stave.views) {
     push(title, found);
   }
+  push(NAMES, namesThatMayBeOne(declared.view(world, null), compilation.declared));
   const book = new Manuscript(declared.view(world, null));
   // The plot lists a setup nothing pays off, so the lint leaves it out.
   const linted = lintOf(book, gapOfBook(book, undefined)).filter(
@@ -133,7 +138,7 @@ export function answerBuild(
     unchanged: compilation.unchanged,
   };
   // A type lint, a dispute and a brought view are listed and count toward no finding.
-  const uncounted = new Set(["types", "disputes, where a character says otherwise", ...stave.views.keys()]);
+  const uncounted = new Set(["types", "disputes, where a character says otherwise", NAMES, ...stave.views.keys()]);
   const broken =
     findings.filter((each) => !uncounted.has(each.check)).reduce((total, each) => total + each.found.length, 0) +
     stave.data.types.filter((each) => each.severity !== "lint").length;
@@ -158,8 +163,9 @@ export function answerBuild(
     " unsaid; " +
     landing.unchanged +
     " unchanged";
+  // A partial reading lands nothing, so each line it states otherwise is listed, new ones too.
   const changes = compilation.landings.flatMap((each) =>
-    each.change === "new"
+    each.change === "new" && !compilation.partial
       ? []
       : [
           {

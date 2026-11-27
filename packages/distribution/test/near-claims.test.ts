@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type OperationContext, openWorkspace, runHandler } from "@musai/api-core";
@@ -97,6 +97,7 @@ describe("one workspace serving a repository and a folder, asked from one", () =
   let theirs: OperationContext;
   let theirsName: string;
   let theirsShort: string;
+  let theirsPath: string;
 
   /** The repository or folder the claim at `slot` stands in, as it records it. */
   async function placeOf(slot: string): Promise<string> {
@@ -125,6 +126,7 @@ describe("one workspace serving a repository and a folder, asked from one", () =
     );
     theirsShort = theirClaim.short;
     theirsName = await placeOf(theirClaim.slot);
+    theirsPath = await realpath(folder);
   }, 240_000);
 
   afterAll(async () => {
@@ -134,13 +136,21 @@ describe("one workspace serving a repository and a folder, asked from one", () =
     }
   });
 
-  test("a near sentence only another folder holds is offered as that folder's, naming it", async () => {
+  test("a near sentence only another folder holds is offered as that folder's, naming its path", async () => {
     const asked = runHandler(claimWhy, { claim: "Node exits cleanly" }, context);
 
     expect(theirsName).toMatch(/^folder:/);
     await expect(asked).rejects.toThrow(/did you mean/);
     await expect(asked).rejects.toThrow(
-      new RegExp(`${theirsShort} \\([^)]+\\), over ${theirsName}, not the repository or folder this call stands in`),
+      `${theirsShort} (open, inapplicable), over ${theirsPath}, not the repository or folder this call stands in`,
+    );
+  }, 120_000);
+
+  test("a claim another folder holds is refused naming that folder and the call that asks there", async () => {
+    const status = await runHandler(claimStatus, { claim: "node exits cleanly when asked to" }, context);
+
+    expect(status.detail).toBe(
+      `it is a claim made in the folder ${theirsPath}, not ${await realpath(ours.dir)}; ask there: run \`musai status ${theirsShort}\` from ${theirsPath}, or call claim_status with directory ${theirsPath}`,
     );
   }, 120_000);
 

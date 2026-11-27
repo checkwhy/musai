@@ -15,7 +15,8 @@ export function isPrincipalClass(value: unknown): value is PrincipalClass {
   return typeof value === "string" && (PRINCIPAL_CLASSES as readonly string[]).includes(value);
 }
 
-export const ATTESTATION_PURPOSES = ["made", "asserted"] as const;
+/** A disputing is a writer's word that it read the subject's source and did not write it alike. */
+export const ATTESTATION_PURPOSES = ["made", "asserted", "disputed"] as const;
 
 export type AttestationPurpose = (typeof ATTESTATION_PURPOSES)[number];
 

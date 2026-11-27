@@ -83,7 +83,7 @@ a line before any `@` is unread. A `fixed` fact holds at every moment, wherever 
 `subject.predicate = value`: the predicate is the last dotted word, so `"the old ship".hull` works.
 Attributes: `until <moment>`, `voice <who>` (who in the world says it), `from <source>` (where
 the author's material says it: `from author 2026-11-23`, `from picture mara-1.jpg`, `from turn 12`), `note` (tells amounts
-apart), `because <facts or beliefs>` (its cause, comma-separated; a belief acted on is
+apart, and only amounts: a fact's time is its moment), `because <facts or beliefs>` (its cause, comma-separated; a belief acted on is
 `knower: s.p = v`), `chance`, `planted <note>` (a setup a later scene must pay off).
 
 ## Which source wins
@@ -240,6 +240,8 @@ the author decides is filled as `fill thief(box) = hale ; by ruling author`, onc
 ## What build does not catch
 
 A predicate no line declares is taken as a new one, so a misspelt predicate
-(`mara.looks` against a declared `look`) or subject (`Mara` against `mara`) splits one thing in
-two without a finding. Spell names exactly as declared, and after each declare read the subject
-and predicate lists `overview` prints for strays.
+(`mara.looks` against a declared `look`) splits one thing in two without a finding. Two subject
+names a letter or two apart (`margot`, `margit`) are asked about under `names that may be one`,
+with the `same` line that joins them if they are one; two people may differ by a letter, so it is
+never counted against the world. Spell names exactly as declared, and after each declare read the
+subject and predicate lists `overview` prints for strays.

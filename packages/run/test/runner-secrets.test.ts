@@ -820,6 +820,15 @@ describe("scrubHostPaths: a receipt names no place on the machine that ran it", 
     }
   });
 
+  test("replaces a path only where it stands whole, never inside a longer path or name", async () => {
+    const { text, report } = await scrubHostPaths("/tmp/a, /musai/private/tmp, /tmpdir and /tmp.", [
+      { name: "run", path: "/tmp" },
+    ]);
+
+    expect(text).toBe("[path:run]/a, /musai/private/tmp, /tmpdir and [path:run].");
+    expect(report).toEqual([{ name: "path:run", count: 2 }]);
+  });
+
   test("never replaces the root alone, which every absolute path begins with", async () => {
     expect(await scrubHostPaths("/usr/bin/env", [{ name: "home", path: "/" }])).toEqual({
       text: "/usr/bin/env",

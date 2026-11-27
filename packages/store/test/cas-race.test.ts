@@ -173,6 +173,32 @@ describe("withCasRetry, a write decided at a planned tip", () => {
   });
 });
 
+describe("a planned tip and the writes made on the plan's behalf", () => {
+  test("lands across the writes its own store made after the plan was decided", async () => {
+    const repo = await makeFixtureRepo("own-writes");
+    repos.push(repo);
+    const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
+    const planned = await store.tip();
+    await store.putMany([{ kind: "rule", value: ruleValue("read for the plan") }]);
+    const [id] = await store.putMany([{ kind: "rule", value: ruleValue("planned") }], { planned: { tip: planned } });
+    expect(await store.list("rule")).toContain(id);
+  });
+
+  test("refuses when another store's write landed on the planned tip", async () => {
+    const repo = await makeFixtureRepo("other-writer");
+    repos.push(repo);
+    const store = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    const other = new Store({ ctx: repo.ctx, scope: repo.scope, now: repo.now });
+    await store.putMany([{ kind: "rule", value: ruleValue("seed") }]);
+    const planned = await store.tip();
+    await store.putMany([{ kind: "rule", value: ruleValue("read for the plan") }]);
+    await other.putMany([{ kind: "rule", value: ruleValue("between") }]);
+    const losing = store.putMany([{ kind: "rule", value: ruleValue("planned") }], { planned: { tip: planned } });
+    await expect(losing).rejects.toBeInstanceOf(PlannedTipMovedError);
+  });
+});
+
 describe("withCasRetry, a ref another process holds locked", () => {
   test("a write that finds the scope's ref locked retries, and lands once the lock is released", async () => {
     const repo = await makeFixtureRepo("locked");

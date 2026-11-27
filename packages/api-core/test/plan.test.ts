@@ -172,6 +172,20 @@ describe("admitPlan and realisePlan, the gates every operation's plan passes", (
     expect(refusal.message).toContain(`fixture.declared@1 asks for a made attestation over ${held}`);
   });
 
+  test("admitPlan refuses a disputing over a record its own plan puts", async () => {
+    const workspace = await fixtureWorkspace();
+    const view = await opened(workspace);
+    const refusal = await refusalOf(() =>
+      admitPlan(
+        plan({ attest: [{ subject: { put: 0 }, purpose: "disputed" }] }),
+        declaration({ authority: "rule" }),
+        view,
+        workspace.key.principal,
+      ),
+    );
+    expect(refusal.message).toContain("a disputing is only over a record held already");
+  });
+
   test("realisePlan restates a held record once per machine writer and never for a person", async () => {
     const workspace = await fixtureWorkspace();
     const written = await runHandler(fixtureWrite, { label: "held" }, workspace.context({ via: "tty" }));

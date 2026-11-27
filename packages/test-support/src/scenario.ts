@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import {
   appendFile,
   chmod,
@@ -173,6 +173,22 @@ function ownKeys(context: Pick<RunContext, "workspace">): [principal: string, na
   });
 }
 
+/** A directory as the system resolves it, which macOS spells under `/private` for a temporary one;
+ * the resolved spelling is replaced first, since it holds the other. */
+function realOf(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** Where a system tool lives differs by platform (`/usr/bin/sh` on Linux, `/bin/sh` on macOS), so a
+ * tool named at a system directory of PATH is recorded as `<path>/<tool>`. */
+function withSystemTools(text: string): string {
+  return text.replace(/(?<=["\s'(=])(?:\/usr)?(?:\/local)?\/s?bin\/(?=[\w.+-]+(?:["\s')]|$))/gm, "<path>/");
+}
+
 /** The user's name is left alone: every step pins its principal, and replacing it would rewrite
  * any word it spells. */
 export function normalise(text: string, context: Pick<RunContext, "repo" | "scenarioDir" | "workspace">): string {
@@ -180,12 +196,18 @@ export function normalise(text: string, context: Pick<RunContext, "repo" | "scen
     (replaced, [principal, name]) => replaced.replaceAll(principal, name).replaceAll(principal.slice(4), name),
     text,
   );
-  return keyed
-    .replaceAll(context.workspace, "<workspace>")
-    .replaceAll(context.scenarioDir, "<scenario>")
-    .replaceAll(context.repo, "<repo>")
-    .replaceAll(homeForScenarios(), "<home>")
-    .replaceAll(dirname(process.execPath), "<node>")
+  const dirs: [dir: string, name: string][] = [
+    [context.workspace, "<workspace>"],
+    [context.scenarioDir, "<scenario>"],
+    [context.repo, "<repo>"],
+    [homeForScenarios(), "<home>"],
+    [dirname(process.execPath), "<node>"],
+  ];
+  const named = dirs.reduce(
+    (replaced, [dir, name]) => replaced.replaceAll(realOf(dir), name).replaceAll(dir, name),
+    keyed,
+  );
+  return withSystemTools(named)
     .replace(COMMIT_SHA, "<commit>")
     .replace(WRITER_MACHINE, "<machine>")
     .replace(INSTANT, "<time>")

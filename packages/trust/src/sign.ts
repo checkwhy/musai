@@ -30,9 +30,8 @@ export function opensshEnv(): Record<string, string> {
   };
 }
 
-function buildSignArgs(keyPath: string, messagePath: string): string[] {
-  return ["-Y", "sign", "-f", keyPath, "-n", SIGNATURE_NAMESPACE, messagePath];
-}
+/** Files per `ssh-keygen` call, so the command line stays inside Windows' 32,767 characters. */
+const FILES_PER_SIGNING = 200;
 
 export interface SignAttestationInput {
   readonly attestation: Attestation;
@@ -40,13 +39,25 @@ export interface SignAttestationInput {
 }
 
 /** Signs an attestation's canonical bytes with ssh-keygen and returns the sidecar's text. */
-export function signAttestation(input: SignAttestationInput): Promise<string> {
-  return signBytes(canonicalBytes(input.attestation.record), input.keyPath, "an attestation");
+export async function signAttestation(input: SignAttestationInput): Promise<string> {
+  const [signature] = await signAttestations([input.attestation], input.keyPath);
+  return signature!;
 }
 
-/** Signs `bytes` under the attestations' namespace, as `what` names them in a failure, and
- * returns the sidecar's text. */
-export async function signBytes(bytes: Uint8Array, keyPath: string, what: string): Promise<string> {
+/** Signs each attestation with one key, in as few ssh-keygen calls as the command line allows. */
+export function signAttestations(attestations: readonly Attestation[], keyPath: string): Promise<string[]> {
+  return signEachBytes(
+    attestations.map((attestation) => canonicalBytes(attestation.record)),
+    keyPath,
+    attestations.length === 1 ? "an attestation" : `${attestations.length} attestations`,
+  );
+}
+
+/** One sidecar per message, in order; ssh-keygen signs every file it is named, each on its own. */
+async function signEachBytes(messages: readonly Uint8Array[], keyPath: string, what: string): Promise<string[]> {
+  if (messages.length === 0) {
+    return [];
+  }
   const half = await signingHalf(keyPath);
   if (half === null) {
     throw new SigningKeyError(
@@ -55,17 +66,26 @@ export async function signBytes(bytes: Uint8Array, keyPath: string, what: string
   }
   const tmpDir = await mkdtemp(join(tmpdir(), "musai-sign-"));
   try {
-    const messagePath = join(tmpDir, "attestation.json");
-    await writeFile(messagePath, bytes);
-    const args = buildSignArgs(half.path, messagePath);
-    try {
-      // The agent's socket alone is added: a key it holds signs through it, asking for a touch.
-      await execa("ssh-keygen", args, { env: agentEnv(), extendEnv: false });
-    } catch {
-      throw new KernelError({ reason: "tool-unavailable", detail: `signing ${what} failed` });
+    const paths = messages.map((_, at) => join(tmpDir, `message-${at}.json`));
+    await Promise.all(messages.map((bytes, at) => writeFile(paths[at]!, bytes)));
+    for (let from = 0; from < paths.length; from += FILES_PER_SIGNING) {
+      const args = [
+        "-Y",
+        "sign",
+        "-f",
+        half.path,
+        "-n",
+        SIGNATURE_NAMESPACE,
+        ...paths.slice(from, from + FILES_PER_SIGNING),
+      ];
+      try {
+        // The agent's socket alone is added: a key it holds signs through it, asking for a touch.
+        await execa("ssh-keygen", args, { env: agentEnv(), extendEnv: false });
+      } catch {
+        throw new KernelError({ reason: "tool-unavailable", detail: `signing ${what} failed` });
+      }
     }
-    const sigBytes = await readFile(`${messagePath}.sig`);
-    return sigBytes.toString("utf8");
+    return await Promise.all(paths.map(async (path) => (await readFile(`${path}.sig`)).toString("utf8")));
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

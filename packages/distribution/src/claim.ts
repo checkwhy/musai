@@ -86,7 +86,7 @@ import {
   secretReadId,
   subjectText,
 } from "@musai/run";
-import { listKeys, readKeyFile } from "@musai/store";
+import { listKeys, placesNamed, readKeyFile } from "@musai/store";
 import { type Narrowing, narrowingOf, standingAdoptions } from "./adoptions.js";
 import { isReadClaim, type ReadFreshness, readFreshness } from "./cite.js";
 import {
@@ -296,10 +296,11 @@ export async function missingClaimRefusal(opened: Workspace, named: string): Pro
   const near = nearClaims(opened.index, named, await namesHere(opened));
   if (near.length > 0) {
     const offered: string[] = [];
+    const places = await placesNamed(opened.localDir);
     for (const { slot, short, statement, elsewhere } of near) {
       const { status } = await labelledClaim(opened, slot, "recorded");
       const state = status.label === "open" ? `open, ${status.reason}` : status.label;
-      const over = elsewhere === undefined ? "" : `, ${elsewhereText(elsewhere)}`;
+      const over = elsewhere === undefined ? "" : `, ${elsewhereText(places.get(elsewhere) ?? elsewhere)}`;
       offered.push(`  ${short} (${state})${over}: ${JSON.stringify(statement)}`);
     }
     return refusal(
@@ -687,9 +688,14 @@ async function repositoryApplicability(opened: Workspace, record: ClaimRecord): 
   }
   const where = standing === null ? opened.checkout : standing.top;
   if (namesFolder(subject)) {
+    const madeIn = (await placesNamed(opened.localDir)).get(subject);
+    const short = shortIdOf(record.slot);
     return {
       outcome: "inapplicable",
-      reason: `it is a claim made in another folder than ${where}; check it again here, or run it from the folder it was made in`,
+      reason:
+        madeIn === undefined
+          ? `it is a claim made in another folder than ${where}, one this machine has not stood in; check it again here, or run it from the folder it was made in`
+          : `it is a claim made in the folder ${madeIn}, not ${where}; ask there: run \`musai status ${short}\` from ${madeIn}, or call claim_status with directory ${madeIn}`,
     };
   }
   const here =

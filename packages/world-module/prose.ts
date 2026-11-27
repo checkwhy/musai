@@ -255,8 +255,8 @@ export function verdictOf(timeline: Timeline, rows: readonly ViewRow[], asked: s
 }
 
 /** One line per holding, naming the worlds it comes from where they are not the one read. */
-/** What a total rests on: its statements, those two writers wrote alike and how many of those two
- * named models did, and those a person accepted. */
+/** What a total rests on: its statements, those two writers wrote alike (and how many by two named
+ * models), those another writer read otherwise, and those a person accepted. */
 export function restsOn(stated: readonly Statement[]): string {
   const twice = stated.filter((each) => each.writings > 1);
   const models = twice.filter((each) => each.models > 1).length;
@@ -268,6 +268,8 @@ export function restsOn(stated: readonly Statement[]): string {
     " written twice alike" +
     (models === 0 ? "" : " (" + models + " by two models)") +
     ", " +
+    stated.filter((each) => each.disputes > 0).length +
+    " disputed, " +
     stated.filter((each) => each.reviewed).length +
     " accepted by a person"
   );

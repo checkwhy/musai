@@ -47,7 +47,7 @@ function buildInvocationContext(requestBytes: Uint8Array): Context {
 
 type SandboxOutcome =
   | { readonly kind: "settled"; readonly value: unknown }
-  | { readonly kind: "threw"; readonly message: string }
+  | { readonly kind: "threw"; readonly message: string; readonly limited: boolean }
   | { readonly kind: "unsettled" };
 
 /** Calls the export with the request's raw bytes, off the bundle's global where a build declared
@@ -57,7 +57,7 @@ function buildCallSource(exportName: string): string {
     "Promise.resolve()",
     `  .then(() => (typeof ${BUNDLE_GLOBAL} !== "undefined" ? ${BUNDLE_GLOBAL}.${exportName} : ${exportName})(globalThis.__musaiInvocation.request))`,
     '  .then((value) => { globalThis.__musaiInvocation.result = { kind: "settled", value }; })',
-    '  .catch((error) => { globalThis.__musaiInvocation.result = { kind: "threw", message: error instanceof Error ? error.message : String(error) }; });',
+    '  .catch((error) => { globalThis.__musaiInvocation.result = { kind: "threw", message: error instanceof Error ? error.message : String(error), limited: error instanceof Error && error.name === "LimitExceeded" }; });',
   ].join("\n");
 }
 
@@ -117,7 +117,7 @@ function invokeOneRequest(
       return encodeFailure("time-limit", "the invocation never concluded within its time limit");
     }
     if (outcome.kind === "threw") {
-      return encodeFailure("contribution-threw", outcome.message);
+      return encodeFailure(outcome.limited ? "evaluation-limit" : "contribution-threw", outcome.message);
     }
     if (!(outcome.value instanceof Uint8Array)) {
       return encodeFailure("contribution-threw", "the gateway's own export did not answer with bytes");

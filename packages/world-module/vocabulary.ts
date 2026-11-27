@@ -63,6 +63,25 @@ export function spelling(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+/** How many letters one name needs changed, added or dropped to read as the other. */
+export function typos(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next.push(
+        Math.min(
+          (row[j] as number) + 1,
+          (next[j - 1] as number) + 1,
+          (row[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1),
+        ),
+      );
+    }
+    row = next;
+  }
+  return row[b.length] as number;
+}
+
 export function kindsOf(rows: readonly Row[]): Map<string, PredicateKind> {
   return new Map(
     [...latestByName(rows, "predicate")].map(([predicate, row]) => [predicate, row.value as PredicateKind]),

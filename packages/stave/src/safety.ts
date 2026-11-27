@@ -1,3 +1,4 @@
+import { BUILTIN_PREDICATES } from "./check.js";
 import type { Expr, Term } from "./expr.js";
 import type { Finding } from "./lex.js";
 import type { Program } from "./program.js";
@@ -122,6 +123,7 @@ export function questionFaults(
     program.queries.has(n) ||
     program.fns.has(n) ||
     program.contexts.has(n) ||
+    BUILTIN_PREDICATES.has(n) ||
     functions.has(n);
   return { unbound: columns.filter((c) => !bound.has(c)), unknown: [...named].filter((n) => !declared(n)).sort() };
 }

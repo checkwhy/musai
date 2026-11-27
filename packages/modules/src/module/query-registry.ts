@@ -37,6 +37,7 @@ const parameterSchema = onFirstUse(() =>
       readonly reviewed?: string;
       readonly writings?: string;
       readonly models?: string;
+      readonly disputes?: string;
     };
   }>(kernelPoint("query")!.input as Record<string, unknown> | boolean),
 );
@@ -338,7 +339,9 @@ export function queryDeclarationFromEntry(
           attested.principal,
           attested.shown,
           attested.actions,
-          ...[attested.reviewed, attested.writings, attested.models].filter((column) => column !== undefined),
+          ...[attested.reviewed, attested.writings, attested.models, attested.disputes].filter(
+            (column) => column !== undefined,
+          ),
         ].filter((column) => !columns.includes(column));
   if (unprojected.length > 0) {
     throw new QueryRefusedError(

@@ -53,7 +53,7 @@ export {
   SIGNATURE_NAMESPACE,
   type SignAttestationInput,
   signAttestation,
-  signBytes,
+  signAttestations,
 } from "./sign.js";
 export {
   AGENT_ANSWER_TIMEOUT_MS,

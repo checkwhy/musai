@@ -93,7 +93,7 @@ describe("a world's total shows what it rests on", () => {
 
   test("counts one machine writing, and counts the holdings only unreviewed machine readings back", async () => {
     const { head, line } = await purseLine(context);
-    expect(line).toContain("(sum of 1 statement(s): 0 written twice alike, 0 accepted by a person)");
+    expect(line).toContain("(sum of 1 statement(s): 0 written twice alike, 0 disputed, 0 accepted by a person)");
     expect(head).toContain(", 4 rest only on unreviewed machine readings");
   }, 120_000);
 
@@ -105,7 +105,7 @@ describe("a world's total shows what it rests on", () => {
       "adds no writer to any: nothing to land",
     );
     const { line } = await purseLine(context);
-    expect(line).toContain("1 written twice alike (1 by two models), 0 accepted by a person");
+    expect(line).toContain("1 written twice alike (1 by two models), 0 disputed, 0 accepted by a person");
   }, 120_000);
 
   test("takes a person's review from accepting the passage, never from declaring it again", async () => {
@@ -124,6 +124,7 @@ describe("a world's total shows what it rests on", () => {
 describe("a second model's blind reading of the lines feeding a sum", () => {
   let key: TestKey;
   let workspace: string;
+  const made: string[] = [];
 
   beforeAll(async () => {
     key = await generateTestKey("author");
@@ -131,11 +132,15 @@ describe("a second model's blind reading of the lines feeding a sum", () => {
 
   afterAll(async () => {
     await rm(key.dir, { recursive: true, force: true });
-    await rm(workspace, { recursive: true, force: true });
+    for (const dir of made) {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
-  test("counts the lines both models wrote alike on the total and lists the rest, leaving the first file", async () => {
+  /** A world whose second passage a second model rereads, writing `lines` for it. */
+  async function scribedTwice(lines: string): Promise<[OperationContext, Awaited<ReturnType<typeof run>>]> {
     workspace = await mkdtemp(join(tmpdir(), "musai-scribe-second-"));
+    made.push(workspace);
     const context: OperationContext = {
       core: MUSAI_CORE,
       workspace,
@@ -154,13 +159,17 @@ describe("a second model's blind reading of the lines feeding a sum", () => {
         'import { readFileSync } from "node:fs";',
         `if (process.argv[2] === "${SECOND.model}") {`,
         "  readFileSync(0);",
-        '  process.stdout.write("world tale\\n@s2\\n  Tobin.purse - 1\\n@s3\\n  Tobin.purse - 4\\n");',
+        `  process.stdout.write(${JSON.stringify(lines)});`,
         "} else {",
         `  await import(${JSON.stringify(join(SCENARIO, "scribes", "honest.mjs"))});`,
         "}",
       ].join("\n"),
     );
-    const driven = await runHandler(
+    return [context, await run(context, writer)];
+  }
+
+  const run = (context: OperationContext, writer: string) =>
+    runHandler(
       scribeRun,
       {
         source: "tale.md",
@@ -172,14 +181,31 @@ describe("a second model's blind reading of the lines feeding a sum", () => {
       },
       context,
     );
+
+  test("counts the lines both models wrote alike on the total and lists the rest, leaving the first file", async () => {
+    const [context, driven] = await scribedTwice("world tale\n@s2\n  Tobin.purse - 1\n@s3\n  Tobin.purse - 4\n");
     expect(driven.landedNow[0]?.second).toBeUndefined();
     expect(driven.landedNow[1]?.second).toEqual({ model: SECOND.model, alike: 1, firstOnly: 0, secondOnly: 1 });
     expect(driven.text).toContain(
-      SECOND.model + " wrote 1 line(s) feeding a sum alike, 0 only in the first, 1 only in its own",
+      SECOND.model + " wrote 1 line(s) feeding a sum alike; 0 landed line(s) disputed, 1 of its own not landed",
     );
+    expect(driven.noticed.filter((each) => each.reason === "disagreed").map((each) => each.words)).toEqual([
+      "Tobin.purse - 1",
+    ]);
     const file = (await canonFiles(workspace))[1] as string;
     expect(await readFile(file, "utf8")).toContain("Tobin.in = Couford");
-    expect((await purseLine(context)).line).toContain("1 written twice alike (1 by two models)");
+    expect((await purseLine(context)).line).toContain("1 written twice alike (1 by two models), 0 disputed");
+  }, 240_000);
+
+  test("disputes a landed line the second model read otherwise, landing neither model's over the other", async () => {
+    const [context, driven] = await scribedTwice("world tale\n@s3\n  Tobin.purse - 5\n");
+    expect(driven.landedNow[1]?.second).toEqual({ model: SECOND.model, alike: 0, firstOnly: 1, secondOnly: 1 });
+    expect(driven.noticed.filter((each) => each.reason === "disagreed").map((each) => each.words)).toEqual([
+      "Tobin.purse -4 @s3",
+      "Tobin.purse - 5",
+    ]);
+    const { line } = await purseLine(context);
+    expect(line).toContain("Tobin purse -4 (sum of 1 statement(s): 0 written twice alike, 1 disputed");
   }, 240_000);
 
   test("refuses a second writing that names no model or the first one", async () => {

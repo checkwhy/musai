@@ -985,7 +985,13 @@ export const DECLARE_INPUT = {
     restate: {
       type: "boolean",
       description:
-        "a second writer's partial reading: a line it leaves out is not unsaid, and declare asserts each line held alike, landing and changing nothing",
+        "a second writer's partial reading: a line it leaves out is not unsaid, and declare asserts each line held alike and disputes each held fact it states otherwise, landing and changing nothing",
+    },
+    over: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      description:
+        "with restate, the predicates the reading covers, so a held fact on one it leaves out is disputed too; absent, the predicates it states",
     },
   },
 };

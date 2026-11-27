@@ -275,6 +275,8 @@ export class Store implements RecordStore, RecordWriter {
   private writerPromise: Promise<string> | null = null;
   /** Writer tips the union already reaches, so a read past the first asks git nothing new. */
   private readonly reached = new Set<string>();
+  /** Each commit this store swapped in, by the tip it landed on, `""` naming an empty scope. */
+  private readonly landedOn = new Map<string, string>();
 
   constructor(options: StoreOptions) {
     this.ctx = options.ctx;
@@ -799,11 +801,38 @@ export class Store implements RecordStore, RecordWriter {
       .filter((id) => this.reads(id));
   }
 
+  private pastOwnLandings(tip: string | null): string | null {
+    let at = tip;
+    for (let next = this.landedOn.get(at ?? ""); next !== undefined; next = this.landedOn.get(at ?? "")) {
+      at = next;
+    }
+    return at;
+  }
+
+  /** A planned tip holds across this store's own landings on it, since a plan never races the
+   * writes made on its behalf, such as the receipts of the sources it read. */
   async swapRef<T>(
     build: (tip: string | null) => Promise<{ commitSha: string; value: T }>,
     hooks: CasRetryHooks = {},
   ): Promise<T> {
-    return withCasRetry({ ctx: this.ctx, ref: this.refName, ...hooks }, build);
+    let landing: { readonly on: string | null; readonly commit: string } | undefined;
+    const value = await withCasRetry(
+      {
+        ctx: this.ctx,
+        ref: this.refName,
+        ...hooks,
+        ...(hooks.planned === undefined ? {} : { planned: { tip: this.pastOwnLandings(hooks.planned.tip) } }),
+      },
+      async (tip) => {
+        const built = await build(tip);
+        landing = { on: tip, commit: built.commitSha };
+        return built;
+      },
+    );
+    if (landing !== undefined && landing.commit !== landing.on) {
+      this.landedOn.set(landing.on ?? "", landing.commit);
+    }
+    return value;
   }
 
   /** Two processes for the whole walk: `git log` names each changed blob and one `cat-file

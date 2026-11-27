@@ -25,7 +25,7 @@ import {
   type ViewRow,
 } from "./rows.ts";
 import { lowered } from "./story.ts";
-import { entryOf, kindsOf, spelling } from "./vocabulary.ts";
+import { entryOf, kindsOf, spelling, typos } from "./vocabulary.ts";
 import { bySaid, overrideKey, speaking, stillSaid, type Worlds } from "./worlds.ts";
 
 interface SourcesInput {
@@ -74,6 +74,9 @@ export interface Compilation {
   readonly unchanged: number;
   /** The records of lines the world already holds as written, which a declaring asserts again. */
   readonly held: readonly string[];
+  /** In a partial reading, the held facts on a predicate it states that it did not state alike. */
+  readonly disputed: readonly string[];
+  readonly partial: boolean;
   /** Where each declared row stands, by its file and what it states. */
   readonly places: ReadonlyMap<string, string>;
 }
@@ -149,25 +152,6 @@ export function rowSignature(row: Partial<Row> | StoredRow): string {
 
 export function located(at: Declared): string {
   return at.path + ":" + at.line;
-}
-
-/** How many letters one name needs changed, added or dropped to read as the other. */
-function typos(a: string, b: string): number {
-  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) {
-      next.push(
-        Math.min(
-          (row[j] as number) + 1,
-          (next[j - 1] as number) + 1,
-          (row[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1),
-        ),
-      );
-    }
-    row = next;
-  }
-  return row[b.length] as number;
 }
 
 /** Each step a line places itself at, `@dawn/2`, as a moment of its own after the step before
@@ -281,6 +265,7 @@ export function compileWorld(
   files: readonly SourceFile[],
   worlds: Worlds,
   partial = false,
+  over: readonly string[] = [],
 ): Compilation {
   const compiled = files.map((file) => compileSource(file.path, file.text));
   const mine = compiled.filter((each) => each.world === null || each.world === world);
@@ -491,9 +476,13 @@ export function compileWorld(
   const usedAt = new Map<string, Declared[]>();
   let unchanged = 0;
   const restated = new Set<string>();
+  const spoken = new Set<string>(over);
   for (const each of wanted) {
     const rows = foldedRows(name, each.verb, each.input);
     for (const row of rows) {
+      if (isFact(row as unknown as Row) && typeof row.predicate === "string") {
+        spoken.add(row.predicate);
+      }
       places.set(each.from.path + "\u0000" + rowSignature(row), located(each.from));
       for (const named of namesUsed(row as unknown as Row)) {
         appendTo(usedAt, named, each.from);
@@ -599,7 +588,13 @@ export function compileWorld(
     })),
     landings: [...order.slice(0, 4).flatMap(byVerb), ...unsaid, ...order.slice(4).flatMap(byVerb)],
     unchanged,
+    partial,
     held: [...restated],
+    disputed: partial
+      ? standingDeclared
+          .filter((row) => isFact(row) && spoken.has(row.predicate as string) && !restated.has(row.record))
+          .map((row) => row.record)
+      : [],
     places,
   };
 }
@@ -691,11 +686,15 @@ export function declarePlan(name: string, compilation: Compilation): unknown {
   return { put, attest, needs: [] };
 }
 
-/** A second writer's assertion of each line held alike, landing nothing of its own. */
+/** A second writer's assertion of each line held alike and disputing of each it read otherwise,
+ * landing nothing of its own. */
 export function restatePlan(compilation: Compilation): unknown {
   return {
     put: [],
-    attest: compilation.held.map((record) => ({ subject: { record }, purpose: "asserted" })),
+    attest: [
+      ...compilation.held.map((record) => ({ subject: { record }, purpose: "asserted" })),
+      ...compilation.disputed.map((record) => ({ subject: { record }, purpose: "disputed" })),
+    ],
     needs: [],
   };
 }

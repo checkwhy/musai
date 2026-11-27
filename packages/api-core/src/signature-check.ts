@@ -1,6 +1,6 @@
 import type { AttestationRecord, RecordId, Timestamp } from "@musai/records";
 import type { Store } from "@musai/store";
-import { verifyAttestation } from "@musai/trust";
+import { type VerifyResult, verifyAttestation } from "@musai/trust";
 import type { TrustAt, TrustHistory } from "./trust-history.js";
 
 /** `failure` is null where the attestation has no sidecar at all; a good one names the trust its
@@ -69,4 +69,48 @@ export async function signatureCheck(
   });
   await trust.attestationVerification.record(attestation.id, result);
   return result.good ? { good: true, trust } : { good: false, failure: `${result.failureReason}` };
+}
+
+/** An attestation with the bytes it signs and its signature, as its writer holds them. */
+export interface AttestationInHand {
+  readonly attestation: CheckedAttestation;
+  readonly signedBytes: Uint8Array;
+  readonly signature: string;
+}
+
+/** ssh-keygen processes verifying at once. */
+const VERIFYING_AT_ONCE = 8;
+
+/** Verifies attestations a writer holds in hand, a few at once, and caches the good ones, so a read
+ * of them later verifies nothing again and reads no signature back from git. */
+export async function verifyInHand(opened: SignatureChecker, held: readonly AttestationInHand[]): Promise<void> {
+  const pending: { readonly item: AttestationInHand; readonly trust: TrustAt }[] = [];
+  for (const item of held) {
+    const trust = opened.history.revoked.has(item.attestation.record.principal)
+      ? null
+      : await opened.history.at(item.attestation.record.trust);
+    if (trust !== null && !trust.attestationVerification.has(item.attestation.id)) {
+      pending.push({ item, trust });
+    }
+  }
+  const results: (readonly [AttestationInHand["attestation"]["id"], VerifyResult, TrustAt])[] = [];
+  let next = 0;
+  const verifier = async (): Promise<void> => {
+    for (let at = next++; at < pending.length; at = next++) {
+      const { item, trust } = pending[at]!;
+      const result = await verifyAttestation({
+        attestation: item.attestation,
+        signedBytes: item.signedBytes,
+        signature: item.signature,
+        allowedSignersPath: trust.allowedSignersPath,
+      });
+      results.push([item.attestation.id, result, trust]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(VERIFYING_AT_ONCE, pending.length) }, verifier));
+  for (const trust of new Set(results.map(([, , trust]) => trust))) {
+    await trust.attestationVerification.recordAll(
+      results.filter(([, , of]) => of === trust).map(([id, result]) => [id, result] as const),
+    );
+  }
 }

@@ -3,7 +3,16 @@ import { nearest } from "./near.js";
 import type { Program, Statement } from "./program.js";
 import { DATE, DURATION, NUMBER, plain, type Value } from "./values.js";
 
-const BUILTIN_PREDICATES = new Set(["says", "next-stated", "unordered", "contested", "disputed", "overruled", "is"]);
+export const BUILTIN_PREDICATES: ReadonlySet<string> = new Set([
+  "says",
+  "next-stated",
+  "unordered",
+  "joined",
+  "contested",
+  "disputed",
+  "overruled",
+  "is",
+]);
 
 /** Level one: each statement checked against its vocabularies. Returns the findings and the ids
  * of statements a finding other than a lint leaves out of evaluation. */

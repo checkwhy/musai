@@ -71,6 +71,7 @@ export {
 } from "./keys.js";
 export { mintedRuns } from "./minted-runs.js";
 export { packageRootFrom } from "./paths.js";
+export { placesNamed, recordPlace } from "./places.js";
 export type {
   ChangedPath,
   CommitChanges,

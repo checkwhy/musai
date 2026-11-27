@@ -70,7 +70,8 @@ export function sourceSession(
   let lines = own;
   if (rest.length > 0) {
     const printed = printWorld(compilation.world, rest);
-    documents.push({ file: ELSEWHERE, text: printed.text });
+    // What the world already holds was written before the files named, as written order reads it.
+    documents.unshift({ file: ELSEWHERE, text: printed.text });
     const records = recordLines(printed, places);
     lines = { over: "sources", at: (p) => (p.file === ELSEWHERE ? records.at(p) : own.at(p)) };
   }
@@ -155,7 +156,11 @@ export function staveChecks(
     const rows = items.map(({ f, code }) => rowOf(f, code));
     return { lines: items.map(({ f }, i) => cited(f, rows[i] as FoundRow)), rows };
   };
-  const found = session.findings();
+  // A finding is placed at a line of the files named where one takes part, for the writer of them.
+  const found = session.findings().map((f) => {
+    const named = f.file === ELSEWHERE ? f.rests.find((r) => r.file !== ELSEWHERE) : undefined;
+    return named === undefined ? f : { ...f, file: named.file, line: named.line };
+  });
   const grouped = new Map<string, { f: Cited; code: string }[]>();
   for (const f of found) {
     if (f.group !== undefined) {

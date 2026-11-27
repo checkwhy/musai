@@ -80,6 +80,12 @@ describe("a build's answer as findings", () => {
               says: "moment s1 opens a line of story time of its own",
               restsOn: [],
             },
+            {
+              at: "canon/a.canon:6",
+              code: "unordered",
+              says: "moment s3 has no order against s2, so story order sets them by name",
+              restsOn: [],
+            },
           ],
         },
       },
@@ -107,6 +113,11 @@ describe("a build's answer as findings", () => {
       [8, "unread", null],
       [4, "unordered", null],
     ]);
+  });
+
+  test("lists two moments a text leaves unordered without blocking", () => {
+    const open = findingsOf(data, "canon/a.canon").filter((each) => each.line === 6);
+    expect(open).toEqual([expect.objectContaining({ reason: "unordered", blocks: false })]);
   });
 
   test("lists a broken law without blocking, with the lines it rests on, and only where it cites the file", () => {

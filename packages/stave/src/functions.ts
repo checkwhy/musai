@@ -63,6 +63,34 @@ export function writtenBeforeFunction(ev: Evaluator): Fn {
   };
 }
 
+/** Whether b is the thing of a's kinds first stated about last before a is. */
+export function writtenJustBeforeFunction(ev: Evaluator): Fn {
+  let previous: Map<string, string> | undefined;
+  return ([a, b]) => {
+    if (previous === undefined) {
+      previous = new Map();
+      const last = new Map<string, string>();
+      const seen = new Set<string>();
+      for (const s of ev.program.statements) {
+        const subject = s.args[0];
+        if (s.derived || typeof subject !== "string" || seen.has(subject)) {
+          continue;
+        }
+        seen.add(subject);
+        const kinds = [...(ev.program.isa.get(subject) ?? [])].sort().join(",");
+        const before = last.get(kinds);
+        if (before !== undefined) {
+          previous.set(subject, before);
+        }
+        last.set(kinds, subject);
+      }
+    }
+    const [x, y] = [plain(a as Value), plain(b as Value)];
+    const before = previous.get(x);
+    return before === undefined && !ev.program.isa.has(x) ? undefined : String(before === y);
+  };
+}
+
 /** The time from one coordinate's end to another's start over their temporal network, citing
  * while reads are logged the statements on the path that bounds it from above. */
 export function spanFunction(ev: Evaluator): (a: string, b: string) => Interval {

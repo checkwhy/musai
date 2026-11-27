@@ -9,6 +9,7 @@ import {
   ANY_SCOPE,
   type AttestationRecord,
   CURRENT_SCHEMA_VERSIONS,
+  canonicalBytes,
   type IsolationLevel,
   isComputedRun,
   isKernelError,
@@ -46,8 +47,8 @@ import { installedModules } from "./events.js";
 import { countingAttestations } from "./open-workspace.js";
 import { actorOf, signerFor } from "./principal.js";
 import type { OperationDescriptor } from "./registry.js";
-import { writerOf } from "./signature-check.js";
-import { signatureFor } from "./signing.js";
+import { verifyInHand, writerOf } from "./signature-check.js";
+import { signatureFor, signaturesFor } from "./signing.js";
 import { standingDraft } from "./standing.js";
 import type { Workspace } from "./workspace.js";
 import type { MintedRecord, WriteResult } from "./write-result.js";
@@ -344,7 +345,6 @@ export async function realisePlan(
       // A person reviews a held record by an act of their own, never by a plan that restates it.
       if (
         "record" in intent.subject &&
-        intent.purpose === "asserted" &&
         (attestation.record.principalClass === "person" ||
           (await writerHolds(view, subject as RecordId, attestation.record)))
       ) {
@@ -470,11 +470,18 @@ export function admitPlan(
   }
 
   for (const intent of plan.attest) {
-    if (intent.purpose !== "asserted" && "record" in intent.subject) {
+    if (intent.purpose === "made" && "record" in intent.subject) {
       throw new OperationError({
         reason: "invalid-output",
         about: [operation, intent.subject.record],
-        detail: `${operation} asks for a ${intent.purpose} attestation over ${intent.subject.record}, a record its plan does not put: a making is only over what the operation drafts, and a held record is only asserted again`,
+        detail: `${operation} asks for a made attestation over ${intent.subject.record}, a record its plan does not put: a making is only over what the operation drafts, and a held record is only asserted again or disputed`,
+      });
+    }
+    if (intent.purpose === "disputed" && !("record" in intent.subject)) {
+      throw new OperationError({
+        reason: "invalid-output",
+        about: [operation],
+        detail: `${operation} asks to dispute a record its own plan puts: a disputing is only over a record held already`,
       });
     }
   }
@@ -647,16 +654,26 @@ export async function perform(
   const receipts = needs.length > 0 ? await performNeeds(needs, view) : [];
 
   if (realised.minted.length > 0) {
-    const items: PutItem[] = [];
-    for (const item of realised.minted) {
-      if (item.kind !== "attestation") {
-        items.push({ kind: item.kind, value: item.record });
-        continue;
-      }
-      const attestation: Attestation = { id: item.id, record: item.record as AttestationRecord };
-      items.push({ kind: "attestation", value: item.record, signature: await signatureFor(view, attestation, key) });
-    }
+    const attestations: Attestation[] = realised.minted
+      .filter((item) => item.kind === "attestation")
+      .map((item) => ({ id: item.id, record: item.record as AttestationRecord }));
+    const signatures = new Map(
+      (await signaturesFor(view, attestations, key)).map((signature, at) => [attestations[at]!.id, signature]),
+    );
+    const items: PutItem[] = realised.minted.map((item) =>
+      item.kind === "attestation"
+        ? { kind: "attestation", value: item.record, signature: signatures.get(item.id)! }
+        : { kind: item.kind, value: item.record },
+    );
     await view.put(items, hooks);
+    await verifyInHand(
+      view,
+      attestations.map((attestation) => ({
+        attestation,
+        signedBytes: canonicalBytes(attestation.record),
+        signature: signatures.get(attestation.id)!,
+      })),
+    );
   }
 
   return { minted: realised.minted, receipts };

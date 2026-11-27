@@ -1,7 +1,7 @@
 import { typeCheck } from "./check.js";
-import { type Env, Evaluator, type Fn, OPEN, type SlotRead, type Truth } from "./eval.js";
+import { type Env, Evaluator, type Fn, type Limits, OPEN, type SlotRead, type Truth } from "./eval.js";
 import { type Expr, ExprParser, ParseError, type Term } from "./expr.js";
-import { builtins, spanFunction, writtenBeforeFunction } from "./functions.js";
+import { builtins, spanFunction, writtenBeforeFunction, writtenJustBeforeFunction } from "./functions.js";
 import type { Finding } from "./lex.js";
 import { type Cond, type FillDecl, Program, type QueryDecl, type Statement } from "./program.js";
 import { questionFaults, safetyCheck } from "./safety.js";
@@ -80,6 +80,8 @@ export interface Domain {
   readonly implied?: Implied;
   /** Why a pattern does not parse in the domain's dialect, or nothing when it does. */
   readonly pattern?: (source: string) => string | undefined;
+  /** How far the session's evaluation may go; absent, the evaluator's defaults. */
+  readonly limits?: Limits;
 }
 
 /** The vocabulary a document naming none is read against, and where its `uses` belongs. */
@@ -271,11 +273,15 @@ export class Session {
 
   private makeEvaluator(): Evaluator {
     const ev = new Evaluator(this.program);
+    if (this.domain.limits !== undefined) {
+      ev.limits = this.domain.limits;
+    }
     for (const [id, fn] of this.functions()) {
       ev.functions.set(id, fn);
     }
     ev.spanOf = spanFunction(ev);
     ev.functions.set("musai.kernel/written-before", writtenBeforeFunction(ev));
+    ev.functions.set("musai.kernel/written-just-before", writtenJustBeforeFunction(ev));
     ev.drawIndex = (h, seed, size) => this.drawIndex(h as Hole, seed, size);
     return ev;
   }

@@ -51,6 +51,15 @@ const WRITES_TO_ITS_OWN_SCOPE_GATEWAY = gatewaySource(
 
 const THROWS_GATEWAY = gatewaySource("invoke", '      throw new Error("this rule always throws");');
 
+const PASSES_A_LIMIT_GATEWAY = gatewaySource(
+  "invoke",
+  [
+    '      const error = new Error("the evaluation ran past its limit of 10 steps, so it answers nothing");',
+    '      error.name = "LimitExceeded";',
+    "      throw error;",
+  ].join("\n"),
+);
+
 const AWAITS_FOREVER_GATEWAY = gatewaySource(
   "invoke",
   [
@@ -132,6 +141,7 @@ describe("the in-process host: a bundle runs where the kernel's globals are not"
       writeFile(join(scratchDir, "draws-randomness.rule.ts"), DRAWS_RANDOMNESS_GATEWAY),
       writeFile(join(scratchDir, "writes-to-its-own-scope.rule.ts"), WRITES_TO_ITS_OWN_SCOPE_GATEWAY),
       writeFile(join(scratchDir, "throws.rule.ts"), THROWS_GATEWAY),
+      writeFile(join(scratchDir, "passes-a-limit.rule.ts"), PASSES_A_LIMIT_GATEWAY),
       writeFile(join(scratchDir, "awaits-forever.rule.ts"), AWAITS_FOREVER_GATEWAY),
       writeFile(join(scratchDir, "returns-malformed-output.rule.ts"), RETURNS_MALFORMED_OUTPUT_GATEWAY),
       writeFile(join(scratchDir, "loops-forever.rule.ts"), LOOPS_FOREVER_GATEWAY),
@@ -274,6 +284,16 @@ describe("the in-process host: a bundle runs where the kernel's globals are not"
       host.invoke(loaded, requestFor("test/throws", EMPTY_INPUT), ruleEntry("test/throws")),
     ).resolves.toMatchObject({
       response: { ok: false, error: { code: "contribution-threw" } },
+    });
+  });
+
+  test("a declared language's evaluation stopped at a limit comes back as evaluation-limit, with its message", async () => {
+    const host = new InProcessHost();
+    const loaded = await host.load(join(scratchDir, "passes-a-limit.rule.ts"), "invoke");
+    await expect(
+      host.invoke(loaded, requestFor("test/passes-a-limit", EMPTY_INPUT), ruleEntry("test/passes-a-limit")),
+    ).resolves.toMatchObject({
+      response: { ok: false, error: { code: "evaluation-limit", message: expect.stringContaining("10 steps") } },
     });
   });
 

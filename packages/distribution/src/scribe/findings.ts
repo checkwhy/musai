@@ -8,9 +8,11 @@ export const FINDING_REASONS = [
   "law",
   "contradiction",
   "dispute",
+  "disagreed",
   "hole",
   "plot",
   "lint",
+  "may-be-one",
   "check",
 ] as const;
 
@@ -81,6 +83,7 @@ const BY_CHECK: Readonly<Record<string, FindingReason>> = {
   plot: "plot",
   lint: "lint",
   "story order": "unordered",
+  "names that may be one": "may-be-one",
 };
 
 /** Listed beside the findings and counted toward none, as the build itself counts them. */
@@ -121,7 +124,8 @@ export function findingsOf(data: BuildData, file: string): Finding[] {
               line: row.at === null ? 0 : Number(row.at.slice(split + 1)),
               reason,
               check,
-              blocks: reason === "unordered",
+              // A line cut loose loses all said before it; an open order a text may mean.
+              blocks: row.code === "loose",
               says: row.says.split("\n")[0] as string,
               words: null,
               nearest: nearestIn(row.says),
