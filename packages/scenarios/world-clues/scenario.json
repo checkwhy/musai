@@ -1,0 +1,89 @@
+{
+  "steps": [
+    {
+      "id": "canon",
+      "commit": {
+        "repo": "$WORKSPACE",
+        "from": "$SCENARIO/canon",
+        "message": "a week in Corrow"
+      }
+    },
+    {
+      "id": "init",
+      "args": ["init", "$WORKSPACE"]
+    },
+    {
+      "id": "build",
+      "args": ["lab", "module", "build", "$REPO/packages/world-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "build-story",
+      "args": ["lab", "module", "build", "$REPO/packages/story-module", "--source-git-dir", "$REPO/.git"]
+    },
+    {
+      "id": "built",
+      "args": ["musai.world", "build", "--world", "corrow", "--sources", "corrow.canon", "--json"]
+    },
+    {
+      "id": "declared",
+      "args": ["musai.world", "declare", "--world", "corrow", "--sources", "corrow.canon"]
+    },
+    {
+      "id": "overview",
+      "args": ["musai.world", "overview", "--world", "corrow", "--json"]
+    },
+    {
+      "id": "knows-hedda",
+      "args": ["musai.world", "knows", "--world", "corrow", "--knower", "hedda", "--at", "wednesday", "--json"]
+    },
+    {
+      "id": "wall-otto",
+      "args": ["musai.world", "wall", "--world", "corrow", "--knower", "otto", "--at", "thursday", "--json"]
+    },
+    {
+      "id": "mind-nora",
+      "args": ["musai.world", "mind", "--world", "corrow", "--knower", "nora", "--at", "thursday", "--json"]
+    },
+    {
+      "id": "at-wednesday",
+      "args": ["musai.world", "at", "--world", "corrow", "--at", "wednesday", "--subject", "affair", "--json"]
+    },
+    {
+      "id": "turned",
+      "copy": {
+        "from": "$SCENARIO/turned/canon",
+        "to": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "built-turned",
+      "args": ["musai.world", "build", "--world", "corrow", "--sources", "corrow.canon", "--json"]
+    },
+    {
+      "id": "declared-turned",
+      "args": ["musai.world", "declare", "--world", "corrow", "--sources", "corrow.canon"]
+    },
+    {
+      "id": "overview-turned",
+      "args": ["musai.world", "overview", "--world", "corrow", "--json"]
+    },
+    {
+      "id": "mind-nora-turned",
+      "args": ["musai.world", "mind", "--world", "corrow", "--knower", "nora", "--at", "thursday", "--json"]
+    },
+    {
+      "id": "stray",
+      "copy": {
+        "from": "$SCENARIO/stray/canon",
+        "to": "$WORKSPACE"
+      }
+    },
+    {
+      "id": "built-stray",
+      "args": ["musai.world", "build", "--world", "corrow", "--sources", "corrow.canon", "--json"]
+    }
+  ],
+  "replay": [],
+  "holds": [],
+  "unrecorded": []
+}

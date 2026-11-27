@@ -171,7 +171,8 @@ event landing at fair in Quay              # in: where it happens, by the world'
   cass.trade = ferryman                    # what it brings about, caused by it
 
 @dawn
-  secret cargo: cass.trade ; keepers cass, nell
+  secret cargo: cass.trade ; keepers cass, nell ; closes-at 3
+  clue cargo: ivo ; has a wet coat at dawn      # a fragment: evidence, never knowledge
   lie errand: cass.in = Mill ; by nell ; to bram
   want haul: cass wants cass.in = Mill ; by dusk
 @dusk
@@ -187,6 +188,15 @@ rule disguise: whenever ?w with cass and not ?w knows cass.trade ; require cass.
 - A secret covers facts (`s.p`, or `s.p = v` for one value) that only its keepers may know.
   `build` names the first moment it reaches anyone else (`[leak]`); a keeper added at a later
   moment is a reveal the story means.
+- A clue is one fragment of a secret a holder has from its moment on (`clue <secret>:
+  <holder> ; has <fragment>`): a sound, a photo, an hour. It is evidence, not knowledge: it fires
+  no `[leak]`, never makes `k knows s.p` hold, and adds nothing to the holder's `mind`. The secret
+  must be declared in some file, or the line is refused. `build` counts each holder's clues and
+  each secret's (`[clues]`), and with `; closes-at N` on the secret names the first moment a
+  holder holds N (`[closes]`), with the clues and their lines. A keeper's clues stop counting
+  from the moment they keep it. `knows`, `wall` and `overview` list a secret's clue holders apart
+  from its keepers. The same shape serves a mystery's reader and detective (`clue culprit:
+  reader ; has the cold teacup`) and a drill's teams (`clue cause: api ; has 5xx at 02:10`).
 - A lie is told by its tellers to its audience, who believe it from then on. `build` names a lie
   that tells what holds (`[true-lie]`), a teller who does not know the truth (`[unknowing]`), and,
   apart from the findings, each believer who later learns the truth (`[exposed]`).

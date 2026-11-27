@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type OperationContext, runHandler } from "@musai/api-core";
-import { type Checkout, fixedClock, makeCheckout } from "@musai/test-support";
+import { type Checkout, COMMIT_ENV, fixedClock, makeCheckout } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, describe, expect, test } from "vitest";
 import { MUSAI_CORE } from "../src/core.js";
@@ -22,7 +22,7 @@ async function workspace(): Promise<{ dir: string; context: OperationContext }> 
   checkouts.push(made);
   await writeFile(join(made.dir, "proof.sh"), "exit 0\n");
   await execa("git", ["-C", made.dir, "add", "proof.sh"]);
-  await execa("git", ["-C", made.dir, "commit", "-qm", "proof"]);
+  await execa("git", ["-C", made.dir, "commit", "-qm", "proof"], { env: COMMIT_ENV });
   const context: OperationContext = {
     core: MUSAI_CORE,
     workspace: made.dir,

@@ -131,6 +131,38 @@ in workspace(w)
   in(b) = red
 --- expect
 no finding type/unsafe at t.stave:6
+=== case a-variable-bound-inside-a-set-by-a-quantifier-is-the-set-s-own
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind group
+predicate in(x: item) -> group
+predicate tag(x: item) -> text ; many
+query tagged() -> (g: group, n: number)
+  where g is group and n = count { x for x where in(x) = g and some t: tag(x) has t }
+--- document a.stave
+uses t@1
+in workspace(w)
+  red is group
+  in(a) = red
+  tag(a) = sharp
+--- expect
+no finding type/unsafe at t.stave:7
+=== case a-set-binder-typed-with-a-value-type-ranges-over-nothing-and-is-refused
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+predicate tag(x: item) -> text ; many
+query tags(x: item) -> (n: number)
+  where n = count { t for t: text where tag(x) has t }
+--- document a.stave
+uses t@1
+in workspace(w)
+  tag(a) = sharp
+--- expect
+finding type/unsafe at t.stave:5
 === case recursion-through-a-function-that-returns-new-values-is-refused
 --- vocabulary t.stave
 vocabulary t@1

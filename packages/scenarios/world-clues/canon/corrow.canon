@@ -1,0 +1,44 @@
+world corrow uses musai.world@1, musai.story@1
+predicate in moves
+predicate lover changes
+moment monday
+moment tuesday after monday
+moment wednesday after tuesday
+moment thursday after wednesday
+moment friday after thursday
+
+@monday
+  marek.in = Corrow
+  ilse.in = Corrow
+  marek.lover = ilse
+  secret affair: marek.lover ; keepers marek, ilse, petra ; closes-at 3
+  nora learns ilse.in
+  clue affair: aldo ; has a second toothbrush at the boathouse
+  clue affair: bea ; has marek's van outside the chandlery at two
+  clue affair: cyr ; has a receipt for two oyster suppers
+  clue affair: dina ; has ilse humming marek's song
+  clue affair: emil ; has a voicemail cut off mid-name
+  clue affair: hedda ; has a photo of two coats on one hook
+
+@tuesday
+  clue affair: fenna ; has lipstick on a harbour-office mug
+  clue affair: gus ; has a ferry log signed while marek was ashore
+  clue affair: ivar ; has ilse's bicycle at the boathouse
+  clue affair: jola ; has laughter from the boathouse loft
+  clue affair: hedda ; has the boathouse light at two
+  clue affair: nora ; has the wrong scarf on ilse
+
+@wednesday
+  clue affair: kasimir ; has an hour no one accounts for
+  clue affair: lotte ; has a hotel key from Vessby
+  clue affair: mads ; has two cups on the boathouse sill
+  clue affair: otto ; has a ticket stub for the late ferry
+  clue affair: hedda ; has marek's van outside the chandlery at two
+  clue affair: nora ; has ilse leaving by the back stair
+
+@thursday
+  clue affair: pia ; has marek's alibi from his brother
+  clue affair: rosa ; has tar on ilse's good coat
+  clue affair: sten ; has a message read over a shoulder
+  clue affair: tove ; has a dog that greets marek at ilse's gate
+  clue affair: ulla ; has a bracelet in the van

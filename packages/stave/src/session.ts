@@ -757,17 +757,18 @@ export class Session {
     const isAbout = (s: Statement): boolean =>
       lead !== undefined && s.file !== "" && s.args[0] !== undefined && equal(s.args[0], lead);
     const about = read.filter(isAbout);
-    const first =
-      about.find((s) => s.conds.size > 0) ??
-      about[0] ??
-      this.program.statements.find((s) => !s.derived && isAbout(s)) ??
-      read.find((s) => s.conds.size > 0) ??
-      read[0];
+    const own =
+      about.find((s) => s.conds.size > 0) ?? about[0] ?? this.program.statements.find((s) => !s.derived && isAbout(s));
+    const first = own ?? read.find((s) => s.conds.size > 0) ?? read[0];
+    const declared = typeof lead === "string" ? this.program.declaredAt.get(lead) : undefined;
     const at = (s: Statement): Place => ({ file: s.file, line: s.line });
     const rests = [...new Map(read.map((s) => [s.file + ":" + s.line, at(s)])).values()];
     const span = this.spanOf(q, args, row, ctx);
     if (span !== undefined) {
       return { file: span.file, line: span.line, rests };
+    }
+    if (own === undefined && declared !== undefined && declared.file !== "") {
+      return { file: declared.file, line: declared.line, rests };
     }
     return { ...(first === undefined ? this.place([...args, ...row]) : at(first)), rests };
   }

@@ -126,3 +126,144 @@ describe("events, secrets, lies, rules, wants and relations as subjects of the w
     expect(text).toContain("no fact is named smugling");
   });
 });
+
+const QUAYSIDE = `world quayside
+predicate in moves
+predicate lover changes
+moment monday
+moment tuesday after monday
+moment wednesday after tuesday
+moment thursday after wednesday
+@monday
+  marek.in = Corrow
+  ilse.in = Corrow
+  marek.lover = ilse
+  secret affair: marek.lover ; keepers marek, ilse ; closes-at 3
+  clue affair: otto ; has a ticket stub for the late ferry
+  clue affair: hedda ; has a photo of two coats on one hook
+  nora learns ilse.in
+@tuesday
+  clue affair: hedda ; has the boathouse light at two
+  clue affair: nora ; has the wrong scarf on ilse
+@wednesday
+  clue affair: hedda ; has marek's van outside the chandlery
+  clue affair: nora ; has an hour no one accounts for
+@thursday
+  affair.keeper = nora
+  clue affair: nora ; has two cups on the boathouse sill
+`;
+
+const quay = (reader: string, args: Record<string, unknown> = {}, canon = QUAYSIDE) =>
+  readWorld("quayside", reader, { sources: ["canon"], ...args }, { "canon/quayside.canon": canon });
+
+describe("clues: fragments of a secret its holders hold without knowing it", () => {
+  test("names a holder whose clues reach the secret's count, at the clue that closes it, with each line", async () => {
+    const { text, data } = await quay("build");
+    expect(text).toContain("0 line(s) unread");
+    expect(text).toContain(
+      "canon/quayside.canon:20: [closes] hedda holds 3 clue(s) of secret affair at wednesday, as many as close it: " +
+        "a photo of two coats on one hook, marek's van outside the chandlery, the boathouse light at two",
+    );
+    const story = (
+      data as { findings: Record<string, { data: { rows: { code: string; restsOn: string[] }[] } }> }
+    ).findings.story?.data.rows.find((row) => row.code === "closes");
+    expect(story?.restsOn).toEqual(["canon/quayside.canon:12", "canon/quayside.canon:14", "canon/quayside.canon:17"]);
+  });
+
+  test("names no holder below the count", async () => {
+    const { text } = await quay("build");
+    expect(text).not.toContain("[closes] otto");
+  });
+
+  test("stops counting the clues of a holder once they keep the secret", async () => {
+    const { text } = await quay("build");
+    expect(text).not.toContain("[closes] nora");
+    expect(text).toContain("[clues] hedda holds 3 clue(s) of secret affair at the story's end");
+    expect(text).not.toContain("[clues] nora");
+    expect(text).toContain("[clues] secret affair: 4 clue(s) held across 2 holder(s) at the story's end");
+  });
+
+  test("refuses a clue on a secret no file declares, by its name", async () => {
+    const { text } = await quay("build", {}, QUAYSIDE + "  clue feud: otto ; has a torn letter\n");
+    expect(text).toContain("no secret is named feud");
+    expect(text).toContain("1 line(s) unread");
+  });
+
+  test("is no knowledge: it leaks nothing, knows nothing, and leaves the holder's mind as it was", async () => {
+    const { text } = await quay("build");
+    expect(text).not.toContain("[leak]");
+    const asked = await quay("ask", { question: "hedda knows marek.lover at story-time: wednesday" });
+    expect(asked.text).toContain("fails");
+    const without = QUAYSIDE.split("\n")
+      .filter((line) => !line.includes("clue affair: nora"))
+      .join("\n");
+    const mind = await quay("mind", { knower: "nora", at: "wednesday" });
+    expect(mind.text).toBe((await quay("mind", { knower: "nora", at: "wednesday" }, without)).text);
+  });
+
+  test("reads as its secret's own fact, at a moment and through the timeline", async () => {
+    const at = await quay("at", { at: "tuesday", subject: "affair" });
+    expect(at.text).toContain("hedda: the boathouse light at two");
+    const timeline = await quay("timeline", { subject: "affair" });
+    expect(timeline.text).toContain("affair clue = nora: the wrong scarf on ilse (canon/quayside.canon:18)");
+  });
+
+  test("lists clue holders beside keepers, apart from them, wherever a reader lists who knows what", async () => {
+    const line =
+      "secret affair: keepers ilse, marek; clue holders, holding evidence and not knowledge: " +
+      "hedda (a photo of two coats on one hook, marek's van outside the chandlery, the boathouse light at two); " +
+      "nora (an hour no one accounts for, the wrong scarf on ilse); otto (a ticket stub for the late ferry); " +
+      "3 clue(s) close it";
+    expect((await quay("knows", { knower: "hedda", at: "wednesday" })).text).toContain(line);
+    expect((await quay("wall", { knower: "otto", at: "wednesday" })).text).toContain(line);
+    const overview = await quay("overview");
+    expect(overview.text).toContain("secret affair: keepers ilse, marek, nora; clue holders");
+    expect(overview.text).toContain("hedda (");
+    expect(overview.text).not.toContain("nora (");
+  });
+
+  test("serves a fair-play mystery: the reader and the detective each count the clues they hold", async () => {
+    const mystery = `world fairplay
+predicate did changes
+moment one
+moment two after one
+@one
+  vane.did = the poisoning
+  secret culprit: vane.did ; keepers vane ; closes-at 2
+  clue culprit: reader ; has the cold teacup
+  clue culprit: inspector ; has the cold teacup
+@two
+  clue culprit: inspector ; has the missing glove
+`;
+    const { text } = await readWorld("fairplay", "build", { sources: ["canon"] }, { "canon/fairplay.canon": mystery });
+    expect(text).toContain("[closes] inspector holds 2 clue(s) of secret culprit at two");
+    expect(text).toContain("[clues] reader holds 1 clue(s) of secret culprit at the story's end");
+  });
+
+  test("serves an incident drill: each team holds part of the cause, and none holds it whole", async () => {
+    const drill = `world outage
+predicate disk changes
+moment page
+moment triage after page
+@page
+  db.disk = full
+  secret cause: db.disk ; keepers storage ; closes-at 3
+  clue cause: api ; has 5xx at 02:10
+  clue cause: web ; has slow checkout
+@triage
+  clue cause: api ; has write timeouts
+`;
+    const { text } = await readWorld("outage", "build", { sources: ["canon"] }, { "canon/outage.canon": drill });
+    expect(text).not.toContain("[closes]");
+    expect(text).toContain("[clues] secret cause: 3 clue(s) held across 2 holder(s) at the story's end");
+  });
+});
+
+describe("a world line", () => {
+  test("lands the facts of a file whose world line names the vocabularies it is read against", async () => {
+    const canon =
+      "world reed uses musai.world@1, musai.story@1\npredicate in moves\nmoment dawn\n@dawn\n  cass.in = Mill\n";
+    const { text } = await readWorld("reed", "at", { sources: ["canon"], at: "dawn" }, { "canon/reed.canon": canon });
+    expect(text).toContain("cass in Mill");
+  });
+});

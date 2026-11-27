@@ -11,7 +11,7 @@ export interface HostileCase {
 }
 
 /** Tight enough that a case ends in milliseconds, so a run tries thousands. */
-export const HOSTILE_LIMITS: Limits = { steps: 200_000, facts: 20_000, valueLength: 10_000 };
+export const HOSTILE_LIMITS: Limits = { steps: 200_000, stepsPerStatement: 0, facts: 20_000, valueLength: 10_000 };
 
 const SHAPES = ["product", "rows", "doubling", "chain", "reach"] as const;
 

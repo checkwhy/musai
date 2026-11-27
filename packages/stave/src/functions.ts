@@ -45,38 +45,40 @@ export function builtins(): Map<string, Fn> {
   return fns;
 }
 
-/** Whether a is first stated about before b, in the order the documents were read. */
-export function writtenBeforeFunction(ev: Evaluator): Fn {
-  let first: Map<string, number> | undefined;
-  return ([a, b]) => {
-    if (first === undefined) {
-      first = new Map();
-      for (const [i, s] of ev.program.statements.entries()) {
-        const subject = s.args[0];
-        if (!s.derived && typeof subject === "string" && !first.has(subject)) {
-          first.set(subject, i);
-        }
-      }
+/** Each thing's place in the order the documents were read: declared or first stated about. */
+function writtenOrder(ev: Evaluator): Map<string, number> {
+  const place = new Map<string, number>();
+  for (const [k, { read }] of ev.program.declaredAt) {
+    place.set(k, 2 * read);
+  }
+  for (const [i, s] of ev.program.statements.entries()) {
+    const subject = s.args[0];
+    if (!s.derived && typeof subject === "string" && !place.has(subject)) {
+      place.set(subject, 2 * i + 1);
     }
-    const [x, y] = [first.get(plain(a as Value)), first.get(plain(b as Value))];
+  }
+  return place;
+}
+
+/** Whether a is declared or first stated about before b, in the order the documents were read. */
+export function writtenBeforeFunction(ev: Evaluator): Fn {
+  let place: Map<string, number> | undefined;
+  return ([a, b]) => {
+    place ??= writtenOrder(ev);
+    const [x, y] = [place.get(plain(a as Value)), place.get(plain(b as Value))];
     return x === undefined || y === undefined ? undefined : String(x < y);
   };
 }
 
-/** Whether b is the thing of a's kinds first stated about last before a is. */
+/** Whether b is the thing of a's kinds written last before a is. */
 export function writtenJustBeforeFunction(ev: Evaluator): Fn {
   let previous: Map<string, string> | undefined;
   return ([a, b]) => {
     if (previous === undefined) {
       previous = new Map();
       const last = new Map<string, string>();
-      const seen = new Set<string>();
-      for (const s of ev.program.statements) {
-        const subject = s.args[0];
-        if (s.derived || typeof subject !== "string" || seen.has(subject)) {
-          continue;
-        }
-        seen.add(subject);
+      const order = [...writtenOrder(ev)].sort((p, q) => p[1] - q[1]);
+      for (const [subject] of order) {
         const kinds = [...(ev.program.isa.get(subject) ?? [])].sort().join(",");
         const before = last.get(kinds);
         if (before !== undefined) {

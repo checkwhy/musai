@@ -411,7 +411,8 @@ folds, readers or operations (`musai map` lists them):
   made 36 to 53, at a quarter of the cost.
 - **Worlds and stories.** Facts at moments, who knows what and when, laws, causes, branches, and a
   story's things over them, built and read through Stave. The shared world model serves fiction and
-  drills unchanged.
+  drills unchanged. A secret's clue is a fragment its holder holds without knowing it: counted, and
+  closing the secret at its threshold, but never knowledge, so a mind and a leak read as without it.
 - **CI, team, software, bugs, tickets.** A change's checks per CI run; names a team claims once;
   the bug and ticket vocabularies for proofs across versions.
 

@@ -297,3 +297,37 @@ colour(box) = blue at step: p2 is holds
 colour(box) = green at step: q2 is holds
 colour(box) = red at step: q2 is fails
 colour(box) = green at step: p2 is fails
+
+=== case a-sum-along-a-partial-order-counts-the-amounts-at-or-before-the-point-on-every-branch
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+predicate cost(x: item) -> number ; sum ; over step
+--- document a.stave
+uses t@1
+in workspace(w)
+  p1 is point
+  p2 is point
+  p3 is point
+  q1 is point
+  r is point
+  after(p2) = p1
+  after(p3) = p2
+  after(q1) = p1
+  at step: p1
+    cost(box) = 5
+  at step: p2
+    cost(box) = 3
+  at step: q1
+    cost(box) = 4
+  at step: r
+    cost(box) = 2
+--- expect
+cost(box) = 8 at step: p3 is holds
+cost(box) = 9 at step: q1 is holds
+cost(box) = 2 at step: r is holds
+cost(box) = 5 at step: p1 is holds

@@ -279,6 +279,24 @@ export function compileWorld(
     problems.push({ path: at.path, line: at.line, words: at.words, problem: text });
   };
   const view = worlds.view(world, null);
+  const secrets = new Set([
+    ...mine.flatMap((each) =>
+      each.declared.flatMap((at) => (at.statement.kind === "secret" ? [at.statement.name] : [])),
+    ),
+    ...view.flatMap((row) => (isFact(row) && row.predicate === "covers" ? [row.subject as string] : [])),
+  ]);
+  for (const at of mine.flatMap((each) => each.declared)) {
+    if (at.statement.kind === "clue" && !secrets.has(at.statement.secret)) {
+      problem(
+        at,
+        "no secret is named " +
+          at.statement.secret +
+          ": a clue is a fragment of a declared secret; declare it with secret " +
+          at.statement.secret +
+          ": <facts> ; keepers <who>",
+      );
+    }
+  }
   const shapes = new Map<string, Declared>();
   for (const at of declared) {
     if (at.statement.kind !== "predicate") {

@@ -1,4 +1,5 @@
 import { appendTo, isFact, type ViewRow } from "./rows.ts";
+import { clueOfValue } from "./story.ts";
 import { isNarration } from "./words.ts";
 import { speakingRows, stillSaid } from "./worlds.ts";
 
@@ -17,6 +18,8 @@ const OWN = new Set([
   "misses",
   "covers",
   "keeper",
+  "closes-at",
+  "clue",
   "lie-of",
   "lie-value",
   "teller",
@@ -236,6 +239,9 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
     for (const row of of(rows, "keeper").filter((each) => covers.some((c) => c.at === each.at))) {
       taken.add(row);
     }
+    for (const row of covers.length === 0 ? [] : [...of(rows, "closes-at"), ...of(rows, "clue")]) {
+      taken.add(row);
+    }
     if (lie !== undefined) {
       for (const row of [lie, ...of(rows, "lie-value"), ...of(rows, "teller")]) {
         taken.add(row);
@@ -317,7 +323,7 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
       }
     }
   }
-  const dated = new Set(["covers", "lie-of", "wanted-by"]);
+  const dated = new Set(["covers", "clue", "lie-of", "wanted-by"]);
   const thingsAt = new Map<string, [string, ViewRow[]][]>();
   for (const [name, rows] of things) {
     if (name.includes("+")) {
@@ -352,10 +358,20 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
           .filter((row) => row.at === moment)
           .map((row) => row.value as string);
         const listed = keepers.length === 0 ? "" : " ; keepers " + keepers.join(", ");
+        const closes = of(rows, "closes-at").find((row) => row.at === moment);
         block.push([
-          "  secret " + name + ": " + covers.map((row) => ref(row.value as string)).join(", ") + listed,
+          "  secret " +
+            name +
+            ": " +
+            covers.map((row) => ref(row.value as string)).join(", ") +
+            listed +
+            (closes === undefined ? "" : " ; closes-at " + closes.value),
           (covers[0] as ViewRow).record,
         ]);
+      }
+      for (const row of of(rows, "clue").filter((each) => each.at === moment && taken.has(each))) {
+        const { holder, fragment } = clueOfValue(row.value as string);
+        block.push(["  clue " + name + ": " + holder + " ; has " + quoted(fragment), row.record]);
       }
       const lie = of(rows, "lie-of").find((row) => row.at === moment);
       if (lie !== undefined) {

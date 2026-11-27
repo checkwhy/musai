@@ -409,12 +409,12 @@ export function contributions(name: string): readonly unknown[] {
     ),
     reader(
       id.wall,
-      MIND_INPUT,
+      sourced(MIND_INPUT),
       "what is sealed from a character at a moment: what the world and other minds hold that they do not, to probe them with",
     ),
     reader(
       id.said,
-      SAID_INPUT,
+      sourced(SAID_INPUT),
       "each claim a character's words make, against their own mind: believed, a lie, invented, or a leak of what they cannot know",
     ),
     reader(

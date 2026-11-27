@@ -297,6 +297,8 @@ export class Program {
   readonly examples: ExampleDecl[] = [];
   readonly statements: Statement[] = [];
   readonly isa = new Map<string, Set<string>>();
+  /** Where each thing was first declared, and how many statements were read by then. */
+  readonly declaredAt = new Map<string, { file: string; line: number; read: number }>();
   readonly sames = new Map<string, string>();
   readonly samePredicates = new Map<string, string>();
   readonly ranks: string[] = [];
@@ -1460,7 +1462,7 @@ export class Program {
       if (!p.done) {
         return false;
       }
-      this.declareThing(thing, isa[2] as string);
+      this.declareThing(thing, isa[2] as string, file, line);
       return true;
     }
     const p = this.parser(head);
@@ -1624,11 +1626,14 @@ export class Program {
     return { t: "ref", s, p: term.p };
   }
 
-  declareThing(thing: Value, kind: string): void {
+  declareThing(thing: Value, kind: string, file: string, line: number): void {
     const k = typeof thing === "string" ? thing : "\u0000" + JSON.stringify(thing);
     const set = this.isa.get(k) ?? new Set();
     set.add(kind);
     this.isa.set(k, set);
+    if (!this.declaredAt.has(k)) {
+      this.declaredAt.set(k, { file, line, read: this.statements.length });
+    }
   }
 }
 

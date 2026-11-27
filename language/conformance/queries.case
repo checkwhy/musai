@@ -178,3 +178,41 @@ joined(p1, p2) is holds
 joined(q2, q1) is holds
 joined(p2, q2) is fails
 unordered(p2, q2) is holds
+
+=== case next-stated-pairs-each-point-with-the-next-ones-along-each-branch-of-a-partial-order
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item ; open
+kind point
+  part after: many point
+dimension step: dag of point ; order by after ; persistence inertial
+predicate colour(x: item) -> text ; one ; over step
+finding next(s: item) -> (a: point, b: point)
+  where s is item and next-stated(here, s, colour, a, b)
+  says "{s} is restated from {a} to {b}"
+--- document a.stave
+uses t@1
+in workspace(w)
+  box is item
+  p1 is point
+  left is point
+  right is point
+  p3 is point
+  after(left) = p1
+  after(right) = p1
+  after(p3) = left
+  at step: p1
+    colour(box) = red
+  at step: left
+    colour(box) = blue
+  at step: right
+    colour(box) = green
+  at step: p3
+    colour(box) = grey
+--- expect
+finding next(box, p1, left)
+finding next(box, p1, right)
+finding next(box, left, p3)
+no finding next(box, p1, p3)
+no finding next(box, right, p3)

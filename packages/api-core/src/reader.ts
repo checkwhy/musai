@@ -51,7 +51,7 @@ export function readerDescriptor(
     effect: "read",
     authority: null,
     plans: false,
-    reasons: ["invalid-input", "invalid-output", "no-such-record"],
+    reasons: ["invalid-input", "invalid-output", "no-such-record", "over-budget"],
     documentation,
     cli: contributedCli(installed),
     renderText: (output) => output.text,

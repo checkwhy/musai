@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type OperationContext, openWorkspace, runHandler } from "@musai/api-core";
 import { type ClaimRecord, claimTypesFrom, invarianceConditions, type PerformedRunRecord } from "@musai/records";
 import { MUSAI_DIR, Store } from "@musai/store";
-import { type Checkout, fixedClock, makeCheckout } from "@musai/test-support";
+import { type Checkout, COMMIT_ENV, fixedClock, makeCheckout } from "@musai/test-support";
 import { execa } from "execa";
 import { afterEach, describe, expect, test } from "vitest";
 import { labelledClaim, measureTreeNow } from "../src/claim.js";
@@ -29,7 +29,7 @@ async function committed(dir: string, files: Readonly<Record<string, string>>): 
     await writeFile(join(dir, path), text);
   }
   await execa("git", ["-C", dir, "add", "-A"]);
-  await execa("git", ["-C", dir, "commit", "-qm", "files"]);
+  await execa("git", ["-C", dir, "commit", "-qm", "files"], { env: COMMIT_ENV });
 }
 
 async function workspace(): Promise<{ readonly dir: string; readonly context: OperationContext }> {

@@ -104,7 +104,8 @@ moment storm    after arrival  gap 2d
 - Knowledge is the part a reread misses most: who learns what, when, and from whom. Declare it
   (`K learns s.p`, `; from T`) wherever the story turns on a secret.
 - What the story turns on is declared as a thing, not as prose in a `many` trait: an `event`
-  (who is there learns it), a `secret` (who may know), a `lie` (who tells it, who believes it), a
+  (who is there learns it), a `secret` (who may know) and its `clue`s (a fragment someone holds
+  without knowing it), a `lie` (who tells it, who believes it), a
   `want` (met, given up or left open), a `rule` the story keeps at every moment. A sentence in a
   trait is checked by nothing; a thing is checked at every build. See language.md.
 

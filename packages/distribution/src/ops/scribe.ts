@@ -254,7 +254,7 @@ function writeBrief(at: Briefing): string {
 
 function secondBrief(at: Briefing, sums: readonly string[]): string {
   return [
-    `Read ${at.source} lines ${at.passage.from}-${at.passage.to} for what feeds a running sum, into ${at.file}, canon of world ${at.world}.`,
+    `The passage below is ${at.source} lines ${at.passage.from}-${at.passage.to}. Answer with the text of ${at.file}, canon of world ${at.world}, and nothing before or after it.`,
     `Write every statement on ${sums.join(", ")} these lines state, each under its moment, and nothing else:`,
     "the moments and predicates are declared already, so write no moment, predicate or law line. Spell",
     "every name as the text spells it, and a moment as the conventions name it.",
@@ -630,7 +630,7 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
   effect: "write",
   authority: null,
   plans: false,
-  reasons: ["invalid-input", "no-such-record"],
+  reasons: ["invalid-input", "no-such-record", "over-budget"],
   documentation:
     "Turns a text into declared canon a passage at a time, the model writing and musai keeping it honest. Each call takes the first passage not yet landed: with no canon file for it, it answers the brief to write one (the passage, the language, what earlier passages declared); with one, it builds it, and either lands it, each statement citing the passage's lines as an unreviewed machine reading (traced, also naming the session and the model that wrote it), or answers its findings, each with a file, a line, a reason from a closed set and what it rests on, for the scribe to fix and call again. Only how a line is written blocks a landing (an unread line, a moment cut loose from story order); a law broken or a contradiction is the text's and lands, listed as noticed. A passage that fails its tries stops the loop, and nothing after it lands. With a command, scribe drives it unattended until done or stuck. Statements a model scribed read as unreviewed until a person accepts their passage. A cheap model writes the whole text well; where the text has totals, --second has a stronger, different model reread each landed passage blind for the lines feeding a running sum: each total counts the lines both wrote alike and those they dispute, neither model winning by rank, and each disagreement is listed as a finding.",
   paths: ["source", "into", "conventions"],
@@ -894,6 +894,9 @@ async function secondReading(
   try {
     await writeFile(path, fencedCanon(reply));
     built = (await answerReader(opened, builder.moduleName, builder.build, asked)).data as SecondBuild;
+    if (built.problems.length > 0) {
+      return unusedReading(briefing.file, second.model, built.problems);
+    }
     await planAndApply(
       await openWorkspace(landing),
       landing,
@@ -933,6 +936,31 @@ async function secondReading(
         ),
       ),
       ...theirs.map((words) => finding("only " + second.model + " wrote this; it did not land", words.trim())),
+    ],
+  };
+}
+
+/** A second reading with a line that is not canon is no witness: a reply that talks, or calls a
+ * tool it has not got, would dispute every line it failed to write. */
+function unusedReading(
+  file: string,
+  model: string,
+  problems: SecondBuild["problems"],
+): { readonly read: Second; readonly findings: readonly Finding[] } {
+  return {
+    read: { model, alike: 0, firstOnly: 0, secondOnly: problems.length },
+    findings: [
+      {
+        file,
+        line: 0,
+        reason: "unread",
+        check: "second writing",
+        blocks: false,
+        says: `${model}'s reading was not used: ${problems.length} line(s) of it are not canon, so the passage stands on one reading`,
+        words: (problems[0] as { readonly words: string }).words.trim(),
+        nearest: null,
+        restsOn: [],
+      },
     ],
   };
 }

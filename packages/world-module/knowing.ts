@@ -15,6 +15,7 @@ import {
   type Origin,
   type Standing,
   sameValues,
+  secretLine,
   type Telling,
   toldStanding,
   vantageOf,
@@ -55,7 +56,12 @@ export function answerKnows(call: ReaderCall<KnowsInput>, worlds: Worlds): unkno
       data: { world, knower, at: vantage.at, told: vantage.told, beliefs, later: [] },
     };
   }
-  knownKnower(minds, world, knower);
+  const secrets = minds
+    .secrets(vantage.at)
+    .filter((secret) => secret.keepers.includes(knower) || secret.holders.some((each) => each.holder === knower));
+  if (!minds.clueHolders().includes(knower)) {
+    knownKnower(minds, world, knower);
+  }
   const slots = minds.slotsOf(knower).map(splitSlot);
   const beliefs = slots.flatMap(([subject, predicate]) => minds.belief(knower, subject, predicate, vantage.at) ?? []);
   const later = slots
@@ -78,18 +84,22 @@ export function answerKnows(call: ReaderCall<KnowsInput>, worlds: Worlds): unkno
     head,
     ...beliefs.map((belief) => beliefLine(belief, width)),
     ...later.map((slot) => "not yet: " + slot.subject + " " + slot.predicate + ", " + learnsText(slot.learns)),
+    ...(secrets.length === 0 ? [] : ["Secrets " + knower + " keeps or holds clues of:", ...secrets.map(secretLine)]),
   ];
   return {
     kind: "answer",
     text: text.join("\n"),
-    data: { world, knower, at: vantage.at, told: vantage.told, beliefs, later },
+    data: { world, knower, at: vantage.at, told: vantage.told, beliefs, later, secrets },
   };
 }
+
+const SECRET_OWN = ["covers", "keeper", "clue", "closes-at"];
 
 /** A character asked at a moment: their vantage, refused where they never learn anything. */
 function askedOf(
   call: ReaderCall<MindInput>,
   worlds: Worlds,
+  clues = false,
 ): { readonly rows: readonly ViewRow[]; readonly minds: Minds; readonly at: string } {
   const { world, knower } = call.arguments;
   if (knower === READER) {
@@ -98,7 +108,9 @@ function askedOf(
   const rows = worlds.view(world, null);
   const minds = new Minds(rows);
   const vantage = vantageOf(minds, rows, world, call.arguments);
-  knownKnower(minds, world, knower);
+  if (!(clues && minds.clueHolders().includes(knower))) {
+    knownKnower(minds, world, knower);
+  }
   return { rows, minds, at: vantage.at };
 }
 
@@ -205,13 +217,18 @@ export function answerMind(call: ReaderCall<MindInput>, worlds: Worlds): unknown
 
 export function answerWall(call: ReaderCall<MindInput>, worlds: Worlds): unknown {
   const { world, knower } = call.arguments;
-  const { rows, minds, at } = askedOf(call, worlds);
+  const { rows, minds, at } = askedOf(call, worlds, true);
+  const secrets = minds.secrets(at);
+  // A secret's own facts are its keepers and clues, listed under it rather than as slots to probe.
+  const own = new Set(secrets.flatMap(({ secret }) => SECRET_OWN.map((predicate) => slotKey(secret, predicate))));
   const slots = [
     ...new Set([
       ...rows.filter(isFact).map((row) => slotKey(row.subject as string, row.predicate as string)),
       ...minds.tracked(),
     ]),
-  ].sort();
+  ]
+    .filter((slot) => !own.has(slot))
+    .sort();
   const probes = slots.flatMap((slot) => {
     const [subject, predicate] = splitSlot(slot);
     const belief = minds.belief(knower, subject, predicate, at);
@@ -266,7 +283,15 @@ export function answerWall(call: ReaderCall<MindInput>, worlds: Worlds): unknown
       probe.later.map((item) => "; at " + item.at + " holds " + listed(item.values)).join("") +
       probe.others.map((item) => "; " + item.knower + " believes " + listed(item.values)).join(""),
   );
-  return { kind: "answer", text: [head, ...lines].join("\n"), data: { world, knower, at, probes } };
+  return {
+    kind: "answer",
+    text: [
+      head,
+      ...lines,
+      ...(secrets.length === 0 ? [] : ["Secrets at " + at + ":", ...secrets.map(secretLine)]),
+    ].join("\n"),
+    data: { world, knower, at, probes, secrets },
+  };
 }
 
 const HEARINGS: readonly (Hearing | "unplaced")[] = ["believed", "lie", "invented", "leak", "unplaced"];

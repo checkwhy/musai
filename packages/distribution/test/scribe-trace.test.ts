@@ -117,3 +117,7 @@ describe("a scribe's attestations name its session and model only where the call
     expect(landed.every((each) => each.session?.model === "scribe-model-1")).toBe(true);
   }, 240_000);
 });
+
+test("declares over-budget, since a build of a long world can run past its host's limits", () => {
+  expect(scribeRun.reasons).toContain("over-budget");
+});

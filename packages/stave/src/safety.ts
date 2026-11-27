@@ -1,5 +1,5 @@
 import { BUILTIN_PREDICATES } from "./check.js";
-import type { Expr, Term } from "./expr.js";
+import type { Binder, Expr, Term } from "./expr.js";
 import type { Finding } from "./lex.js";
 import type { Program } from "./program.js";
 
@@ -22,6 +22,28 @@ export function safetyCheck(program: Program): Finding[] {
       for (const v of loose) {
         out.push(at(d.file, d.line, "type/unsafe", v + " of a derive in " + c.name + " is bound by no positive test"));
       }
+    }
+  }
+  const bodies = [
+    ...[...program.queries.values()].map((q) => ({ body: q.where, file: q.file, line: q.line })),
+    ...[...program.derives.values()].flat(),
+    ...[...program.contexts.values()].flatMap((c) => c.derives),
+  ];
+  for (const { body, file, line } of bodies) {
+    for (const b of kindless(body, program)) {
+      out.push(
+        at(
+          file,
+          line,
+          "type/unsafe",
+          b.v +
+            " ranges over " +
+            b.type +
+            ", which is no kind: bind it by a positive test, as `for " +
+            b.v +
+            " where …`",
+        ),
+      );
     }
   }
   const graph = new Map<string, Set<string>>();
@@ -93,6 +115,24 @@ function callsSelf(body: Expr, name: string, reaches: (a: string, b: string) => 
     }
   });
   return found;
+}
+
+/** The binders typed with a name that is no kind, which range over nothing. */
+function kindless(body: Expr, program: Program): Binder[] {
+  const out: Binder[] = [];
+  const check = (binders: readonly Binder[]): void => {
+    out.push(...binders.filter((b) => b.type !== undefined && !program.kinds.has(b.type)));
+  };
+  walk(
+    body,
+    (t) => {
+      if (t.k === "setterm") {
+        check(t.binders);
+      }
+    },
+    check,
+  );
+  return out;
 }
 
 function at(file: string, line: number, code: string, text: string): Finding {
@@ -228,24 +268,32 @@ function reads(t: Term, program: Program): boolean {
 function varsOf(t: Term): Set<string> {
   const out = new Set<string>();
   const inner = new Set<string>();
-  walkTerm(t, (u) => {
-    if (u.k === "var") {
-      out.add(u.name);
-    } else if (u.k === "setterm") {
-      for (const b of u.binders) {
+  walkTerm(
+    t,
+    (u) => {
+      if (u.k === "var") {
+        out.add(u.name);
+      } else if (u.k === "setterm") {
+        for (const b of u.binders) {
+          inner.add(b.v);
+        }
+      }
+    },
+    (binders) => {
+      for (const b of binders) {
         inner.add(b.v);
       }
-    }
-  });
+    },
+  );
   return new Set([...out].filter((v) => !inner.has(v)));
 }
 
-function walk(e: Expr, f: (t: Term) => void): void {
+function walk(e: Expr, f: (t: Term) => void, bind?: (binders: readonly Binder[]) => void): void {
   switch (e.k) {
     case "and":
     case "or":
-      walk(e.a, f);
-      walk(e.b, f);
+      walk(e.a, f, bind);
+      walk(e.b, f, bind);
       return;
     case "not":
     case "in":
@@ -253,68 +301,69 @@ function walk(e: Expr, f: (t: Term) => void): void {
     case "stated":
     case "is":
     case "at":
-      walk(e.e, f);
+      walk(e.e, f, bind);
       return;
     case "when":
-      walk(e.c, f);
-      walk(e.t, f);
+      walk(e.c, f, bind);
+      walk(e.t, f, bind);
       return;
     case "quant":
+      bind?.(e.binders);
       if (e.where !== undefined) {
-        walk(e.where, f);
+        walk(e.where, f, bind);
       }
-      walk(e.body, f);
+      walk(e.body, f, bind);
       return;
     case "believes":
     case "knows":
-      walkTerm(e.who, f);
-      walk(e.e, f);
+      walkTerm(e.who, f, bind);
+      walk(e.e, f, bind);
       return;
     case "iskind":
-      walkTerm(e.t, f);
+      walkTerm(e.t, f, bind);
       return;
     case "cmp":
     case "has":
-      walkTerm(e.a, f);
-      walkTerm(e.b, f);
+      walkTerm(e.a, f, bind);
+      walkTerm(e.b, f, bind);
       return;
     case "test":
-      walkTerm(e.t, f);
+      walkTerm(e.t, f, bind);
       return;
     case "const":
       return;
   }
 }
 
-function walkTerm(t: Term, f: (t: Term) => void): void {
+function walkTerm(t: Term, f: (t: Term) => void, bind?: (binders: readonly Binder[]) => void): void {
   f(t);
   switch (t.k) {
     case "path":
-      walkTerm(t.t, f);
+      walkTerm(t.t, f, bind);
       return;
     case "call":
       t.args.forEach((a) => {
-        walkTerm(a, f);
+        walkTerm(a, f, bind);
       });
       return;
     case "agg":
-      walkTerm(t.set, f);
+      walkTerm(t.set, f, bind);
       return;
     case "setterm":
-      walkTerm(t.t, f);
+      walkTerm(t.t, f, bind);
       if (t.where !== undefined) {
-        walk(t.where, f);
+        walk(t.where, f, bind);
       }
       return;
     case "list":
     case "tuple":
       t.items.forEach((a) => {
-        walkTerm(a, f);
+        walkTerm(a, f, bind);
       });
       return;
     case "join":
       t.members.forEach((a) => {
-        walkTerm(a, f);
+        walkTerm(a, f, bind);
       });
       return;
     default:

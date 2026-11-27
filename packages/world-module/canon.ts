@@ -55,6 +55,14 @@ export type Statement =
       readonly at: string;
       readonly covers: readonly string[];
       readonly keepers: readonly string[];
+      readonly closesAt?: string;
+    }
+  | {
+      readonly kind: "clue";
+      readonly secret: string;
+      readonly at: string;
+      readonly holder: string;
+      readonly fragment: string;
     }
   | {
       readonly kind: "lie";
@@ -609,7 +617,8 @@ function eventLine(event: Statement & { readonly kind: "event" }, words: string)
   );
 }
 
-/** `secret <name>: <facts> ; keepers <who>`: facts only the keepers may know, from this moment. */
+/** `secret <name>: <facts> ; keepers <who> [; closes-at <n>]`: facts only the keepers may know,
+ * from this moment. */
 function secretOf(rest: string, at: string): Statement {
   const colon = rest.indexOf(":");
   if (colon < 0) {
@@ -617,9 +626,14 @@ function secretOf(rest: string, at: string): Statement {
   }
   const [head, ...more] = parts(rest.slice(colon + 1));
   const covers = listOf(head ?? "").map((item) => keyOf(item, "may"));
-  const keepers = attributesOf(more, ["keepers"]).get("keepers");
+  const attributes = attributesOf(more, ["keepers", "closes-at"]);
+  const keepers = attributes.get("keepers");
   if (covers.length === 0 || keepers === undefined) {
     throw new LineProblem("a secret names the facts it hides and ; keepers, who may know them");
+  }
+  const closesAt = attributes.get("closes-at");
+  if (closesAt !== undefined && !/^[1-9][0-9]*$/.test(closesAt)) {
+    throw new LineProblem("; closes-at is how many clues close the secret: a whole number, 1 or more");
   }
   return {
     kind: "secret",
@@ -627,6 +641,25 @@ function secretOf(rest: string, at: string): Statement {
     at,
     covers,
     keepers: listOf(keepers).map(unquoted),
+    ...(closesAt === undefined ? {} : { closesAt }),
+  };
+}
+
+/** `clue <secret>: <holder> ; has <fragment>`: a fragment of a secret held from this moment, which
+ * is evidence of it and never knowledge of it. */
+function clueOf(rest: string, at: string): Statement {
+  const colon = rest.indexOf(":");
+  const [head, ...more] = parts(colon < 0 ? "" : rest.slice(colon + 1));
+  const fragment = attributesOf(more, ["has"]).get("has");
+  if (colon < 0 || fragment === undefined || fragment === "") {
+    throw new LineProblem("a clue reads: clue <secret>: <holder> ; has <fragment>");
+  }
+  return {
+    kind: "clue",
+    secret: nameOf(rest.slice(0, colon).trim(), "a clue's secret"),
+    at,
+    holder: nameOf((head ?? "").trim(), "a clue's holder"),
+    fragment,
   };
 }
 
@@ -775,6 +808,7 @@ const BLOCK_ENDS = [
   "event",
   "rule",
   "secret",
+  "clue",
   "lie",
   "want",
 ];
@@ -843,7 +877,8 @@ export function compileSource(path: string, text: string): Compiled {
         continue;
       }
       if (first === "world") {
-        const named = nameOf(rest, "world");
+        // The vocabularies a world line names after `uses` are Stave's to read.
+        const named = nameOf(rest.split(/\s+uses\s+/)[0]?.trim(), "world");
         if (world !== null && world !== named) {
           throw new LineProblem("this file already names world " + world);
         }
@@ -864,10 +899,12 @@ export function compileSource(path: string, text: string): Compiled {
         add(opened);
       } else if (first === "rule") {
         add(ruleOf(rest));
-      } else if (["secret", "lie", "want"].includes(first) && at === null) {
+      } else if (["secret", "clue", "lie", "want"].includes(first) && at === null) {
         throw new LineProblem("a " + first + " starts at a moment: put @<moment> on a line above it");
       } else if (first === "secret") {
         add(secretOf(rest, at as string));
+      } else if (first === "clue") {
+        add(clueOf(rest, at as string));
       } else if (first === "lie") {
         add(lieOf(rest, at as string));
       } else if (first === "want") {

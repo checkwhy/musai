@@ -14,6 +14,7 @@ import {
   type ViewRow,
 } from "./rows.ts";
 import { type Hole, heldOf, readHolding } from "./stave.ts";
+import { clueOfValue } from "./story.ts";
 import { entryOf, kindsOf, reliancesOf, slotKey, splitSlot } from "./vocabulary.ts";
 import { clipped, holdsValue, matches, sameValue, spelled, valueList, type Width, withBelow } from "./words.ts";
 import {
@@ -166,6 +167,45 @@ export class Minds {
 
   knowers(): string[] {
     return [...new Set(this.learnings.map((row) => row.knower as string))].sort();
+  }
+
+  /** Each secret at a moment: who keeps it, and apart from them, who holds which of its clues. */
+  secrets(at: string): Secret[] {
+    const names = [
+      ...new Set(
+        this.now.filter((row) => isFact(row) && row.predicate === "covers").map((row) => row.subject as string),
+      ),
+    ].sort(byText);
+    return names.map((secret) => {
+      const keepers = [...(this.truth(secret, "keeper", at)?.values ?? [])].filter((v): v is string => v !== null);
+      const fragments = new Map<string, string[]>();
+      for (const value of this.truth(secret, "clue", at)?.values ?? []) {
+        const { holder, fragment } = clueOfValue(value as string);
+        if (!keepers.includes(holder)) {
+          appendTo(fragments, holder, fragment);
+        }
+      }
+      const closes = this.truth(secret, "closes-at", at)?.values[0] ?? null;
+      return {
+        secret,
+        keepers: keepers.sort(byText),
+        holders: [...fragments]
+          .map(([holder, held]) => ({ holder, fragments: held.sort(byText) }))
+          .sort((a, b) => byText(a.holder, b.holder)),
+        closesAt: closes === null ? null : Number(closes),
+      };
+    });
+  }
+
+  /** Everyone who holds a clue of some secret at some moment, keepers or not. */
+  clueHolders(): string[] {
+    return [
+      ...new Set(
+        this.now
+          .filter((row) => isFact(row) && row.predicate === "clue")
+          .map((row) => clueOfValue(row.value as string).holder),
+      ),
+    ].sort(byText);
   }
 
   slotsOf(knower: string): string[] {
@@ -699,6 +739,29 @@ export function vantageOf(
     told,
     through: told === null ? null : (position) => comparePosition(position, told) <= 0,
   };
+}
+
+/** A secret at a moment, as the readers listing who knows what show it. */
+export interface Secret {
+  readonly secret: string;
+  readonly keepers: readonly string[];
+  /** Who holds clues of it and is no keeper there: evidence of it, never knowledge. */
+  readonly holders: readonly { readonly holder: string; readonly fragments: readonly string[] }[];
+  readonly closesAt: number | null;
+}
+
+/** A secret's keepers and clue holders, as one line each reader prints. */
+export function secretLine(secret: Secret): string {
+  const holders = secret.holders.map((each) => each.holder + " (" + each.fragments.join(", ") + ")");
+  return (
+    "secret " +
+    secret.secret +
+    ": keepers " +
+    (secret.keepers.length === 0 ? "none" : secret.keepers.join(", ")) +
+    "; clue holders, holding evidence and not knowledge: " +
+    (holders.length === 0 ? "none" : holders.join("; ")) +
+    (secret.closesAt === null ? "" : "; " + secret.closesAt + " clue(s) close it")
+  );
 }
 
 export function knownKnower(minds: Minds, world: string, knower: string): void {

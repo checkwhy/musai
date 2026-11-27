@@ -208,6 +208,14 @@ describe("a second model's blind reading of the lines feeding a sum", () => {
     expect(line).toContain("Tobin purse -4 (sum of 1 statement(s): 0 written twice alike, 1 disputed");
   }, 240_000);
 
+  test("uses no second reading with a line that is not canon, leaving the first standing alone", async () => {
+    const [context, driven] = await scribedTwice('world tale\n@s3\n  Tobin.purse - 5\n<invoke name="Read">\n');
+    expect(driven.landedNow[1]?.second).toEqual({ model: SECOND.model, alike: 0, firstOnly: 0, secondOnly: 1 });
+    const unused = driven.noticed.filter((each) => each.check === "second writing");
+    expect(unused.map((each) => [each.reason, each.words])).toEqual([["unread", '<invoke name="Read">']]);
+    expect((await purseLine(context)).line).toContain("0 written twice alike, 0 disputed");
+  }, 240_000);
+
   test("refuses a second writing that names no model or the first one", async () => {
     const context: OperationContext = {
       core: MUSAI_CORE,

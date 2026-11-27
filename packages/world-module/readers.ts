@@ -13,7 +13,7 @@ import type {
   TimelineInput,
 } from "./inputs.ts";
 import { begins, breakLine, breaksOf, fallsOn, Lawbook, lawsOf, StoryClock, ZERO } from "./laws.ts";
-import { type Belief, holeLine, knownKnower, learnsText, listed, Minds } from "./minds.ts";
+import { type Belief, holeLine, knownKnower, learnsText, listed, Minds, secretLine } from "./minds.ts";
 import { statedEach } from "./plans.ts";
 import {
   CONFLICTS,
@@ -670,6 +670,8 @@ export function answerOverview(call: ReaderCall<OverviewInput>, worlds: Worlds):
   const minds = causes.minds;
   const vocabulary = vocabularyOf([...now.filter((row) => !isFact(row)), ...stillSaid(now.filter(isFact))]);
   const knowers = minds.knowers();
+  const end = moments.at(-1);
+  const secrets = end === undefined ? [] : minds.secrets(end);
   const holes = holesOf(now, world);
   const plot = causes.recorded() ? causes.holes().length : null;
   const laws = lawsOf(now);
@@ -711,6 +713,7 @@ export function answerOverview(call: ReaderCall<OverviewInput>, worlds: Worlds):
     ...(knowers.length > 0
       ? [knowers.length + " character(s) learn things: " + knowers.join(", ") + "; read one with knows --knower"]
       : []),
+    ...(secrets.length > 0 ? ["Secrets at the story's end, " + end + ":", ...secrets.map(secretLine)] : []),
     ...(holes.length > 0 ? [holes.length + " knowledge hole(s): list them with holes"] : []),
     ...(plot === null
       ? []
@@ -758,6 +761,7 @@ export function answerOverview(call: ReaderCall<OverviewInput>, worlds: Worlds):
       contested,
       stale: stale.map((state) => state.name),
       knowers,
+      secrets,
       holes: holes.length,
       ...(plot === null ? {} : { plot }),
       ...(laws.length === 0 ? {} : { laws: laws.length, breaks: broken.length }),

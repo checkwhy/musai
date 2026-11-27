@@ -27,6 +27,13 @@ function functions(): Map<string, Fn> {
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .join("+"),
   );
+  fns.set("musai.world/clue-text", ([k, f]) => plain(k as Value) + ": " + plain(f as Value));
+  fns.set("musai.world/listed", ([texts]) =>
+    items(texts)
+      .map(plain)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .join(", "),
+  );
   fns.set("musai.world/context-of", ([w], ev) => {
     const based = ev.program.statements.some(
       (s) => s.pred === "base" && plain(s.args[0] as Value) === plain(w as Value),
@@ -183,7 +190,7 @@ function home(doc: Source, all: readonly Source[]): Ctx | undefined {
 export const worldDomain: Domain = {
   home,
   functions: functions(),
-  ground: ["musai.world/relation-of"],
+  ground: ["musai.world/relation-of", "musai.world/clue-text"],
   fences: ["canon"],
   implied: { vocabulary: "musai.world", files: /\.(canon|md)$/, header: /^world\s/ },
 };

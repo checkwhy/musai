@@ -12,11 +12,15 @@ const CONTRIBUTIONS = [
     input: {
       file: packs.story.file,
       text: packs.story.text,
-      views: [{ view: "exposed", title: "lies exposed, as the story may mean" }],
+      views: [
+        { view: "exposed", title: "lies exposed, as the story may mean" },
+        { view: "clues", title: "clues held, by secret and holder" },
+        { view: "clue-total", title: "clues held, by secret" },
+      ],
     },
     output: true,
     documentation:
-      "a story's things over a world: who an event finds there, a secret reaching past its keepers, a lie told true or unknowing or later exposed, a want neither met nor given up",
+      "a story's things over a world: who an event finds there, a secret reaching past its keepers or closed by the clues one holder holds, a lie told true or unknowing or later exposed, a want neither met nor given up",
   },
 ];
 

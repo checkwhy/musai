@@ -42,6 +42,8 @@ kind event is thing
 kind secret is thing
   part covers: many statement-ref
   part keeper: many subject ; over story-time
+  part closes-at: one number
+  part clue: many text ; over story-time
 kind lie is thing
   part tells: one statement-ref
   part teller: many subject
@@ -184,6 +186,13 @@ predicate unnoticed(s: subject, p: predicate-name, v: value) ; many
 # `tom+ana` and `ana+tom` are one relation.
 function relation-of(members: many subject) -> relation ; by musai.world/relation-of ; steps 100
 predicate brings-about(e: event, s: subject, p: predicate-name, v: value) ; many
+
+# A fragment of a secret a party holds from a moment on: evidence of it, never knowledge of it.
+predicate holds-clue(s: secret, k: party, f: text) ; many ; over story-time ; persistence inertial
+# A clue as its secret's own fact names it: its holder, then the fragment held.
+function clue-text(k: party, f: text) -> text ; by musai.world/clue-text ; steps 10
+# Texts as one line, sorted and joined by commas.
+function listed(items: many text) -> text ; by musai.world/listed ; steps 1000
 
 # A slot some secret covers: of a `many` predicate, one value of it.
 derive covers-slot(s: secret, k: subject, p: predicate-name, v: value)
@@ -360,13 +369,13 @@ finding relies-otherwise(sc: scene) -> (f: statement-ref, b: value)
 # ---------------------------------------------------------------------------------------------
 # Story time
 
-# A moment no `after` or `within` joins to another starts a line of story time, which a date alone
-# does not join to the rest. One written after another start opens a line of its own, and the
-# moment written just before it is the likeliest it follows.
+# A moment no `after` or `within` joins to another starts a line of story time, which dates order
+# against the rest only where both carry one. One written after another start that nothing orders
+# against the moment written just before it opens a line of its own, and likeliest follows it.
 derive starts-story(m: moment) when m is moment and no n: (after(m) has n or within(m) = n) and n is moment
 finding loose() -> (m: moment, w: moment)
   where m is moment and starts-story(m) and (some o in moment: starts-story(o) and written-before(o, m))
-    and w is moment and written-just-before(m, w)
+    and w is moment and written-just-before(m, w) and not w before m and not m before w
   says "moment {m} opens a line of story time of its own, so nothing stated before it holds there; if it follows moment {w}, write \"moment {m} after {w}\""
   severity warning ; group story-order
 
@@ -630,10 +639,17 @@ form event-with inside event-block
 
 form secret-line inside moment-block
   pattern "secret" {s: name} ":" {covers: list of ref}
-  attributes keepers: list of name
+  attributes keepers: list of name, closes-at: number
   means {s} is secret
   means for each {f} in {covers}: covers({s}) = {f}
   means for each {k} in {keepers}: keeper({s}) = {k} at story-time: {block.at}
+  means closes-at({s}) = {closes-at}
+
+form clue-line inside moment-block
+  pattern "clue" {s: name} ":" {k: name}
+  attributes has: text
+  means holds-clue({s}, {k}, {has}) at story-time: {block.at}
+  means clue({s}) = clue-text({k}, {has}) at story-time: {block.at}
 
 form lie-line inside moment-block
   pattern "lie" {l: name} ":" {f: ref}

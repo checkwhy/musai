@@ -23,6 +23,33 @@ finding leak(s: secret) -> (k: subject, m: moment)
   says "[leak] secret {s} reaches {k} at {m}: they know {covers(s)}; name them a keeper there if the story means it"
   severity error ; group story
 
+# A clue a party holds of a secret at a moment: held from its line on, and counted only while the
+# party is not the secret's keeper, since a keeper holds the whole of it.
+derive clue-held(s: secret, k: party, f: text, m: moment)
+  when holds-clue(s, k, f) at story-time: m and not keeper(s) has k at story-time: m
+derive clue-count(s: secret, k: party, m: moment, n: number)
+  when clue-held(s, k, ?f, m) and n = count {f for f where clue-held(s, k, f, m)}
+derive closes-on(s: secret, k: party, m: moment)
+  when clue-count(s, k, m, ?n) and ?n >= closes-at(s)
+
+# Placed at the clue that closes it, which is stated at the moment the count first reaches it.
+finding closes(s: secret) -> (k: party, m: moment, n: number, c: text)
+  where stated holds-clue(s, k, ?last) at story-time: m and closes-on(s, k, m)
+    and clue-count(s, k, m, n) and c = listed({f for f where clue-held(s, k, f, m)})
+    and no m2 in moment where m2 before m: closes-on(s, k, m2)
+  says "[closes] {k} holds {n} clue(s) of secret {s} at {m}, as many as close it: {c}"
+  severity warning ; group story
+
+view clues(s: secret) -> (k: party, n: number)
+  where story-end(?end) and clue-count(s, k, ?end, n)
+  says "[clues] {k} holds {n} clue(s) of secret {s} at the story's end"
+
+view clue-total(s: secret) -> (n: number, h: number)
+  where story-end(?end) and clue-held(s, ?k, ?f, ?end)
+    and n = count {(k, f) for k, f where clue-held(s, k, f, ?end)}
+    and h = count {k for k where some c: clue-count(s, k, ?end, c)}
+  says "[clues] secret {s}: {n} clue(s) held across {h} holder(s) at the story's end"
+
 # A relation's private face is a secret of the pair: someone else reaches it by holding its value,
 # or by learning the slot outright, which reaches behind the face.
 derive behind(k: subject, r: relation, p: predicate-name, m: moment)
@@ -85,6 +112,33 @@ example a-secret-leaks-at-the-first-moment-someone-else-knows
   expect finding leak(cargo, bram, noon)
   expect finding leak(cargo, ivo, dusk)
   expect no finding leak(cargo, ivo, noon)
+
+example a-holder-who-reaches-a-secret-s-threshold-closes-it-and-a-keeper-stops-counting
+  world reed
+  predicate trade moves
+  moment dawn
+  moment noon after dawn
+  moment dusk after noon
+  @dawn
+    cass.trade = smuggler
+    secret cargo: cass.trade ; keepers cass ; closes-at 2
+    clue cargo: bram ; has a wet coat
+    clue cargo: ivo ; has a wet coat
+    clue cargo: nell ; has a lantern
+  @noon
+    clue cargo: bram ; has a lantern
+    clue cargo: nell ; has a tide table
+    secret cargo: cass.trade ; keepers nell
+  @dusk
+    clue cargo: ivo ; has a ledger
+  expect clue-count(cargo, nell, dawn, 1) is holds
+  expect clue-held(cargo, nell, "a lantern", noon) is fails
+  expect finding closes(cargo, bram, noon, 2, "a lantern, a wet coat")
+  expect finding closes(cargo, ivo, dusk, 2, "a ledger, a wet coat")
+  expect no finding closes(cargo, nell, noon, 2, "a lantern, a tide table")
+  expect cargo.clue has "bram: a lantern" at story-time: noon is holds
+  expect no finding leak(cargo, bram, noon)
+  expect bram knows cass.trade at story-time: dusk is fails
 
 example an-event-is-not-a-person-present
   world reed

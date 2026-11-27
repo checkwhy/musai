@@ -9,6 +9,8 @@ const OWN: Readonly<Record<string, DeclaredKind>> = {
   misses: "many",
   covers: "many",
   keeper: "many",
+  "closes-at": "fixed",
+  clue: "many",
   "lie-of": "fixed",
   "lie-value": "fixed",
   teller: "many",
@@ -33,8 +35,19 @@ export interface Lowered {
   readonly problems: Problem[];
 }
 
-/** Events, secrets, lies, rules, wants, relations' faces and named facts, written as the facts,
- * causes and learnings the verbs land: each such thing is a subject, and what it is, its facts. */
+/** A clue's fact on its secret names its holder and the fragment held, in that order. */
+export function clueValue(holder: string, fragment: string): string {
+  return holder + ": " + fragment;
+}
+
+/** A clue fact's holder and fragment. */
+export function clueOfValue(value: string): { readonly holder: string; readonly fragment: string } {
+  const colon = value.indexOf(": ");
+  return { holder: value.slice(0, colon), fragment: value.slice(colon + 2) };
+}
+
+/** Events, secrets and their clues, lies, rules, wants, relations' faces and named facts, written
+ * as the facts, causes and learnings the verbs land: each such thing is a subject. */
 export function lowered(declared: readonly Declared[]): Lowered {
   const problems: Problem[] = [];
   const out: Declared[] = [];
@@ -176,6 +189,12 @@ export function lowered(declared: readonly Declared[]): Lowered {
       case "secret":
         out.push(...said.covers.map((covered) => own(at, said.name, "covers", said.at, covered)));
         out.push(...said.keepers.map((who) => own(at, said.name, "keeper", said.at, who)));
+        if (said.closesAt !== undefined) {
+          out.push(own(at, said.name, "closes-at", said.at, said.closesAt));
+        }
+        break;
+      case "clue":
+        out.push(own(at, said.secret, "clue", said.at, clueValue(said.holder, said.fragment)));
         break;
       case "lie": {
         const subject = pairOf(said.subject);
