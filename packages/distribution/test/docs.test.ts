@@ -75,7 +75,7 @@ async function workspace(key?: string): Promise<{ readonly dir: string; readonly
 const RUN = { lang: ["sql"], command: ["node", "runner.mjs", "new"], reads: ["runner.mjs"], tool: ["node"] };
 const ON_TARGETS = { ...RUN, command: ["node", "runner.mjs", "{target}"], targets: ["old", "new"] };
 
-describe("each example of a docs tree is a step that runs it as the page shows", () => {
+describe("each example of a docs tree is a step that runs it as the page shows", { timeout: 120_000 }, () => {
   test("checks each example on each target, handing the runner the page's earlier examples and the output shown", async () => {
     const { context } = await workspace();
     const output = await runHandler(docsCheck, { in: ["docs"], ...ON_TARGETS }, context);

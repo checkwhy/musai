@@ -28,8 +28,13 @@ for (const [, n, text] of scenes) {
   const paid = /^(\w+) paid (\w+) (\d+) coins?\./.exec(text);
   if (paid !== null && !drop.includes(n)) {
     const [payer, payee] = swap.includes(n) ? [paid[2], paid[1]] : [paid[1], paid[2]];
-    // A model may number a scene's payments its own way: `amounts` numbers them by their coins.
-    const note = " ; note s" + n + " pay " + (misreads && listed("amounts").length > 0 ? paid[3] : "1");
+    // A model may note payments its own way: `amounts` numbers by coins, `words` names the payee.
+    const note =
+      " ; note s" +
+      n +
+      " pay " +
+      (misreads && listed("amounts").length > 0 ? paid[3] : "1") +
+      (misreads && listed("words").length > 0 ? " to " + payee : "");
     lines.push("  " + payer + ".purse - " + paid[3] + note);
     lines.push("  " + payee + ".purse + " + paid[3] + note);
   }

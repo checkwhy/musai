@@ -2678,7 +2678,8 @@ async function furtherReadings(
       await openWorkspace(as),
       as,
       declare,
-      testify(file, others),
+      // An earlier reading asserted its lines when it landed: answering a later one, it disputes.
+      { ...testify(file, others), ...(landsOwn ? {} : { testifies: "disputes" as const }) },
       own ? readers.cites : undefined,
       drafts,
     );

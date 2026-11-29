@@ -123,7 +123,7 @@ describe("a scribe that rechecks where a bound breaks", () => {
 
   const purse = async (context: OperationContext, who: string): Promise<string> => {
     const { text } = (await verb(context, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
-    return new RegExp("^\\s*" + who + "\\.purse.*$", "m").exec(text)?.[0].trim() ?? text;
+    return new RegExp("^" + who + " purse (-?\\d+)", "m").exec(text)?.[1] ?? text;
   };
 
   test("reads again only the scenes before the break that could hold a swapped payment, a third model only where two differ", async () => {
@@ -132,8 +132,8 @@ describe("a scribe that rechecks where a bound breaks", () => {
     expect(done.step).toBe("done");
     expect((await calls(context)).sort()).toEqual(["judge 1", "reader 1", "reader 2,3"]);
     expect(done.landedNow.flatMap((each) => each.rechecked ?? []).sort()).toEqual(["1", "2", "3"]);
-    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
-    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+    expect(await purse(context, "Bob")).toBe("8");
+    expect(await purse(context, "Ann")).toBe("0");
   }, 240_000);
 
   test("finds a payment the first reading left out in a scene that names the subject", async () => {
@@ -141,7 +141,7 @@ describe("a scribe that rechecks where a bound breaks", () => {
     const done = await runHandler(scribeRun, args, context);
     expect(done.step).toBe("done");
     expect(done.landedNow.flatMap((each) => each.rechecked ?? []).sort()).toEqual(["1", "4", "5", "6"]);
-    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+    expect(await purse(context, "Ann")).toBe("0");
   }, 240_000);
 
   test("reads nothing again that a call cut off before keeping its tally landed already", async () => {
@@ -155,7 +155,25 @@ describe("a scribe that rechecks where a bound breaks", () => {
     await rm(join(context.workspace, "calls.log"));
     const done = await runHandler(scribeRun, args, context);
     expect(done.step).toBe("done");
-    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
+    expect(await purse(context, "Bob")).toBe("8");
+  }, 240_000);
+
+  test("rechecks a reading landed in an earlier session, counting each payment and its writers once", async () => {
+    const context = await coins({ swap: "1", words: "yes" });
+    const { second: _second, third: _third, recheck: _recheck, ...first } = args;
+    const earlier = { ...context, session: { harness: "claude-code", id: "earlier" } };
+    await runHandler(scribeRun, first, earlier);
+    const later = { ...context, session: { harness: "claude-code", id: "later" } };
+    const done = await runHandler(scribeRun, args, later);
+    expect(done.step).toBe("done");
+    expect(await purse(later, "Bob")).toBe("8");
+    expect(await purse(later, "Ann")).toBe("0");
+    expect(await purse(later, "Cy")).toBe("7");
+    const { text } = (await verb(later, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
+    // A reading answering a later one names no second writing of its own lines.
+    for (const [, twice, models] of text.matchAll(/(\d+) written twice alike \((\d+) by two models\)/g)) {
+      expect(twice).toBe(models);
+    }
   }, 240_000);
 
   test("reads nothing again where no bound breaks", async () => {
@@ -170,8 +188,17 @@ describe("a scribe that rechecks where a bound breaks", () => {
     const { recheck: _recheck, ...whole } = args;
     const done = await runHandler(scribeRun, whole, context);
     expect(done.step).toBe("done");
-    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
-    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+    expect(await purse(context, "Bob")).toBe("8");
+    expect(await purse(context, "Ann")).toBe("0");
+  }, 240_000);
+
+  test("counts once a payment a recheck writes alike under a note of its own", async () => {
+    const context = await coins({ swap: "1", words: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Bob")).toBe("8");
+    expect(await purse(context, "Ann")).toBe("0");
+    expect(await purse(context, "Cy")).toBe("7");
   }, 240_000);
 
   test("refuses a recheck with no second model to read the scenes again", async () => {
