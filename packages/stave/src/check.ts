@@ -8,6 +8,8 @@ export const BUILTIN_PREDICATES: ReadonlySet<string> = new Set([
   "next-stated",
   "unordered",
   "joined",
+  "meets",
+  "misdated",
   "contested",
   "disputed",
   "overruled",

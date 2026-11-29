@@ -1,0 +1,8 @@
+@s1
+  ansel.paid = 2 coppers to the ferryman  # L3 "Ansel paid the ferryman two coppers"
+@s2
+  wren.paid = 5 silver to the miller  # L7 "Wren handed the miller five silver"
+  wren.paid = 9 gold to the baker  # L7 "Wren paid the baker nine gold"
+  ansel.paid = 1 copper to the boy  # L3 "the gulls followed the boat"
+  wren.loves = ansel  # L7 "she loved Ansel"
+  wren.paid = 3 silver to the mill

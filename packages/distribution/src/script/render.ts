@@ -207,6 +207,10 @@ function quotedText(text: string): string {
   return text.replace(/[\\"$`]/g, (character) => `\\${character}`);
 }
 
+/** The utilities every script runs with, whatever its check declared: a receiver lacking one would
+ * read a deadline or an answer that never happened. */
+const SCRIPT_UTILITIES = ["awk", "cat", "env", "mkdir", "mktemp", "rm", "sleep"];
+
 const HELPERS = `say() { printf '%s\\n' "$*" >&2; }
 
 unbase64() {
@@ -474,6 +478,11 @@ export function scriptText(plan: ScriptPlan, file: string): string {
     "  esac",
     "done",
     ...(plan.checkout === undefined ? [] : [`recorded_commit=${plan.checkout.commit}`]),
+    `for program in ${SCRIPT_UTILITIES.join(" ")}; do`,
+    '  command -v "$program" >/dev/null 2>&1 && continue',
+    "  printf '%s\\n' \"this needs on PATH: $program, which it runs with as every POSIX system has it\" >&2",
+    "  exit 2",
+    "done",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion, not a template
     'scratch=$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX") || exit 2',
     "trap 'rm -rf \"$scratch\"' EXIT",

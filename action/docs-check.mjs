@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const STATES = ["holds", "fails", "open", "stale", "changed", "no claim"];
+const STATES = ["holds", "fails", "open"];
 
-/** @typedef {{ target?: string, state: string, claim?: string, said?: string[] }} Checked */
+/** @typedef {{ target?: string, state: string, step: string, claim?: string, said?: string[], rerun?: string }} Checked */
 /** @typedef {{ file: string, line: number, lang: string, statement: string, code: string, checks: Checked[] }} Row */
 /** @typedef {{ label: string, pages: number, examples: Row[], counts: Record<string, number> }} Docs */
 
@@ -47,8 +47,7 @@ export function annotationsOf(breaks) {
     const on = check.target === undefined ? "" : ` on ${check.target}`;
     const title = escaped(`${row.lang} example fails${on}`, true);
     const said = (check.said ?? []).join("\n");
-    const why = check.claim === undefined ? "" : `\nmusai why ${check.claim}`;
-    return `::error file=${escaped(row.file, true)},line=${row.line},title=${title}::${escaped(`${said}${why}`, false)}`;
+    return `::error file=${escaped(row.file, true)},line=${row.line},title=${title}::${escaped(`${said}\n${check.claim === undefined ? `step ${check.step}` : `musai why ${check.claim}`}`, false)}`;
   });
 }
 
@@ -76,7 +75,12 @@ export function summaryOf(docs, breaks, known) {
       ...(check.said ?? []),
       "```",
       "",
-      `Receipt: \`musai why ${check.claim}\`. Known noise? Add this line to the known file:`,
+      ...(check.claim !== undefined
+        ? [`Receipt: \`musai why ${check.claim}\`.`, ""]
+        : check.rerun === undefined
+          ? []
+          : ["To see it again, run:", "", "```sh", check.rerun, "```", ""]),
+      "Known noise? Add this line to the known file:",
       "",
       "```text",
       row.statement,
@@ -92,7 +96,7 @@ function listed(name) {
   return value === undefined || value.trim() === "" ? [] : /** @type {string[]} */ (JSON.parse(value));
 }
 
-/** Runs the docs tree's examples once each where the workspace holds no settled claim for them. */
+/** Runs the docs tree's examples, each only where the workspace holds no step for it as it stands. */
 async function main() {
   const cwd = resolve(process.env.WORKSPACE ?? ".");
   const runner = listed("RUNNER");

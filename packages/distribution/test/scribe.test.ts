@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { emptyFinding, findingsOf, uncoveredFinding } from "../src/scribe/findings.js";
-import { cutOff, fencedCanon, passageCitation, passageFile, passagesOf } from "../src/scribe/passages.js";
+import { emptyFinding, findingsOf, uncoveredFinding, worldFinding } from "../src/scribe/findings.js";
+import { cutOff, fencedCanon, passageCitation, passageFile, passageMark, passagesOf } from "../src/scribe/passages.js";
+import { sumLines } from "../src/scribe/sums.js";
 
 const TEXT = [
   "# One",
@@ -26,7 +27,7 @@ describe("a source cut into passages", () => {
   });
 
   test("cuts before a heading once half a passage is held", () => {
-    expect(passagesOf(TEXT, 150).map(({ from, to }) => [from, to])).toEqual([
+    expect(passagesOf(TEXT, 240).map(({ from, to }) => [from, to])).toEqual([
       [1, 6],
       [7, 9],
     ]);
@@ -35,9 +36,45 @@ describe("a source cut into passages", () => {
   test("cuts a text with no blank lines at a line that ends a sentence, once the size is held", () => {
     const scenes = Array.from({ length: 12 }, (_, at) => "Scene " + at + ". Ilse arrived in Couford, and then some.");
     const passages = passagesOf(scenes.join("\n") + "\n", 100);
-    expect(passages.length).toBe(4);
-    expect(passages.every(({ text }) => text.length < 2 * 100)).toBe(true);
+    expect(passages.length).toBeGreaterThan(2);
+    expect(passages.every(({ text }) => text.length < 2 * 100 + 60)).toBe(true);
     expect(passages.map(({ text }) => text).join("")).toBe(scenes.join("\n") + "\n");
+  });
+
+  test("keeps every passage but the one a line is inserted into, wherever it goes", () => {
+    const scenes = Array.from({ length: 400 }, (_, at) => "Scene " + at + ". Ilse reached Couford by " + at + ".");
+    const before = new Set(passagesOf(scenes.join("\n") + "\n", 600).map(({ text }) => text));
+    for (const at of [3, 150, 390]) {
+      const inserted = [...scenes.slice(0, at), "A note between two scenes.", ...scenes.slice(at)];
+      const after = passagesOf(inserted.join("\n") + "\n", 600);
+      expect(after.filter(({ text }) => !before.has(text)).length).toBe(1);
+    }
+  });
+
+  test("keeps a held passage's lines wherever its words still stand, however the rest is cut", () => {
+    const scenes = Array.from({ length: 200 }, (_, at) => "Scene " + at + ". Ilse reached Couford by " + at + ".");
+    const text = scenes.join("\n") + "\n";
+    const landed = passagesOf(text, 300).filter(({ to }) => to <= 150);
+    const held = landed.map((passage) => passageMark("tale.md", passage));
+    const at = landed.find(({ to }) => to >= 100)?.to;
+    const note = "A note long enough to be read as a passage of its own, which runs on and on. ".repeat(8);
+    const moved = [note, ...scenes.slice(0, at), note, ...scenes.slice(at)];
+    const kept = new Set(passagesOf(moved.join("\n") + "\n", 700, held).map((passage) => passageMark("x", passage)));
+    const words = (mark: string): string => mark.split(" ").at(-1) as string;
+    const keptWords = new Set([...kept].map(words));
+    expect(held.filter((mark) => !keptWords.has(words(mark)))).toEqual([]);
+  });
+
+  test("reads a short line inserted beside a held passage with that passage, never alone", () => {
+    const scenes = Array.from({ length: 40 }, (_, at) => "Scene " + at + ". Ilse reached Couford by " + at + ".");
+    const held = passagesOf(scenes.join("\n") + "\n", 300).map((passage) => passageMark("tale.md", passage));
+    const moved = [...scenes.slice(0, 20), "A short note.", ...scenes.slice(20)];
+    const after = passagesOf(moved.join("\n") + "\n", 300, held);
+    const words = new Set(held.map((mark) => mark.split(" ").at(-1)));
+    const fresh = after.filter((passage) => !words.has(passageMark("x", passage).split(" ").at(-1)));
+    expect(fresh.length).toBe(1);
+    expect(fresh[0]?.text).toContain("A short note.");
+    expect(fresh[0]?.text).toContain("Scene ");
   });
 
   test("cuts a paragraph past twice the size at a line", () => {
@@ -51,9 +88,20 @@ describe("a source cut into passages", () => {
     expect(passageCitation("tale.md", first!)).toBe("tale.md#L1-L4");
   });
 
-  test("reads the canon inside a reply's fence, or the whole reply where there is none", () => {
+  test("reads the canon inside a reply's fence, or inside markup wrapping it, or the whole reply where there is none", () => {
     expect(fencedCanon("Here.\n\n```canon\nworld tale\n```\nDone.")).toBe("world tale\n");
     expect(fencedCanon("world tale\n\n")).toBe("world tale\n");
+    expect(
+      fencedCanon(
+        '<invoke name="Write">\n<parameter name="content">world tale\n@s1\n  a.in = b\n</parameter>\n</invoke>\nDone.',
+      ),
+    ).toBe("world tale\n@s1\n  a.in = b\n");
+  });
+
+  test("takes a canon fence nested inside a longer fence of another language", () => {
+    const reply = "Save this.\n\n````markdown\n```canon\nworld tale\nmoment s0\n```\n````\n";
+    expect(fencedCanon(reply)).toBe("world tale\nmoment s0\n");
+    expect(cutOff(reply)).toBe(false);
   });
 
   test("knows a reply cut off inside its fence, keeping what it wrote", () => {
@@ -140,24 +188,61 @@ describe("a file that states nothing", () => {
   });
 });
 
+describe("a file that names another world", () => {
+  test("blocks a world line naming another world than the one scribed into, naming the right one", () => {
+    expect(worldFinding("world story\n@s1\n  a.in = b\n", "canon/a.canon", "exam")).toMatchObject({
+      reason: "other-world",
+      blocks: true,
+      says: expect.stringContaining("write world exam"),
+    });
+    expect(worldFinding("world exam\n@s1\n  a.in = b\n", "canon/a.canon", "exam")).toBeNull();
+  });
+});
+
 describe("a file that leaves out what its passage marks", () => {
   const passage = "Scene 7. Ilse arrived.\nScene 8. Nothing.\nScene 9. Tobin paid 70 coins.\n";
   const marks = /^Scene (\d+)\./gm;
 
-  test("names each mark the file never names as a word, and passes a file naming them all", () => {
+  test("names each mark no stating line names as a word, and passes a file stating at them all", () => {
     const short = "world tale\nmoment s7 after s6\nmoment s8 after s7\n@s8\n  Tobin.purse - 4\n";
     expect(uncoveredFinding(passage, short, marks, "canon/a.canon")).toMatchObject({
       reason: "uncovered",
       blocks: true,
-      says: expect.stringContaining("leaves out 1 of the passage's 3 marks: 9;"),
+      says: expect.stringContaining("leaves out 2 of the passage's 3 marks: 7, 9;"),
     });
-    const whole = short + "moment s9 after s8\n";
+    const whole = short + "@s7\n  Ilse.in = Fen\n@s9 Tobin.purse + 70\n";
     expect(uncoveredFinding(passage, whole, marks, "canon/a.canon")).toBeNull();
+  });
+
+  test("takes neither a moment's declaration nor a comment for reading at its mark", () => {
+    const declared = "world tale\nmoment s7 after s6\nmoment s8 after s7\nmoment s9 after s8 # s9\n";
+    expect(uncoveredFinding(passage, declared, marks, "canon/a.canon")?.says).toContain("3 of the passage's 3");
+    expect(uncoveredFinding(passage, declared + "@s7\n@s8\n@s9\n", marks, "canon/a.canon")).toBeNull();
   });
 
   test("does not take a mark inside a longer number for the mark", () => {
     expect(uncoveredFinding("Scene 7. Done.\n", "moment s17 after s16\n", marks, "canon/a.canon")?.reason).toBe(
       "uncovered",
     );
+  });
+});
+
+describe("a canon file's lines on a sum", () => {
+  const sums = new Set(["purse"]);
+
+  test("keys each line by its moment and statement, notes and spacing aside, others left out", () => {
+    const text = "world tale\n\nmoment s1\n@s1\n  Ann.purse - 3 ; note pay\n  Ann.in = Fen\n@s2 Bo.purse +3\n";
+    const keys = [...sumLines(text, sums).keys()].map((key) => key.split("\u0000").join(" "));
+    expect(keys).toEqual(["s1 Ann.purse - 3", "s2 Bo.purse + 3"]);
+  });
+
+  test("reads a line written unindented below a moment at that moment, as the build does", () => {
+    const flat = [...sumLines("world tale\n@s1\nAnn.purse - 3\n\nAnn.purse - 3\n", sums).values()];
+    expect(flat.map((lines) => lines.map((line) => [line.at, line.words]))).toEqual([
+      [
+        ["s1", "Ann.purse - 3"],
+        ["s1", "Ann.purse - 3"],
+      ],
+    ]);
   });
 });

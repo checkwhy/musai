@@ -128,10 +128,22 @@ async function runGit(
 /** `ctx` writing every new object into `objects` and reading the repository's own through an
  * alternate, so working on a checkout writes nothing inside it. */
 export async function objectsOutside(ctx: GitContext, objects: string): Promise<GitContext> {
-  // A linked worktree's own git directory holds no objects; git names where its repository's are.
-  const own = await runGit({ gitDir: ctx.gitDir }, ["rev-parse", "--git-path", "objects"]);
   await mkdir(objects, { recursive: true });
-  return { ...ctx, objects: { directory: objects, alternates: [resolve(ctx.gitDir, own)] } };
+  return { ...ctx, objects: { directory: objects, alternates: [await objectsOf(ctx.gitDir)] } };
+}
+
+/** Each git directory's object store, asked once per process: where it lies never moves. */
+const objectStores = new Map<string, string>();
+
+async function objectsOf(gitDir: string): Promise<string> {
+  const known = objectStores.get(gitDir);
+  if (known !== undefined) {
+    return known;
+  }
+  // A linked worktree's own git directory holds no objects; git names where its repository's are.
+  const own = resolve(gitDir, await runGit({ gitDir }, ["rev-parse", "--git-path", "objects"]));
+  objectStores.set(gitDir, own);
+  return own;
 }
 
 /** Resolved through git, so a nested checkout or a linked worktree's pointer file answers too. A
@@ -344,8 +356,11 @@ export async function gitDeleteRefCas(ctx: GitContext, ref: string, oldSha: stri
 }
 
 /** Every ref under `prefix` with the commit it names, in git's ref order. */
-export async function gitForEachRef(ctx: GitContext, prefix: string): Promise<{ ref: string; sha: string }[]> {
-  const listing = await runGit(ctx, ["for-each-ref", "--format=%(objectname) %(refname)", prefix]);
+export async function gitForEachRef(
+  ctx: GitContext,
+  ...prefixes: readonly string[]
+): Promise<{ ref: string; sha: string }[]> {
+  const listing = await runGit(ctx, ["for-each-ref", "--format=%(objectname) %(refname)", ...prefixes]);
   return listing
     .split("\n")
     .filter((line) => line.length > 0)
@@ -829,7 +844,27 @@ export async function gitRevParse(ctx: GitContext, ref: string): Promise<string 
 
 /** `merge-base --is-ancestor` answers 1 for "no" and anything else for a failure; an ancestor the
  * repository no longer holds, as after a rewrite was pruned, is no ancestor. */
+/** Ancestry between two commit ids, by repository: commits never change, so neither does it. */
+const ancestry = new Map<string, boolean>();
+
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+
+/** Answered once per process for two commit ids; a ref or an expression is asked every time. */
 export async function gitIsAncestor(ctx: GitContext, ancestor: string, descendant: string): Promise<boolean> {
+  const fixed = COMMIT_ID.test(ancestor) && COMMIT_ID.test(descendant);
+  const key = `${ctx.gitDir}\u0000${ancestor}\u0000${descendant}`;
+  const known = fixed ? ancestry.get(key) : undefined;
+  if (known !== undefined) {
+    return known;
+  }
+  const answer = await askIsAncestor(ctx, ancestor, descendant);
+  if (fixed && answer) {
+    ancestry.set(key, answer);
+  }
+  return answer;
+}
+
+async function askIsAncestor(ctx: GitContext, ancestor: string, descendant: string): Promise<boolean> {
   try {
     await runGit(ctx, ["merge-base", "--is-ancestor", ancestor, descendant]);
     return true;

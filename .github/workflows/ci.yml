@@ -50,6 +50,18 @@ jobs:
 
       - run: pnpm test
 
+      # The README's transcripts, replayed as a reader would type them, after the built CLI.
+      - name: the README prints what it says it prints
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec node "%s/packages/distribution/dist/bin/cli.js" "$@"\n' "$PWD" > "$RUNNER_TEMP/bin/musai"
+          chmod +x "$RUNNER_TEMP/bin/musai"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          musai docs --in README.md --lang console --reads action/docs-sample/run-console.mjs \
+            --tool musai --tool node --tool git --tool ssh-keygen --tool sh --tool awk --tool cat \
+            --tool env --tool grep --tool mkdir --tool mktemp --tool rm --tool sleep \
+            -- node action/docs-sample/run-console.mjs
+
       # After the tests: with Bun on PATH, the suites would also run every module under Bun.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 

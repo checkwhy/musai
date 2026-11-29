@@ -137,3 +137,23 @@ hue(box) = red is holds
 hue(box) = blue is fails
 hue(cup) = red is open
 hue(cup) = blue is open
+
+=== case a-total-over-a-sum-assumed-open-is-open-with-what-the-record-has-so-far
+--- vocabulary t.stave
+vocabulary t@1
+uses musai.kernel@1
+kind item
+predicate coin(x: item) -> number ; sum ; assume open
+predicate fee(x: item) -> number ; sum
+--- document a.stave
+uses t@1
+in workspace(w)
+  box is item
+  cup is item
+  coin(box) = 40
+  fee(box) = 3
+--- expect
+coin(box) = 40 is open
+coin(cup) = 0 is open
+fee(box) = 3 is holds
+fee(cup) = 0 is holds

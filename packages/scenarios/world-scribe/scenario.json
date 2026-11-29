@@ -14,20 +14,21 @@
     },
     {
       "id": "unnamed",
-      "args": ["scribe", "tale.md", "--size", "200", "--trace"],
+      "args": ["scribe", "tale.md", "--whole", "--size", "320", "--trace"],
       "exit": 2
     },
     {
       "id": "first-brief",
-      "args": ["scribe", "tale.md", "--size", "200", "--model", "scribe-model-1"]
+      "args": ["scribe", "tale.md", "--whole", "--size", "320", "--model", "scribe-model-1"]
     },
     {
       "id": "driven",
       "args": [
         "scribe",
         "tale.md",
+        "--whole",
         "--size",
-        "200",
+        "320",
         "--model",
         "scribe-model-1",
         "--workspace",
@@ -40,11 +41,11 @@
     },
     {
       "id": "again",
-      "args": ["scribe", "tale.md", "--size", "200", "--model", "scribe-model-1"]
+      "args": ["scribe", "tale.md", "--whole", "--size", "320", "--model", "scribe-model-1"]
     },
     {
       "id": "accept-relayed",
-      "args": ["scribe", "tale.md", "--size", "200", "--accept", "0"],
+      "args": ["scribe", "tale.md", "--whole", "--size", "320", "--accept", "0"],
       "exit": 2
     },
     {
@@ -53,7 +54,8 @@
         "tool": "scribe_run",
         "arguments": {
           "source": "tale.md",
-          "size": 200,
+          "whole": true,
+          "size": 320,
           "model": "scribe-model-1"
         }
       }
@@ -63,8 +65,9 @@
       "args": [
         "scribe",
         "tale.md",
+        "--whole",
         "--size",
-        "200",
+        "320",
         "--world",
         "stuck",
         "--into",

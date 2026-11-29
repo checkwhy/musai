@@ -138,6 +138,16 @@ export {
   type TraceMode,
 } from "./spawn.js";
 export {
+  type Perform,
+  type Step,
+  type StepStore,
+  Steps,
+  stepDirectory,
+  stepKey,
+  type Testimony,
+  testimonyDigest,
+} from "./steps.js";
+export {
   boundContext,
   checkoutBindingsFor,
   commitTree,

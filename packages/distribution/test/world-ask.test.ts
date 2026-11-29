@@ -43,7 +43,12 @@ interface AskedData {
   readonly rows: readonly Row[];
   readonly rests: readonly { readonly at: string; readonly text: string }[];
   readonly unsettled: readonly { readonly slot: string; readonly state: string; readonly fillers: readonly string[] }[];
+  readonly reads: readonly string[];
+  readonly assumedOpen: readonly string[];
+  readonly known: readonly string[];
   readonly more: number;
+  readonly rowCount: number;
+  readonly openCount: number;
 }
 
 describe("a question asked of a world", () => {
@@ -75,6 +80,7 @@ describe("a question asked of a world", () => {
     const data = (await ask("pell.in = ?p at story-time: ?m", { limit: 1 })).data as AskedData;
     expect(data.rows).toHaveLength(1);
     expect(data.more).toBe(2);
+    expect([data.rowCount, data.openCount]).toEqual([3, 0]);
   });
 
   test("lists a hole it read as unsettled, with what would fill it", async () => {
@@ -83,6 +89,49 @@ describe("a question asked of a world", () => {
     expect(data.unsettled).toEqual([
       expect.objectContaining({ slot: "in(ora)", state: "hole", fillers: ["solver consistent"] }),
     ]);
+  });
+
+  test("names the stated predicates a question reads", async () => {
+    const data = (await ask("pell.in = ?p and pell.trade = ?t at story-time: dawn")).data as AskedData;
+    expect(data.reads).toEqual(["in", "trade"]);
+    expect(data.assumedOpen).toEqual([]);
+  });
+
+  test("names what a question reads without answering it, where only the reads are asked for", async () => {
+    const { data } = await ask("?p.in = Quay at story-time: ?m and ?p.trade = ?t at story-time: ?m", { reads: true });
+    expect(data).toEqual({
+      world: "quay",
+      question: "?p.in = Quay at story-time: ?m and ?p.trade = ?t at story-time: ?m",
+      reads: ["in", "trade"],
+      assumedOpen: [],
+      known: [],
+    });
+  });
+
+  test("names the predicates a question asks who knows or believes", async () => {
+    const data = (await ask("ora believes pell.trade = ?t at story-time: dusk and pell.in = ?p")).data as AskedData;
+    expect(data.reads).toEqual(["in", "trade"]);
+    expect(data.known).toEqual(["trade"]);
+  });
+
+  test("answers a question of absence open while the record of what it reads is not whole", async () => {
+    const partial = `world quay
+predicate paid many
+predicate loves many ; assume open
+moment dawn
+@dawn
+  pell.paid = 40 to ora
+  ora.paid = 5 to pell
+  ora.loves = pell
+`;
+    const never = "stated ?p.paid = ?x at story-time: ?m and not (some w: ?p.loves = w at story-time: ?m)";
+    const open = (await ask(never, {}, { "canon/quay.canon": partial })).data as AskedData;
+    expect(open.answer).toBe("open");
+    expect(open.assumedOpen).toEqual(["loves"]);
+    const whole = partial.replace(" ; assume open", "");
+    const closed = (await ask(never, {}, { "canon/quay.canon": whole })).data as AskedData;
+    expect(closed.answer).toBe("holds");
+    expect(closed.rows.map((r) => r.values)).toEqual([["pell", "40 to ora", "dawn"]]);
   });
 
   test("refuses a question naming a predicate the world never declares, naming it", async () => {

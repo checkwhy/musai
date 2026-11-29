@@ -1,0 +1,37 @@
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Model `misreads` swaps payer and payee in scenes the file `swap` lists, drops those in `drop`.
+const brief = readFileSync(0, "utf8");
+const model = process.argv[2];
+const passage = /<passage>\n([\s\S]*?)<\/passage>/.exec(brief)?.[1] ?? "";
+const listed = (name) =>
+  existsSync(join(process.cwd(), name)) ? readFileSync(join(process.cwd(), name), "utf8").trim().split(/\s+/) : [];
+const misreads = model === "misreads";
+const swap = misreads ? listed("swap") : [];
+const drop = misreads ? listed("drop") : [];
+const first = brief.startsWith("Scribe ");
+const scenes = [...passage.matchAll(/^Scene (\d+)\. (.*)$/gm)];
+appendFileSync(join(process.cwd(), "calls.log"), model + " " + scenes.map(([, n]) => n).join(",") + "\n");
+const lines = ["world coins"];
+if (first && scenes[0]?.[1] === "0") {
+  lines.push("predicate purse amount ; readings majority", "law solvent: bound purse ; least 0");
+}
+for (const [, n, text] of scenes) {
+  if (first) {
+    lines.push(n === "0" ? "moment s0" : "moment s" + n + " after s" + (Number(n) - 1));
+  }
+  lines.push("@s" + n);
+  for (const [, who, coins] of text.matchAll(/(\w+) has (\d+) coins/g)) {
+    lines.push("  " + who + ".purse + " + coins);
+  }
+  const paid = /^(\w+) paid (\w+) (\d+) coins?\./.exec(text);
+  if (paid !== null && !drop.includes(n)) {
+    const [payer, payee] = swap.includes(n) ? [paid[2], paid[1]] : [paid[1], paid[2]];
+    // A model may number a scene's payments its own way: `amounts` numbers them by their coins.
+    const note = " ; note s" + n + " pay " + (misreads && listed("amounts").length > 0 ? paid[3] : "1");
+    lines.push("  " + payer + ".purse - " + paid[3] + note);
+    lines.push("  " + payee + ".purse + " + paid[3] + note);
+  }
+}
+process.stdout.write("```canon\n" + lines.join("\n") + "\n```\n");

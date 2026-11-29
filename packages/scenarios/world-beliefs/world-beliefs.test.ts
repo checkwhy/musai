@@ -47,7 +47,7 @@ describe("what a character learns of a predicate of many values, declared from c
   test("names a moment nothing orders against a sibling, once, the later declared of the two", () => {
     expect(parsed<Built>("settled").data.findings["story order"]?.found).toEqual([
       "mill.canon:8: moment fair has no order against night, so story order sets them by name; " +
-        "add the after that says which comes first",
+        "add the after that says which comes first\n    rests on mill.canon:7",
     ]);
   });
 

@@ -41,7 +41,7 @@ import {
   type Verdict,
   type ViewRow,
 } from "./rows.ts";
-import { holdingsOf, holesOf } from "./stave.ts";
+import { bounded, holdingsOf, holesOf } from "./stave.ts";
 import { contractTerms, type Entry, entryOf, hasContract, kindsOf, slotKey, vocabularyOf } from "./vocabulary.ts";
 import {
   clipped,
@@ -79,7 +79,15 @@ export function answerAt(call: ReaderCall<AtInput>, worlds: Worlds): unknown {
   const width = widthOf(call.arguments);
   const now = worlds.view(world, null);
   knownMoment(new Timeline(now), world, at);
-  const holdings = holdingsOf(now, at, subject === undefined ? [] : [subject]);
+  const timeline = new Timeline(now);
+  const holdings = bounded(
+    holdingsOf(now, at, subject === undefined ? [] : [subject], timeline),
+    now,
+    worlds.unsettled(world, null),
+    at,
+    subject === undefined ? [] : [subject],
+    timeline,
+  );
   const contested = holdings.filter((holding) => holding.contested).length;
   const clock = new StoryClock(new Lawbook(now, [], null, worlds.next()));
   const dated = clock.network.most(ZERO, begins(at)) < Number.POSITIVE_INFINITY;
@@ -107,7 +115,15 @@ export function answerBrief(call: ReaderCall<BriefInput>, worlds: Worlds): unkno
       return refusal("a brief needs --scene, for a landed scene, or --at, for one not yet written", {});
     }
     knownMoment(new Timeline(now), world, at);
-    const holdings = holdingsOf(now, at, reads ?? []);
+    const timeline = new Timeline(now);
+    const holdings = bounded(
+      holdingsOf(now, at, reads ?? [], timeline),
+      now,
+      worlds.unsettled(world, null),
+      at,
+      reads ?? [],
+      timeline,
+    );
     const held = new Set(holdings.map((holding) => holding.subject + "/" + holding.predicate));
     const elsewhere = [
       ...new Set(
@@ -781,6 +797,22 @@ export function answerTimeline(call: ReaderCall<TimelineInput>, worlds: Worlds):
   }
   const about = (subject: string | null) => (only ?? subject) === subject && (whose === undefined || whose === subject);
   const order = minds.timeline.storyOrder();
+  // Amounts one note joins at one moment are one event, so a subject's line names the others.
+  const sharing = (row: ViewRow): string[] =>
+    row.note === null || row.note === ""
+      ? []
+      : now
+          .filter(
+            (other) =>
+              other.kind === "amount" &&
+              other.retract !== 1 &&
+              other.at === row.at &&
+              other.note === row.note &&
+              other.subject !== row.subject,
+          )
+          .map((other) => other.subject + " " + other.predicate + " adds " + statementOf(other).value)
+          .filter((line, index, lines) => lines.indexOf(line) === index)
+          .sort(byText);
   const moments = (when === undefined ? order : order.filter((at) => at === when)).map((at) => {
     const stated = now
       .filter((row) => isFact(row) && row.at === at && about(row.subject))
@@ -789,7 +821,7 @@ export function answerTimeline(call: ReaderCall<TimelineInput>, worlds: Worlds):
         predicate: row.predicate as string,
         ...statementOf(row),
         retract: row.retract === 1,
-        ...(row.kind === "amount" ? { adds: true, note: row.note } : {}),
+        ...(row.kind === "amount" ? { adds: true, note: row.note, with: sharing(row) } : {}),
       }))
       .sort((a, b) => byText(a.subject, b.subject) || byText(a.predicate, b.predicate) || byText(a.value, b.value));
     const learned = minds.learnings
@@ -827,7 +859,10 @@ export function answerTimeline(call: ReaderCall<TimelineInput>, worlds: Worlds):
         (item.retract
           ? " unsaid"
           : item.adds === true
-            ? " adds " + item.value + (item.note === null || item.note === "" ? "" : " for " + item.note)
+            ? " adds " +
+              item.value +
+              (item.note === null || item.note === "" ? "" : " for " + item.note) +
+              (item.with === undefined || item.with.length === 0 ? "" : ", with " + item.with.join(", "))
             : " = " + listed([item.value], width)) +
         (item.voice === null ? "" : ", said by " + item.voice) +
         (item.cites === null ? "" : ", from " + item.cites) +

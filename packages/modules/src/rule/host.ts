@@ -120,6 +120,8 @@ interface LoadedModuleMeta {
   readonly scriptSource: string;
   readonly exportName: string;
   readonly modulePath: string;
+  /** Names the source as loaded, so a worker started for it runs nothing else. */
+  readonly loadKey: string;
 }
 
 /** Resolved from the invocation-limits slot; a host falls back to the defaults for either. */
@@ -140,6 +142,29 @@ interface WorkerHandle {
   readonly worker: Worker;
   readonly timeLimitMs: number;
   readonly memoryLimitMb: number;
+  readonly key: string;
+}
+
+/** Each module source a process loaded, stripped and checked once. */
+const prepared = new Map<
+  string,
+  { readonly source: string; readonly scriptSource: string; readonly loadKey: string }
+>();
+
+/** Workers no host holds, by the source and limits they run under; each invocation still gets a
+ * fresh context, so a worker carries nothing from one call to the next. */
+const idle = new Map<string, WorkerHandle[]>();
+
+let loads = 0;
+
+/** Workers that stopped, never handed out again. */
+const exited = new WeakSet<Worker>();
+
+/** Idle workers kept for one source and its limits, enough for the calls that run at once. */
+const IDLE_WORKERS = 4;
+
+function poolKey(meta: LoadedModuleMeta, limits: Required<InvocationLimits>): string {
+  return `${meta.loadKey}\u0000${meta.exportName}\u0000${limits.timeLimitMs}\u0000${limits.memoryLimitMb}`;
 }
 
 /** The built worker entry, else its source. Node loads a worker's entry directly, with no `.ts`
@@ -158,7 +183,7 @@ function sandboxWorkerUrl(): URL {
 function spawnWorker(meta: LoadedModuleMeta, limits: Required<InvocationLimits>): Worker {
   setFlagsFromString("--max-old-space-size=0");
   setFlagsFromString("--max-heap-size=0");
-  return new Worker(sandboxWorkerUrl(), {
+  const worker = new Worker(sandboxWorkerUrl(), {
     workerData: {
       scriptSource: meta.scriptSource,
       exportName: meta.exportName,
@@ -167,6 +192,8 @@ function spawnWorker(meta: LoadedModuleMeta, limits: Required<InvocationLimits>)
     },
     resourceLimits: { maxOldGenerationSizeMb: limits.memoryLimitMb },
   });
+  worker.once("exit", () => exited.add(worker));
+  return worker;
 }
 
 /** A worker error is the shape a memory-limit breach takes, since the worker answers every other
@@ -243,14 +270,20 @@ export class InProcessHost {
    * into the worker, which compiles the stripped source again. */
   async load(modulePath: string, exportName: string): Promise<InProcessHandle> {
     const source = await readFile(modulePath, "utf8");
-    const violations = checkRuleImports(source);
-    if (violations.length > 0) {
-      throw new RuleImportError(modulePath, violations);
+    let ready = prepared.get(modulePath);
+    if (ready?.source !== source) {
+      const violations = checkRuleImports(source);
+      if (violations.length > 0) {
+        throw new RuleImportError(modulePath, violations);
+      }
+      const scriptSource = moduleScriptSource(source);
+      new Script(scriptSource, { filename: modulePath });
+      loads += 1;
+      ready = { source, scriptSource, loadKey: `${modulePath}\u0000${loads}` };
+      prepared.set(modulePath, ready);
     }
-    const scriptSource = moduleScriptSource(source);
-    new Script(scriptSource, { filename: modulePath });
     const handle: InProcessHandle = { __brand: "in-process-handle" };
-    this.#modules.set(handle, { scriptSource, exportName, modulePath });
+    this.#modules.set(handle, { scriptSource: ready.scriptSource, exportName, modulePath, loadKey: ready.loadKey });
     return handle;
   }
 
@@ -265,10 +298,18 @@ export class InProcessHost {
       return existing;
     }
     void existing?.worker.terminate();
-    const handle: WorkerHandle = {
+    const key = poolKey(meta, limits);
+    const waiting = idle.get(key) ?? [];
+    let pooled = waiting.pop();
+    while (pooled !== undefined && exited.has(pooled.worker)) {
+      pooled = waiting.pop();
+    }
+    pooled?.worker.ref();
+    const handle: WorkerHandle = pooled ?? {
       worker: spawnWorker(meta, limits),
       timeLimitMs: limits.timeLimitMs,
       memoryLimitMb: limits.memoryLimitMb,
+      key,
     };
     this.#workers.set(loaded, handle);
     return handle;
@@ -359,10 +400,22 @@ export class InProcessHost {
     return { response, readLog };
   }
 
-  /** A live worker keeps the process running, so a caller done with this host closes it. */
+  /** A live worker keeps the process running, so a caller done with this host closes it; the
+   * worker waits, unreferenced, for the next host to run the same source. */
   async close(): Promise<void> {
     const workers = [...this.#workers.values()];
     this.#workers.clear();
-    await Promise.all(workers.map((handle) => handle.worker.terminate()));
+    const spare: WorkerHandle[] = [];
+    for (const handle of workers) {
+      const waiting = idle.get(handle.key) ?? [];
+      if (waiting.length < IDLE_WORKERS && !exited.has(handle.worker)) {
+        handle.worker.unref();
+        waiting.push(handle);
+        idle.set(handle.key, waiting);
+      } else {
+        spare.push(handle);
+      }
+    }
+    await Promise.all(spare.map((handle) => handle.worker.terminate()));
   }
 }

@@ -168,6 +168,76 @@ export function questionFaults(
   return { unbound: columns.filter((c) => !bound.has(c)), unknown: [...named].filter((n) => !declared(n)).sort() };
 }
 
+/** The stated predicates an expression reads, through every derive and query it names. */
+export function predicatesRead(where: Expr, program: Program): string[] {
+  const out = new Set<string>();
+  const followed = new Set<string>();
+  const follow = (e: Expr): void => {
+    walk(e, (t) => {
+      const name = t.k === "path" ? t.p : t.k === "call" ? t.f : undefined;
+      if (name === undefined || followed.has(name)) {
+        return;
+      }
+      followed.add(name);
+      if (program.preds.has(name)) {
+        out.add(name);
+      }
+      for (const d of program.derives.get(name) ?? []) {
+        follow(d.body);
+      }
+      const q = program.queries.get(name);
+      if (q !== undefined) {
+        follow(q.where);
+      }
+    });
+  };
+  follow(where);
+  return [...out].sort();
+}
+
+/** The stated predicates an expression reads inside a `knows` or `believes`: what is asked of
+ * them is who holds them, so a reader of the sources reads who learns them too. */
+export function predicatesKnown(where: Expr, program: Program): string[] {
+  const out = new Set<string>();
+  const visit = (e: Expr): void => {
+    switch (e.k) {
+      case "and":
+      case "or":
+        visit(e.a);
+        visit(e.b);
+        return;
+      case "not":
+      case "in":
+      case "held":
+      case "stated":
+      case "is":
+      case "at":
+        visit(e.e);
+        return;
+      case "when":
+        visit(e.c);
+        visit(e.t);
+        return;
+      case "quant":
+        if (e.where !== undefined) {
+          visit(e.where);
+        }
+        visit(e.body);
+        return;
+      case "believes":
+      case "knows":
+        for (const name of predicatesRead(e.e, program)) {
+          out.add(name);
+        }
+        return;
+      default:
+        return;
+    }
+  };
+  visit(where);
+  return [...out].sort();
+}
+
 function boundBy(e: Expr, safe: ReadonlySet<string>, program: Program): Set<string> {
   const out = new Set(safe);
   const add = (vars: Iterable<string>): void => {

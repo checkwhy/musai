@@ -166,6 +166,28 @@ describe("a claim's check as a plain script", () => {
     expect(lacking.stderr).toContain("this needs on PATH: node");
   }, 120_000);
 
+  test("answers undecided, naming it, where the receiver lacks a utility the script itself runs with", async () => {
+    const { folder, context } = await folderWithWorkspace();
+    await writeFile(join(folder, "proof.js"), "process.exit(1);\n");
+    await runHandler(
+      checkRun,
+      { statement: "the bug is present", command: ["node", "proof.js"], reads: ["proof.js"] },
+      context,
+    );
+    const { script } = await runHandler(claimScript, { claim: "the bug is present" }, context);
+    const bare = await made("musai-script-bare-path-");
+    await symlink(process.execPath, join(bare, "node"));
+    for (const program of ["sh", "awk", "cat", "env", "mkdir", "mktemp", "rm"]) {
+      const found = await execa("sh", ["-c", `command -v ${program}`], { env: { PATH: "/usr/bin:/bin" } });
+      await symlink(found.stdout, join(bare, program));
+    }
+
+    const lacking = await received(script!, [], bare);
+
+    expect(lacking.exitCode).toBe(2);
+    expect(lacking.stderr).toContain("this needs on PATH: sleep");
+  }, 120_000);
+
   test("reads a printed value against the claim's expectation and tolerance", async () => {
     const { folder, context } = await folderWithWorkspace();
     await writeFile(join(folder, "p95.js"), "console.log('warming up');\nconsole.log('118.40');\n");

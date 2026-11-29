@@ -1,0 +1,2 @@
+predicate paid many ; means money handed over, written as the amount, then to and the payee ; readings majority
+ask payers: stated ?p.paid = ?x at story-time: ?m

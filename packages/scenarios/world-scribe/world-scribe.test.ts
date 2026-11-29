@@ -57,7 +57,7 @@ describe("a model scribes a text into canon, passage by passage, until it builds
     expect(driven.landedNow.map((each) => each.index)).toEqual([0, 1]);
     expect(driven.noticed.some((each) => each.reason === "law" && !each.blocks)).toBe(true);
     const across = driven.noticed.find((each) => each.file === "canon/scribed/tale-001.canon");
-    expect(across?.restsOn).toContain("canon/scribed/tale-000.canon:5");
+    expect(across?.restsOn).toContain("canon/scribed/tale-000.canon:6");
   });
 
   test("counts every landed statement as scribed and unreviewed until a person accepts it", () => {

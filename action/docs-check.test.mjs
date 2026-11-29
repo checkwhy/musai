@@ -25,8 +25,15 @@ const ROW = {
   statement: 'the sql example "SELECT 1" in docs/a.md runs as the page shows',
   code: "SELECT 1",
   checks: [
-    { target: "5.10", state: "holds", claim: "aaaaaaaaaaaa" },
-    { target: "6.5", state: "fails", claim: "bbbbbbbbbbbb", said: ["SELECT 1", "  -> 100% broken, here"] },
+    { target: "5.10", state: "holds", step: "aaaaaaaaaaaa" },
+    {
+      target: "6.5",
+      state: "fails",
+      step: "bbbbbbbbbbbb",
+      claim: "cccccccccccc",
+      said: ["SELECT 1", "  -> 100% broken, here"],
+      rerun: "python3 run.py 6.5 '{}'",
+    },
   ],
 };
 const DOCS = { label: "fails", pages: 1, examples: [ROW], counts: { holds: 1, fails: 1, open: 0 } };
@@ -45,7 +52,7 @@ test("each failing target of an example is one break, and a known sentence is no
 
 test("a break is an error annotation on the example's line, its message escaped for a workflow command", () => {
   assert.deepEqual(annotationsOf(breaksOf(DOCS, new Set())), [
-    "::error file=docs/a.md,line=3,title=sql example fails on 6.5::SELECT 1%0A  -> 100%25 broken, here%0Amusai why bbbbbbbbbbbb",
+    "::error file=docs/a.md,line=3,title=sql example fails on 6.5::SELECT 1%0A  -> 100%25 broken, here%0Amusai why cccccccccccc",
   ]);
 });
 
@@ -53,6 +60,7 @@ test("the summary tallies the examples and gives each break the line that would 
   const summary = summaryOf(DOCS, breaksOf(DOCS, new Set()), new Set());
   assert.match(summary, /^1 examples on 1 pages: 1 holds, 1 fails\.$/m);
   assert.match(summary, /^1 break; 0 known to fail;/m);
+  assert.match(summary, /^Receipt: `musai why cccccccccccc`\.$/m);
   assert.match(summary, new RegExp(`^${ROW.statement.replaceAll("(", "\\(").replaceAll(")", "\\)")}$`, "m"));
 });
 

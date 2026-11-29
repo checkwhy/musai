@@ -17,6 +17,75 @@ describe("build over declared canon, in process, with no workspace", () => {
     expect(text).toContain("[unknown] ada acts = writes to the quarry");
   });
 
+  test("checks only the finding groups named, leaving out the plot hole the full build names", async () => {
+    const { text } = await readWorld(
+      "ferrow",
+      "build",
+      { sources: ["canon"], checks: ["story-order"] },
+      { "canon/ferrow.canon": await readFile(TOUR_CANON, "utf8") },
+    );
+    expect(text).toContain("0 line(s) unread");
+    expect(text).not.toContain("[unknown]");
+  });
+
+  test("names two runs of story time that nothing orders once, where they meet, however long they run", async () => {
+    const moments = (from: number, to: number, after: string) =>
+      Array.from(
+        { length: to - from + 1 },
+        (_, i) => `moment s${from + i} after ${i === 0 ? after : "s" + (from + i - 1)}`,
+      );
+    const canon = ["world ferrow", "moment s0", ...moments(1, 40, "s0"), ...moments(41, 80, "s0")].join("\n") + "\n";
+    const { text } = await built(canon);
+    expect(text.match(/has no order against/g)).toEqual(["has no order against"]);
+    expect(text).toContain("canon/ferrow.canon:43: moment s41 has no order against s40");
+  });
+
+  test("names a moment no after links to a long run once, as loose, in a build that stays quick", async () => {
+    const chain = Array.from({ length: 2000 }, (_, i) => `moment s${i + 1} after s${i} gap 2h`);
+    const tail = Array.from({ length: 60 }, (_, i) => `moment s${i + 2002} after s${i + 2001} gap 2h`);
+    const canon = ["world ferrow", "moment s0 on 1800-01-01T00:00", ...chain, "moment s2001", ...tail].join("\n");
+    const { text } = await readWorld(
+      "ferrow",
+      "build",
+      { sources: ["canon"], checks: ["story-order"] },
+      { "canon/ferrow.canon": canon + "\n" },
+    );
+    expect(text).toContain('if it follows moment s2000, write "moment s2001 after s2000"');
+    expect(text).not.toContain("has no order against");
+  }, 30_000);
+
+  test("reads a moment dated only by its year as somewhere in that year, after the moments it follows", async () => {
+    const canon = [
+      "world ferrow",
+      "moment s0 on 1824-12-30T20:00",
+      "moment s1 after s0 gap 2h",
+      "moment s2 after s1 on 1824",
+      "moment s3 after s2 on 1825-01-01T09:00",
+    ].join("\n");
+    const { text } = await built(canon + "\n");
+    expect(text).not.toContain("has no order against");
+    expect(text).toContain("0 finding(s)");
+  });
+
+  test("keeps the stated order of story time where one date contradicts it, and names both dates", async () => {
+    const canon = [
+      "world ferrow",
+      "moment s0 on 1925-01-01T10:00",
+      "moment s1 after s0 gap 1h",
+      "moment s2 after s1 on 2025-01-09T14:00",
+      "moment s3 after s2 gap 1h",
+      "moment s4 after s3 on 1925-01-10T09:00",
+      "moment s5 after s4 gap 1h",
+    ].join("\n");
+    const { text } = await built(canon + "\n");
+    expect(text).not.toContain("has no order against");
+    expect(text).toContain(
+      "canon/ferrow.canon:4: moment s4 is dated 1925-01-10T09:00, before moment s2 on 2025-01-09T14:00, " +
+        "though story order puts s2 first",
+    );
+    expect(text).toContain("rests on canon/ferrow.canon:6");
+  });
+
   test("closes the plot hole once the actor learns the cause before acting on it", async () => {
     const canon = (await readFile(TOUR_CANON, "utf8")).replace(MARKET, MARKET + "\n" + LEARNED);
     const { text } = await built(canon);
@@ -32,6 +101,13 @@ describe("build over declared canon, in process, with no workspace", () => {
     const { text } = await built(canon);
     expect(text).toContain("1 line(s) unread");
     expect(text).toContain("canon/ferrow.canon:70");
+  });
+
+  test("reads a learning glued to its knower by a dot as unread, naming the learning's form", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")).replace(MARKET, MARKET + "\n  ada.learns margit.in = Ferrow");
+    const { text } = await built(canon);
+    expect(text).toContain("1 line(s) unread");
+    expect(text).toContain("a learning reads knower learns subject.predicate = value");
   });
 
   test("checks a fact written unindented below its moment at that moment, citing its own line", async () => {
@@ -78,10 +154,34 @@ describe("build over declared canon, in process, with no workspace", () => {
     expect(text).toContain('write: same "old margit" = "old margot"');
   });
 
+  test("reads an alias with a space in its name as the same line it offers, with no finding on it", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")) + '\nsame "the old one" = margit\n';
+    const { text } = await built(canon);
+    expect(text).toContain("0 line(s) unread");
+    expect(text).not.toContain('same "the old one" = margit');
+  });
+
   test("reads a note on a fact that is not an amount as unread, since the fact's time is its moment", async () => {
     const canon = (await readFile(TOUR_CANON, "utf8")) + "\n@market\n  margit.in = Quarry ; note the day before\n";
     const { text } = await built(canon);
     expect(text).toContain("1 line(s) unread");
     expect(text).toContain("; note tells two amounts at one moment apart");
+  });
+
+  test("reads a second amount under one note at one moment as unread, since it would replace the first", async () => {
+    const canon =
+      (await readFile(TOUR_CANON, "utf8")) +
+      "\n@market\n  the box.coin - 4 ; note pay\n  the box.coin + 4 ; note pay\n";
+    const { text } = await built(canon);
+    expect(text).toContain("1 line(s) unread");
+    expect(text).toContain("the box.coin adds again at market under the note of line 80");
+  });
+
+  test("reads two amounts at one moment under their own notes", async () => {
+    const canon =
+      (await readFile(TOUR_CANON, "utf8")) +
+      "\n@market\n  the box.coin - 4 ; note pay 1\n  the box.coin + 4 ; note pay 2\n";
+    const { text } = await built(canon);
+    expect(text).toContain("0 line(s) unread");
   });
 });

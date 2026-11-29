@@ -30,6 +30,8 @@ export interface PredDecl {
   readonly persistence?: string;
   readonly change: "free" | "caused";
   readonly assume: "closed" | "open";
+  /** Assumed open, the spans of a dimension its source was read through for it, first and last. */
+  readonly covered?: readonly (readonly [string, string])[];
   readonly infix: boolean;
   readonly keyedBy?: string;
   readonly means?: string;
@@ -728,7 +730,7 @@ export class Program {
           return true;
         }
         case "same": {
-          const m = /^same\s+(predicate\s+)?(\S+)\s*=\s*(\S+)$/.exec(joinCore(node, true).text);
+          const m = /^same\s+(predicate\s+)?("[^"]*"|\S+)\s*=\s*("[^"]*"|\S+)$/.exec(joinCore(node, true).text);
           if (m === null) {
             return false;
           }
@@ -933,7 +935,8 @@ export class Program {
       over: props["over"] === undefined ? [] : (props["over"] as string).split(",").map((s) => s.trim()),
       ...(props["persistence"] === undefined ? {} : { persistence: props["persistence"] }),
       change: props["change"] === "caused" ? "caused" : "free",
-      assume: props["assume"] === "open" ? "open" : "closed",
+      assume: unquote(props["assume"] ?? "") === "open" ? "open" : "closed",
+      ...(props["covered"] === undefined ? {} : { covered: spansOf(props["covered"] as string) }),
       infix: props["infix"] === "true",
       ...(props["keyed"] === undefined ? {} : { keyedBy: (props["keyed"] as string).split(":")[0]?.trim() }),
       ...(props["means"] === undefined ? {} : { means: unquote(props["means"] as string) }),
@@ -1686,6 +1689,18 @@ export function defaultGround(term: Term): Value {
   }
 }
 
+/** A `; covered` list: spans `a..b` and single points, comma-separated. */
+function spansOf(text: string): (readonly [string, string])[] {
+  return unquote(text)
+    .split(",")
+    .map((each) => each.trim())
+    .filter((each) => each !== "")
+    .map((each) => {
+      const [from, to] = each.split("..").map((x) => unquote(x.trim()));
+      return [from as string, to ?? (from as string)] as const;
+    });
+}
+
 /** A `; by` or `; settled by` list: each filler's kind, and the party, recipe or crew it names. */
 function fillerList(text: string): Filler[] {
   return splitTop(text, ",")
@@ -1866,11 +1881,8 @@ function subjectText(text: string, join: boolean): string {
 }
 
 function quoteText(text: string): string {
-  if (BARE.test(text) || /^-?[0-9]+(\.[0-9]+)?$/.test(text)) {
+  if (BARE.test(text) || /^-?[0-9]+(\.[0-9]+)?$/.test(text) || /^"(?:[^"\\]|\\.)*"$/.test(text)) {
     return text;
-  }
-  if (/^[0-9]+\/[0-9]+(\/[0-9]+)*$/.test(text) || /^[\p{L}\p{N}_-]+\/[0-9]+$/u.test(text)) {
-    return JSON.stringify(text);
   }
   return JSON.stringify(text);
 }

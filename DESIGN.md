@@ -102,8 +102,9 @@ needs.
 | Checks are settled by execution; a passage by its words; only what neither can settle is someone's word | A run cannot be talked out of its exit code, and a model spends tokens only where nothing can decide for it |
 | The model's write, build, retry loop is a protocol of the kernel, and every statement says it is a machine reading until a person reviews it | It is how a ledger gets filled at scale; which session and model wrote a line is recorded only where the author turns tracing on, since a ledger that travels should not carry its author's tooling by default |
 | Status is computed from the records, never stored; stale is a lookup over what each evaluation read | A verdict is a function a stranger recomputes, and a change's reach is an index read, not a scan |
+| Anything that turns an input and a question into testimony is a step on one kernel part, kept by the digest of what it read | A scribe's readings and a docs check reinvented one cache each; one build gives every reader the same staleness rule, early cutoff and a cache that travels under a signed vouch |
 | Git is the truth; SQLite is a fold rebuilt from it | Every user has git; sharing is push, audit is log, and the index is disposable |
-| Every record is RFC 8785 canonical JSON named `sha256:<hex>`; signatures are SSH sidecars on attestations | `sha256sum` reproduces an id and `ssh-keygen -Y verify` checks a signature with no musai installed |
+| Every record is RFC 8785 canonical JSON named `sha256:<hex>`; a write's attestations share one SSH-signed seal, the sorted list of their ids, as each one's sidecar | `sha256sum` reproduces an id, the seal's second line lists it, and `ssh-keygen -Y verify` checks the seal over that line with no musai installed; one signature per write, not per record |
 | A run sees only the environment it declared; a secret is recorded as a keyed hash under a key that never enters git | Receipts are committed and shared, so nothing ambient may enter them and a fetched receipt reveals nothing |
 | A kernel with no content; one declarative language, Stave, for every pack | A pack is data the kernel types before it runs, needs no sandbox, and a model can write one the kernel checks before trusting it |
 | Nothing inside a module performs I/O | A rule returns a verdict or the runs it needs; the kernel performs them, so every side effect has a receipt and replay is exact |
@@ -143,33 +144,149 @@ record and whether a person does, and a total shows what it rests on: `sum of 26
 share its misreadings, so only a traced writing, which names its model, counts as a second model.
 `scribe --second <model>` is that second writing, an option and never the default: a cheap model
 writes the whole text well, and where the text has totals a stronger, different model rereads each
-landed passage blind for the lines feeding a running sum. Its file is built and declared as a
-partial reading (`restate`, `over` the sum predicates): a line it leaves out is not unsaid, a line
-held alike is asserted again, and a held fact it states otherwise is `disputed`, an attestation
-that this writer read the source and did not write it so. Neither model wins by rank, since on the
-12,800-scene exam each was right where the other was wrong; a total reads `N written twice alike,
-D disputed`, and every disagreement, the second model's own lines included, is listed as a finding.
-The first file stays as written. No payment was wrong where Haiku and Sonnet agreed, in 4,688.
+landed passage blind for the lines feeding a running sum, and `--third` a third model where those
+two differ. A reading is testimony, never a fact: each further reading is kept in its own file
+beside the first (`tale-007.<model>.canon`) and landed as a partial reading (`restate`, `of` the
+other readings' files): what it alone writes lands as its own, a line another reading wrote alike it
+asserts, and one another wrote and it did not it disputes, an attestation that this writer read the
+source and did not write it so. Nothing any reader wrote is taken out, and facts stand per file, so
+two readings may state one amount slot two ways. Which statements count is a rule over that record,
+set per predicate: `; readings any` (the default) counts what any reading wrote, `majority` what
+more readings wrote than read the passage and wrote otherwise, `all` what no reading disputes, and a
+person's acceptance settles any. The world's view applies it, so every reader counts the same
+statements, and `build` lists each disputed statement with its counts and whether it counts. Two
+of three settling a payment line is `; readings majority`, one policy among others. Neither model
+wins by rank, since on the 12,800-scene exam each was right where the other was wrong. No payment
+was wrong where Haiku and Sonnet agreed, in 4,688.
 
 What decides fidelity is measured, not assumed: on the frontier exams (533 keyed questions over
 worlds of 200 to 3,200 scenes) a cheap model writing against the build and answering through the
 readers came within 0.6 to 3.4 percent of a strong model rereading the whole text, at a ninth of
 the cost. The write is where the cost sits, which is why a trial traces who wrote.
 
-`musai scribe <source>` is the loop as one verb, and every surface's: each call takes the first
-passage not landed, and answers the brief to write its file, the findings to fix it, or the landing.
+`musai scribe <source> --watch <questions>` is the loop as one verb, and every surface's. Nothing
+is read but for a question: the world is the materialized view of the questions asked so far, and
+reading every passage for everything it states is asked for by name (`--whole`). A question in
+words (`--question`, or typed when a call at a terminal names none) becomes a watch file the
+command's model writes and scribe checks, kept beside the canon; elsewhere a call naming no
+question is refused. Each call takes the first passage not landed, and answers the brief to write its file, the findings to fix it, or the landing.
 Only how a line is written blocks a landing, an unread line or a moment cut loose from story order;
 a broken law or a contradiction is the text's, lands, and is listed as noticed, since a scribe
-retried against it would learn to hide what the source really says. A caller that is a model is the
+retried against it would learn to hide what the source really says. A date orders story time only
+where the stated order leaves two moments open, so one misread date cannot tangle the rest; a date
+the stated order contradicts is noticed (`misdated`), naming both dates' lines, either of which a
+reread can check. A caller that is a model is the
 scribe and calls again; with a command (`-- claude -p --model <id>`) the verb drives it unattended,
 the brief on its stdin, until every passage lands or one spends its tries. Each landed statement
 cites the canon line and the passage's lines; traced, its attestation names the session and the
 model. A text's own conventions (how its scenes name moments, which predicates it keeps) go in a
 file `--conventions` puts in every brief. A person accepts a passage from a terminal; a call relayed through a model or a process cannot.
 
+Reading is a build. A reading is a step (see Steps): the reader's command, its brief and the try,
+its reply kept under their digest, so a rerun, a resume after a crash or a second call that asks
+the same brief pays nothing, and a new reader rereads only what it is asked. Readings run ahead of landing in waves (`--parallel`, default 6): the first passage alone, then a
+wave at a time, each brief carrying what was declared before its wave; landing stays one passage at
+a time, in order, and is cheap. A passage read ahead does not see the passage just before it, so an
+order between its moments and the earlier ones that its reader left open blocks its landing, and
+the fix asks for the `after`. Each first file carries a digest of its passage's words (`# read
+from:`); a passage whose words change is read again, its further readings unsaid, and the landing
+replaces what the old file declared. On an 800-scene retold novel (17 passages) this took a cheap
+model alone from 25 to 9 minutes, and three readers from 43 to 12 minutes and $3.19 to $1.73, every
+keyed question right; a fresh workspace given the steps replayed the whole text for nothing.
+
+Readers form a ladder. `--escalate <model>` (repeatable, cheapest first) names stronger readers
+above `--model`; each runs the same command with the model's id swapped. A passage goes up a rung
+when the reader below spends its tries, gives one reply again unchanged, or replies with nothing,
+which is how a script declines a passage it cannot parse; read ahead, an empty reply sends the
+passage up at once, so climbing costs no wave. What a higher rung writes lands under its own
+model. So a text that is regular where it is regular (a log, a ledger, a table) is read by a script
+for nothing, and a model reads only the rest. A strong model on disagreement is `--third`.
+
+A law is a checksum. A text's own redundancy, a purse that never goes below nothing, points at
+the few lines a misreading can sit in, so a second reading need not read everything.
+`scribe --second <model> --recheck` reads nothing twice while passages land; once all have landed,
+each bound law's first break per subject names the blocks (a marked line and the lines after it, by
+`--marks`) nearest before it that could hold the misreading: one whose line on the sum, read
+otherwise, could cover the shortfall, or one naming the subject that gives it no line on the sum at
+all, as a payment left out does. The second model reads those blocks again, a few per break a
+round, its reading landing as testimony scoped to their moments (`at`), so it disputes nothing it
+did not read, and `--third` settles where the two differ; rounds go on until no break points at a
+block not yet read again. Replayed on the 25,600-scene exam's Haiku reading, which held 20 errors
+that move a purse (8 swapped payers, 2 wrong names or signs, 10 payments left out), rereading
+about 3 percent of the scenes this way found all 20.
+
+A search is a reader too, of a narrower kind. An agent with a shell over the text finds by keyword
+and pattern what a passage reader may skim past, and is the one rival that ties musai on long texts;
+so `--search <model>` puts it to work for the readings rather than against them. With `--watch`, it
+runs once as the reading starts (the command sees `MUSAI_SCRIBE_READING=search` and hands its model a
+shell), briefed with the watched predicates and the questions, and writes to a file musai names
+(a reply holds far less than a shell agent extracts from a book) statements each citing a line of
+the text and the words there (`# L812 "Sor paid Tier fifteen coins"`). A hit is kept only where those
+words are at that line and the passage holding it places its moment. The search points and never
+votes: a passage where it cites what no reading wrote is read again blind by the search's model as
+an ordinary reader, and by `--third` where the two readings differ, so `; readings majority` has three
+to count; each is testimony like any other. Measured on a 12,800-scene exam, the statements only a search wrote were
+mostly its own parse errors (a reversed payer, a pronoun's wrong man) with the cited words on the
+cited line, which no quote check catches; landed as testimony they entered canon under `any`.
+A search closes no `; assume open`: a grep that found nothing has not read the lines, so absence
+still rests on passage readings alone. What it adds is recall, checked at its line; what the vote,
+the receipts and staleness add to a search is what it lacked.
+
 The world's `at` and `brief` count the holdings only machine readings back ("4 rest only on
 unreviewed machine readings"): any call relayed through a model or a process is one. Not yet built: the label inside `why` and `status`; the finding schema across `check`
 and `audit` beside `build`.
+
+### Reading for questions
+
+An extractor has to decide what matters before anyone asks, and open prose defeats that: a
+drowning written down as "loss" answers no later question about how someone died. So what matters
+is declared first, as questions, and the reading is pulled by them. `scribe --watch <file>` takes
+predicate lines, each with `; means` (the definition a reader applies, which is where a fuzzy
+predicate such as falling in love is pinned), and named Stave questions. Every stated predicate a
+question reads, through its derives and queries, is watched, and one a question asks who knows or
+believes is watched for its learnings too. Each brief names the watched predicates with their
+meanings, a first reading writes the moments and the watched predicates alone (`--whole` asks for
+everything), and
+musai writes into each landed file a mark of what its passage was read for, each predicate with a
+digest of its meaning and mode.
+
+Absence is the hard case: "never fell in love" holds only where every passage was read for love.
+So scribe declares the watched predicates itself, `; assume open` while any passage is unread for
+one, and Stave reads an unstated slot of an open predicate as open, not false: `not` and `no` over
+it answer open, and a total over it is what the record holds so far, never the whole. Every
+reader, not only the scribe, sees that, and `ask` names the predicates a question reads and those
+not yet whole. A question that needs a predicate no reading was asked for is the hole; the next
+scribe call reads each landed passage again for the missing predicates alone, batched one call per
+passage into a file beside the first (`tale-007.r1.canon`), so the cost grows with each new
+predicate and passage, never with each question, and a changed meaning is a new reading. Once every
+passage is read for what they read, each question is answered with the lines it rests on.
+
+Openness is closed where the text was read. The declared predicate carries `; covered s0..s2079`,
+the story time of the passages read for it, each run of consecutive passages from its first moment
+to its last, since a text tells its time in order; Stave reads a slot there as closed, provided no
+uncovered point lies before it, since an inertial or summed value may rest on any earlier
+statement. A question whose every read lies at or before one moment has that moment as its
+horizon (Stave's `horizon`: `?m before s2000` bounds the rows, and each `some n ... n before ?m`
+nested in them); once the passages through it are read and nothing in the answer is open, the
+text after it cannot move a row, and scribe stops, `settled`, leaving the rest unread. A question
+with no horizon, "who never lied" over the whole book, reads the whole book, as it must.
+A standing question is asked again after each landing rather than maintained by an incremental
+evaluator: at 12,800 scenes an ask costs a second or two against a landing's ten, and a settled
+answer is kept, not asked again.
+Measured with a cheap model on an invented twelve-scene text, the focused reading answered the
+absence question exactly for three cents, and later questions of promises and of who knows cost
+four cents of rereads; a full reading with the same questions found fewer of the payments, so
+declaring the questions first buys accuracy as well as cost.
+
+An answer is honest about what it does not know yet. While a scribe call runs, each watched
+question is answered after every landing, with its values so far and the passages not yet read for
+it ("so far: 12 passage(s) not yet read"), so a reader can stop when the answer is good enough. A
+total whose readings leave statements unsettled, a payment one reading wrote and another disputed
+with no majority either way, reads as the counted value with its bounds ("between 63 and 72: 1
+statement(s) its readings leave unsettled"): each slot counts its outvoted values out, and a slot
+nothing counted adds 0 as its other end. The bounds close as more readers settle the slots. On
+the 800-scene retold novel read by three models, all 16 counted purses at two late moments were the
+true ones, and each of the 8 ranges beside them held the truth.
 
 ## Architecture
 
@@ -294,13 +411,36 @@ trusted only as far as that performer is.
 - **Controls.** `--without <paths>` runs the same command on the tree with those paths held as a
   base commit holds them; it must answer no, or the claim reads `undecided`: nothing shows the
   command tells the change apart.
-- **Targets.** A check over targets (`--targets`, `docs --targets`) is one claim per version, each
-  stale when its own input moves; a run re-checks only what is not settled.
+- **Targets.** A check over targets (`--targets`) is one claim per version, each stale when its own
+  input moves; a run re-checks only what is not settled.
 - **Testimony.** A model's or a person's answer is a run too: the prompt and the definition it was
   given as substrates by digest, the model resolved at the call, the transcript as output, the
   records it was shown as its read-set, so a judgment goes stale by the same trace a check does.
 - **Never evidence.** A hand run in a session, a summary, a trace, a peer's receipt over other
   bytes than the caller's tree: each can prompt a look and none decides a claim.
+
+## Steps
+
+A step is a pure call: a command, the input it is handed, the variables it is handed beyond its
+performer's, and the digest of everything else it reads (a file, a program, an image as the engine
+holds it, an earlier step's testimony). What it answers, its exit and its output, is its testimony,
+kept under the digest of all of that. Every verb that turns an input and a question into testimony
+runs steps on the one kernel part (`packages/run`, `Steps`): a scribe's reader, a docs runner, and
+whatever reads next (a log parser, a query, a person's ruling). A build asks for steps; one already
+held costs nothing, and only a step whose inputs moved is performed again.
+
+- **Early cutoff.** A step that reads an earlier one names that one's testimony by digest, never its
+  inputs, so an earlier step performed again that answers the same rebuilds nothing after it.
+- **They travel.** Steps are kept in `.musai/steps/`, beside the records and outside `local/`, so any
+  channel carries them: a CI cache, a copied folder, a commit. A held step counts only where this
+  machine made it or a vouch names it: one manifest a build signs with the workspace key, naming
+  each step it made and its testimony's digest, verified once against the workspace's allowed
+  signers. A teammate's steps count once their key is trusted; a CI that keeps one key
+  (`MUSAI_WORKSPACE_KEY`, or its cached `.musai/`) reruns nothing it already ran; a step whose file
+  was changed after its vouch is performed again.
+- **Not a receipt.** A receipt is a record a claim cites, measured, traced and minted per run, for a
+  stranger to re-run; a step is the build's memory, cheap enough for every example of a docs tree.
+  A step's testimony that someone states as true becomes a claim the usual way, by a check.
 
 ## Status
 
@@ -403,9 +543,12 @@ codes name the caller's next move:
 Musai ships packs as Stave vocabularies (`packages/packs/packs/`) and modules where a pack needs
 folds, readers or operations (`musai map` lists them):
 
-- **Docs check.** `docs --in <tree> --lang <lang> [--targets …] -- <runner>` makes every code
-  example of a documentation tree a check, per version, the runner deciding which failures are the
-  page's. It found 13 real errors in 459 examples of one product's guides.
+- **Docs check.** `docs --in <tree> --lang <lang> [--targets …] -- <runner>` runs every code
+  example of a documentation tree as a step, per version, the runner deciding which failures are the
+  page's, under a declared environment. A second call runs only the examples whose page, runner,
+  programs or image moved. A failing example is also checked as a claim, once while its step
+  stands, so each failure carries a receipt a maintainer reruns (`why`, `script`); the whole guide's
+  39 failures cost 135 s of receipts, once. It found 13 real errors in 459 examples of one product's guides.
 - **Incident drills.** Injects on a clock, role views as minds, an after-action record; a model
   holding the drill through the ledger made 2 faults where one holding the secret in its prompt
   made 36 to 53, at a quarter of the cost.

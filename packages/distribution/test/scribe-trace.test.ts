@@ -67,14 +67,14 @@ describe("a scribe's attestations name its session and model only where the call
 
   test("lands an untraced reading with no model, session or harness, still unreviewed, and accepts it", async () => {
     const context = await folder();
-    const driven = await runHandler(scribeRun, { source: "tale.md", size: 200, command: HONEST }, context);
+    const driven = await runHandler(scribeRun, { whole: true, source: "tale.md", size: 320, command: HONEST }, context);
     expect(driven).toMatchObject({ step: "done", landed: 2 });
     expect(driven.unreviewed).toBeGreaterThan(0);
     const landed = await attestations(context, "agent");
     expect(landed.length).toBeGreaterThan(0);
     expect(landed.every((each) => each.session === undefined)).toBe(true);
 
-    const accepted = await runHandler(scribeRun, { source: "tale.md", size: 200, accept: 0 }, context);
+    const accepted = await runHandler(scribeRun, { whole: true, source: "tale.md", size: 320, accept: 0 }, context);
     expect(accepted.step).toBe("accepted");
     expect(accepted.unreviewed).toBeLessThan(driven.unreviewed);
     const asserted = await attestations(context, "person");
@@ -85,11 +85,11 @@ describe("a scribe's attestations name its session and model only where the call
   test("names the session, its harness and the model when traced, refusing a traced call with no model", async () => {
     const context = await folder();
     await expect(
-      runHandler(scribeRun, { source: "tale.md", size: 200, trace: true, command: HONEST }, context),
+      runHandler(scribeRun, { whole: true, source: "tale.md", size: 320, trace: true, command: HONEST }, context),
     ).rejects.toThrow("name the model that writes the canon");
     const driven = await runHandler(
       scribeRun,
-      { source: "tale.md", size: 200, trace: true, model: "scribe-model-1", command: HONEST },
+      { whole: true, source: "tale.md", size: 320, trace: true, model: "scribe-model-1", command: HONEST },
       context,
     );
     expect(driven).toMatchObject({ step: "done", landed: 2 });
@@ -100,7 +100,11 @@ describe("a scribe's attestations name its session and model only where the call
       true,
     );
 
-    const accepted = await runHandler(scribeRun, { source: "tale.md", size: 200, trace: true, accept: 0 }, context);
+    const accepted = await runHandler(
+      scribeRun,
+      { whole: true, source: "tale.md", size: 320, trace: true, accept: 0 },
+      context,
+    );
     expect(accepted.step).toBe("accepted");
     expect(accepted.unreviewed).toBeLessThan(driven.unreviewed);
     const asserted = await attestations(context, "person");
@@ -111,7 +115,11 @@ describe("a scribe's attestations name its session and model only where the call
   test("traces every scribe in a folder whose trust branch sets trace, without the flag", async () => {
     const context = await folder();
     await runHandler(configSet, { key: "trace", value: "true" }, context);
-    await runHandler(scribeRun, { source: "tale.md", size: 200, model: "scribe-model-1", command: HONEST }, context);
+    await runHandler(
+      scribeRun,
+      { whole: true, source: "tale.md", size: 320, model: "scribe-model-1", command: HONEST },
+      context,
+    );
     const landed = await attestations(context, "agent");
     expect(landed.length).toBeGreaterThan(0);
     expect(landed.every((each) => each.session?.model === "scribe-model-1")).toBe(true);

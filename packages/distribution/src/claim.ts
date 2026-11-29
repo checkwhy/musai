@@ -60,6 +60,7 @@ import {
   parseInvariance,
   performedRun,
   READS_ANNOTATION,
+  REVERTED_ANNOTATION,
   type RecordId,
   type ResourceDescriptor,
   type RulingRecord,
@@ -394,7 +395,8 @@ function measuredOnce<T>(opened: Workspace, key: string, measure: () => Promise<
 
 export function measureTreeOnce(opened: Workspace, declared: ResourceDescriptor): Promise<string | undefined> {
   const reads = declared.annotations?.[READS_ANNOTATION] ?? "";
-  return measuredOnce(opened, `tree:${declared.name!}:${reads}`, () => measureTreeNow(opened, declared));
+  const reverted = declared.annotations?.[REVERTED_ANNOTATION] ?? "";
+  return measuredOnce(opened, `tree:${declared.name!}:${reads}:${reverted}`, () => measureTreeNow(opened, declared));
 }
 
 /** The first working tree under the runs that moved, as `measure` reads it and the kernel compares

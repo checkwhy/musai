@@ -36,6 +36,19 @@ predicate ship   changes
 | `many` | every stated value holds at once: traits, habits, events of a life |
 | `amount` | a running sum of `+ N` / `- N`, as money or a cost |
 
+`; assume open` marks a predicate whose record is not whole yet, as one a text has not been read
+through for: what no line says of it is open, not false, so `not` and `no` over it answer open and
+a total over it is what the lines so far add up to, never the whole. `; covered s0..s40, s90` names
+the story time the text was read through for it: there, and only where no unread moment lies before,
+what no line says is false again. `musai scribe --watch` sets both from what each passage was read
+for.
+
+`; readings majority` says how many readings of a passage must write a statement of the predicate
+for it to count, where more than one model reads the text (`musai scribe --second`, `--third`):
+`any` (the default) counts what any reading wrote, `majority` what more readings wrote than read
+the passage and wrote otherwise, `all` what no reading read otherwise. Every reading stays on record
+as its reader's; the predicate's line decides what counts, and a person's acceptance always does.
+
 ## Moments: story time
 
 ```canon

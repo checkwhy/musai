@@ -1,15 +1,57 @@
 import type { Problem } from "./canon.ts";
 import { zoned } from "./clock.ts";
-import { type Compilation, declaredWorlds, type Filled, type Landing, located } from "./declare.ts";
+import { type Compilation, declaredWorlds, type Filled, type Landing, located, rowSignature } from "./declare.ts";
 import { begins, breakLine, breaksOf, ends, fallsAfter, fallsOn, Lawbook, lawsOf, StoryClock, ZERO } from "./laws.ts";
 import { type Finding, gapOfBook, lintOf, Manuscript } from "./lint.ts";
 import { namesThatMayBeOne } from "./names.ts";
-import { ids } from "./rows.ts";
+import { recordLine } from "./prose.ts";
+import { ids, isFact } from "./rows.ts";
 import { type Brought, type Found, type FoundRow, staveChecks } from "./stave.ts";
 import type { Worlds } from "./worlds.ts";
 
 /** Asked of the author, never counted against the world: two spellings may be two people. */
 const NAMES = "names that may be one";
+
+/** Statements the readings of their passage wrote differently: listed, counted toward nothing. */
+const READINGS_GROUP = "readings";
+
+/** Each statement of the built files some reader read otherwise: how many readings wrote it, how
+ * many did not, and whether its predicate's ; readings lets it count. */
+function readingsOf(compilation: Compilation, worlds: Worlds): Found {
+  const asked = new Map<string, string>();
+  const mine = worlds.mine(compilation.world, null);
+  for (const row of mine) {
+    if (row.kind === "predicate" && row.name !== null) {
+      asked.set(row.name, row.readings ?? "any");
+    }
+  }
+  const counted = new Set(worlds.view(compilation.world, null).map((row) => row.record));
+  const files = new Set(compilation.files);
+  const rows = [
+    ...new Map(
+      mine
+        .filter(
+          (row) => isFact(row) && row.retract === 0 && files.has(row.declared as string) && (row.disputes ?? 0) > 0,
+        )
+        .map((row) => [row.record, row]),
+    ).values(),
+  ];
+  const found = rows.map((row) => {
+    const counts = counted.has(row.record);
+    const at = compilation.places.get(row.declared + "\u0000" + rowSignature(row)) ?? (row.declared as string);
+    const says =
+      recordLine(row).trim() +
+      ": " +
+      (row.writings ?? 0) +
+      " reading(s) wrote it, " +
+      (row.disputes ?? 0) +
+      " read the passage otherwise; under ; readings " +
+      (asked.get(row.predicate as string) ?? "any") +
+      (counts ? " it counts" : " it does not count");
+    return { at, code: counts ? "settled" : "unsettled", says, restsOn: [] };
+  });
+  return { lines: found.map((each) => each.at + ": " + each.says), rows: found };
+}
 
 /** A problem as a person reads it: where, what is wrong, and the line's own words. */
 export function problemLine(found: Problem): string {
@@ -81,6 +123,7 @@ export function answerBuild(
   files: readonly { path: string; text: string }[],
   filled: readonly Filled[] | undefined,
   places: ReadonlyMap<string, string>,
+  checks?: readonly string[],
 ): unknown {
   const world = compilation.world;
   const declared = declaredWorlds(name, compilation, worlds);
@@ -91,7 +134,14 @@ export function answerBuild(
     };
   }
   const brought = filled.flatMap((fill) => fill.answers.map((answer) => answer.output as Brought));
-  const stave = staveChecks(compilation, files, brought, declared.view(world, null), places);
+  const stave = staveChecks(
+    compilation,
+    files,
+    brought,
+    declared.view(world, null),
+    places,
+    checks === undefined ? undefined : new Set(checks),
+  );
   const findings: { readonly check: string; readonly found: readonly string[]; readonly data: unknown }[] = [];
   const push = (check: string, found: Found | undefined): void => {
     findings.push({ check, found: found?.lines ?? [], data: { rows: found?.rows ?? [] } });
@@ -114,6 +164,7 @@ export function answerBuild(
     push(title, found);
   }
   push(NAMES, namesThatMayBeOne(declared.view(world, null), compilation.declared));
+  push(READINGS_GROUP, readingsOf(compilation, worlds));
   const book = new Manuscript(declared.view(world, null));
   // The plot lists a setup nothing pays off, so the lint leaves it out.
   const linted = lintOf(book, gapOfBook(book, undefined)).filter(
@@ -138,7 +189,13 @@ export function answerBuild(
     unchanged: compilation.unchanged,
   };
   // A type lint, a dispute and a brought view are listed and count toward no finding.
-  const uncounted = new Set(["types", "disputes, where a character says otherwise", NAMES, ...stave.views.keys()]);
+  const uncounted = new Set([
+    "types",
+    "disputes, where a character says otherwise",
+    NAMES,
+    READINGS_GROUP,
+    ...stave.views.keys(),
+  ]);
   const broken =
     findings.filter((each) => !uncounted.has(each.check)).reduce((total, each) => total + each.found.length, 0) +
     stave.data.types.filter((each) => each.severity !== "lint").length;

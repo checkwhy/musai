@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1430,6 +1430,24 @@ describe("init and the module verbs, through the built binary", () => {
       expect(stderr).toContain(`made the workspace ${join(home, ".musai")}, as \`init\` would`);
       expect(await readdir(join(home, ".musai"))).not.toEqual([]);
       expect(await readdir(here)).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await rm(here, { recursive: true, force: true });
+    }
+  });
+
+  test("a first docs check makes the operator's workspace, as a first check does", async () => {
+    const home = await mkdtemp(join(tmpdir(), "musai-cli-docs-home-"));
+    const here = await mkdtemp(join(tmpdir(), "musai-cli-docs-here-"));
+    try {
+      await writeFile(join(here, "page.md"), "# A page\n\n```sh\ntrue\n```\n");
+      const { stderr } = await execa(
+        "node",
+        [CLI_PATH, "docs", "--in", "page.md", "--tool", "node", "--", "node", "-e", "process.exit(0)"],
+        { cwd: here, env: operatorEnvironment(home), extendEnv: false },
+      );
+      expect(stderr).toContain(`made the workspace ${join(home, ".musai")}, as \`init\` would`);
+      expect(await readdir(join(home, ".musai"))).not.toEqual([]);
     } finally {
       await rm(home, { recursive: true, force: true });
       await rm(here, { recursive: true, force: true });

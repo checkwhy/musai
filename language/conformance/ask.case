@@ -110,3 +110,42 @@ ask bram knows cass.trade = smuggler at story-time: noon is holds
   rests reed.canon:10, reed.canon:12
 ask bram knows bram.in = Quay at story-time: noon is holds
   rests reed.canon:14
+
+=== case an-absence-before-a-moment-is-read-at-the-places-a-value-is-first-stated-and-nowhere-it-is-carried
+--- document reed.canon
+world reed uses musai.world@1
+predicate in moves
+moment dawn
+moment noon after dawn
+moment dusk after noon
+@dawn
+  cass.in = Mill
+  bram.in = Quay
+@noon
+  bram.in = Mill
+--- expect
+ask some n: cass.in = Mill at story-time: n and n after noon is holds
+  rests reed.canon:7
+ask some n: bram.in = Mill at story-time: n and n before noon is fails
+  rests reed.canon:8
+ask some n: cass.in = Mill at story-time: n and bram.in = Mill at story-time: n is holds
+  rests reed.canon:7, reed.canon:8, reed.canon:10
+ask bram.in = Quay at story-time: ?m and not (some n: bram.in = Mill at story-time: n and n before ?m) is holds
+  row dawn rests reed.canon:8
+
+=== case a-predicate-assumed-open-reads-closed-where-its-source-was-read-through-for-it
+--- document reed.canon
+world reed uses musai.world@1
+predicate lied many ; assume open ; covered dawn..noon
+moment dawn
+moment noon after dawn
+moment dusk after noon
+@noon
+  cass.lied = bram
+--- expect
+ask some z: bram.lied = z at story-time: noon is fails
+ask some z: bram.lied = z at story-time: dusk is open
+  unsettled open lied(bram)
+ask cass.lied = bram at story-time: ?m and not (some n: cass.lied = bram at story-time: n and n before ?m) is holds
+  row noon rests reed.canon:7
+ask not (some n: some z: bram.lied = z at story-time: n and n before dusk) is holds

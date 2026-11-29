@@ -135,6 +135,21 @@ export const PREDICATE_INPUT = {
         "changes: may take a new value at any later moment, and plot asks what causes each change; moves: changes as freely, needing no cause, as where someone is or the weather; fixed: one value for all time, as a birthplace; once: no later moment states another value, as death or blindness; many: holds every value stated at once, as friends, habits or the events of a life; amount: a running sum of what each fact adds or takes away, as money or a cost",
     },
     means: { type: "string", description: "what the predicate says, in a sentence" },
+    assume: {
+      enum: ["open"],
+      description:
+        "open: the record of it is not whole yet, as a text not every passage of which was read for it, so what no statement says is open rather than false",
+    },
+    covered: {
+      type: "string",
+      description:
+        "with assume open, the spans of story time the text was read through for it, as s0..s40, s90: there what no statement says is false, not open",
+    },
+    readings: {
+      enum: ["any", "majority", "all"],
+      description:
+        "how many readings of a passage must write a statement of it for the statement to count: any (one suffices, the default), majority (more readers wrote it than read the passage for it and did not), all (no reader that read for it left it out); a person's acceptance always counts",
+    },
     retract: { type: "boolean", description: "unsays the predicate, refused while a statement still uses it" },
   },
 };
@@ -985,13 +1000,44 @@ export const DECLARE_INPUT = {
     restate: {
       type: "boolean",
       description:
-        "a second writer's partial reading: a line it leaves out is not unsaid, and declare asserts each line held alike and disputes each held fact it states otherwise, landing and changing nothing",
+        "a further reader's partial reading, its testimony: a line it leaves out is not unsaid, a statement it alone writes lands as its own, each line held alike it asserts and each held fact it states otherwise or leaves out it disputes, correcting nothing; the predicate's ; readings decides which statements count",
     },
     over: {
       type: "array",
       items: { type: "string", minLength: 1 },
       description:
         "with restate, the predicates the reading covers, so a held fact on one it leaves out is disputed too; absent, the predicates it states",
+    },
+    of: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      description:
+        "with restate, the files of the other readings of the same passage: a line written alike there is asserted, a fact there the reading leaves out or states otherwise is disputed, and the reading's own lines land in its own file",
+    },
+    at: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      description:
+        "with restate, the moments the reading read, where it read only some of the passage: it disputes only what the other readings state at them",
+    },
+    testifies: {
+      enum: ["both", "disputes"],
+      description:
+        "with restate, what the reading testifies: both (the default) what it holds alike and what it reads otherwise; disputes, for a reader answering a later reading of its passage, its own lines asserted when they landed",
+    },
+  },
+};
+
+/** The build's input: the files, and the finding groups it checks, all where none is named. */
+export const BUILD_INPUT = {
+  ...DECLARE_INPUT,
+  properties: {
+    ...DECLARE_INPUT.properties,
+    checks: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      description:
+        "only the finding groups named, as story-order, so a long world's build skips the checks a caller reads later; absent or empty, every check",
     },
   },
 };
@@ -1073,6 +1119,11 @@ export const ASK_INPUT = {
         "canon files or folders to ask instead of the declared world: a proposal before it lands, or the holes only files declare",
     },
     limit: { type: "integer", minimum: 1, description: "the most rows to list, 20 if absent; the rest are counted" },
+    reads: {
+      type: "boolean",
+      description:
+        "true answers only which stated predicates the question reads, which are not yet whole and which it asks who knows, evaluating nothing",
+    },
   },
 };
 

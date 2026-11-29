@@ -21,6 +21,7 @@ import {
   rowSignature,
   type SourcedCall,
   type SourceFile,
+  type Testifies,
 } from "./declare.ts";
 import { ReaderRefusal, respond, respondError, VerbRefusal } from "./errors.ts";
 import type {
@@ -213,21 +214,31 @@ export function worldModule(name: string): (requestBytes: Uint8Array) => Uint8Ar
           return respond({ kind: "request", reads: readsFor(sources, view) });
         }
         const named = call.files.filter((file) => namedBy(sources, file.path));
-        const { restate, over } = call.arguments as { readonly restate?: boolean; readonly over?: readonly string[] };
+        const { restate, over, of, testifies, at } = call.arguments as {
+          readonly restate?: boolean;
+          readonly over?: readonly string[];
+          readonly of?: readonly string[];
+          readonly testifies?: Testifies;
+          readonly at?: readonly string[];
+        };
         const restating = restate === true;
-        const compilation = compileWorld(name, world, sources, named, worlds, restating, over);
+        const compilation = compileWorld(name, world, sources, named, worlds, restating, over, of, testifies, at);
         if (request.contribution === "reader") {
           const places = recordPlaces(name, world, view, call.files, named, worlds);
-          return respond(answerBuild(name, compilation, worlds, named, call.filled, places));
+          const { checks } = call.arguments as { readonly checks?: readonly string[] };
+          // A command line passes an option it was not given as an empty list.
+          const only = checks === undefined || checks.length === 0 ? undefined : checks;
+          return respond(answerBuild(name, compilation, worlds, named, call.filled, places, only));
         }
         if (restating) {
-          return compilation.held.length + compilation.disputed.length === 0
+          const plan = restatePlan(name, compilation) as { readonly attest: readonly unknown[] };
+          return plan.attest.length === 0
             ? respondError(
                 "invalid-input",
                 { world },
-                "no line of the files is held alike or read otherwise: nothing to restate",
+                "no line of the files is new, held alike or read otherwise: nothing to restate",
               )
-            : respond(restatePlan(compilation));
+            : respond(plan);
         }
         if (compilation.problems.length > 0) {
           return respondError(
@@ -421,7 +432,12 @@ function recordPlaces(
 }
 
 type QuestionCall = SourcedCall & {
-  readonly arguments: { readonly world: string; readonly question: string; readonly limit?: number };
+  readonly arguments: {
+    readonly world: string;
+    readonly question: string;
+    readonly limit?: number;
+    readonly reads?: boolean;
+  };
 };
 
 /** A question asked of the declared world's records, or of canon files as they would land. */
@@ -437,11 +453,13 @@ function answerQuestion(name: string, asking: boolean, call: QuestionCall): Uint
     const answer = asking ? answerAsk : answerSolve;
     if (sources.length === 0) {
       const view = worlds.view(asked.world, null);
-      if (call.files === undefined && view.some((row) => row.declared !== null)) {
+      // Which predicates a question reads rests on no line, so it reads no file to place one.
+      const placed = !(asking && asked.reads === true);
+      if (placed && call.files === undefined && view.some((row) => row.declared !== null)) {
         return respond({ kind: "request", reads: readsFor([], view) });
       }
       const { session, printed } = readRecords(view, asked.world);
-      const places = recordPlaces(name, asked.world, view, call.files ?? [], [], worlds);
+      const places = placed ? recordPlaces(name, asked.world, view, call.files ?? [], [], worlds) : new Map();
       return respond(answer(session, recordLines(printed, places), asked));
     }
     if (call.files === undefined) {

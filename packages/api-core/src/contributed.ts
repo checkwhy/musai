@@ -174,11 +174,12 @@ export async function applyContributedOperation(
   admitDrafts: DraftAdmission,
   read: readonly EvidenceEdge[] = [],
   decidedAt?: string | null,
+  held: "refused" | "lands-nothing" = "refused",
 ): Promise<AppliedPlan> {
   const operation = `${declaration.id}@${declaration.version}`;
   const principal = await planPrincipal(plan, declaration, opened, context, undefined);
   await admitPlanRecordingRefusal(plan, { ...declaration, contributed: true }, opened, context, principal);
-  const realised = await realisePlan(plan, opened, context, operation, principal);
+  const realised = await realisePlan(plan, opened, context, operation, principal, held);
   await admitAnyDraft(plan, realised, operation, opened, read);
   await admitDrafts(plan, realised, operation, opened);
   // A plan with needs lands their receipts first, so only one without them can hold its own tip.
@@ -245,7 +246,12 @@ export async function planAndApply(
   installed: Pick<InstalledOperation, "moduleName" | "entry">,
   args: Record<string, unknown>,
   readFrom: readonly string[] | undefined,
-  drafts: { readonly admitDrafts: DraftAdmission; readonly citeDrafts?: DraftCitation },
+  drafts: {
+    readonly admitDrafts: DraftAdmission;
+    readonly citeDrafts?: DraftCitation;
+    /** Whether a plan whose every record is held lands nothing rather than refusing. */
+    readonly held?: "refused" | "lands-nothing";
+  },
   refused?: { readonly as: string; readonly seen: (error: EnvelopeError) => void },
 ): Promise<{ readonly applied: AppliedPlan; readonly diagnostics: readonly Diagnostic[] }> {
   const { id, version, effect, authority } = installed.entry as OperationContributionEntry;
@@ -268,6 +274,7 @@ export async function planAndApply(
         drafts.admitDrafts,
         cited.read,
         decidedAt,
+        drafts.held,
       );
       return { applied, diagnostics: response.diagnostics };
     } catch (error) {

@@ -3,6 +3,7 @@ export const FINDING_REASONS = [
   "empty",
   "cut-off",
   "uncovered",
+  "other-world",
   "unknown-name",
   "unordered",
   "law",
@@ -67,6 +68,8 @@ interface FoundRow {
   readonly code: string;
   readonly says: string;
   readonly restsOn: readonly string[];
+  /** The finding's parameters, then its columns, as its declaration orders them. */
+  readonly values?: readonly string[];
 }
 
 /** What a world's build answers as data, in the parts a finding is read from. */
@@ -84,6 +87,7 @@ const BY_CHECK: Readonly<Record<string, FindingReason>> = {
   lint: "lint",
   "story order": "unordered",
   "names that may be one": "may-be-one",
+  readings: "disagreed",
 };
 
 /** Listed beside the findings and counted toward none, as the build itself counts them. */
@@ -95,7 +99,7 @@ function nearestIn(text: string): string | null {
 
 /** A build's answer as findings, unread lines first; a check's finding is kept only where it
  * cites `file`, so what earlier files already showed is not shown again. */
-export function findingsOf(data: BuildData, file: string): Finding[] {
+export function findingsOf(data: BuildData, file: string, readAhead = false): Finding[] {
   const unread = data.problems.map(
     (problem): Finding => ({
       file: problem.path,
@@ -124,8 +128,10 @@ export function findingsOf(data: BuildData, file: string): Finding[] {
               line: row.at === null ? 0 : Number(row.at.slice(split + 1)),
               reason,
               check,
-              // A line cut loose loses all said before it; an open order a text may mean.
-              blocks: row.code === "loose",
+              // An open order a text may mean, unless its reader never saw the passage before it.
+              blocks:
+                row.code === "loose" ||
+                (readAhead && row.code === "unordered" && row.at?.startsWith(file + ":") === true),
               says: row.says.split("\n")[0] as string,
               words: null,
               nearest: nearestIn(row.says),
@@ -152,6 +158,19 @@ export function emptyFinding(text: string, file: string): Finding | null {
   return stated ? null : wholeFileFinding(file, "empty");
 }
 
+/** The finding for a file whose world line names another world than the one scribed into. */
+export function worldFinding(text: string, file: string, world: string): Finding | null {
+  const named = /^world\s+(\S+)/m.exec(text)?.[1];
+  if (named === undefined || named === world) {
+    return null;
+  }
+  return {
+    ...wholeFileFinding(file, "empty"),
+    reason: "other-world",
+    says: "the file names world " + named + ", and this text is scribed into world " + world + ": write world " + world,
+  };
+}
+
 /** A finding about the file as a whole, raised before any build reads it. */
 export function wholeFileFinding(file: string, reason: "empty" | "cut-off" | "uncovered"): Finding {
   return {
@@ -168,10 +187,11 @@ export function wholeFileFinding(file: string, reason: "empty" | "cut-off" | "un
 }
 
 /** The finding for a file that leaves out marks the passage holds (a scene's number, a chapter's
- * title), each mark the first group of `marks`, or its whole match, found in the file as a word. */
+ * title), each mark the first group of `marks`, found as a word on a line that states at it. */
 export function uncoveredFinding(passage: string, text: string, marks: RegExp, file: string): Finding | null {
   const held = [...passage.matchAll(marks)].map((found) => (found[1] ?? found[0]).trim());
-  const missing = [...new Set(held)].filter((mark) => mark !== "" && !new RegExp(wordOf(mark)).test(text));
+  const stating = statingLines(text);
+  const missing = [...new Set(held)].filter((mark) => mark !== "" && !new RegExp(wordOf(mark)).test(stating));
   if (missing.length === 0) {
     return null;
   }
@@ -181,8 +201,18 @@ export function uncoveredFinding(passage: string, text: string, marks: RegExp, f
       `the file leaves out ${missing.length} of the passage's ${new Set(held).size} marks: ` +
       missing.slice(0, 20).join(", ") +
       (missing.length > 20 ? ", ..." : "") +
-      "; write the passage to its last line",
+      "; a moment line only declares a mark: write what the passage states at each, or a bare " +
+      "@ line at one that states nothing, to the passage's last line",
   };
+}
+
+// A declaration orders a mark and a comment names it; neither says the passage was read there.
+function statingLines(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/(^|\s)#.*$/, ""))
+    .filter((line) => !/^\s*moment\s/.test(line))
+    .join("\n");
 }
 
 function wordOf(mark: string): string {

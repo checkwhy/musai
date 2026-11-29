@@ -213,10 +213,12 @@ describe("signing and verifying with the system OpenSSH binary", () => {
     await rm(key.dir, { recursive: true, force: true });
   });
 
-  test("a bare ssh-keygen -Y verify shell invocation with no git configuration reports a good signature", async () => {
+  test("a bare ssh-keygen -Y verify of a seal's listed ids, with no git configuration, reports a good signature", async () => {
     const allowedSignersPath = await writeAllowedSigners(key.dir, allowedSignersLine(key));
     const sigPath = join(key.dir, "raw-check.sig");
-    await writeFile(sigPath, signature);
+    const [, listed, ...signed] = signature.split("\n");
+    expect(JSON.parse(listed as string)).toContain(attestation.id);
+    await writeFile(sigPath, signed.join("\n"));
 
     const result = await execa(
       "ssh-keygen",
@@ -224,7 +226,7 @@ describe("signing and verifying with the system OpenSSH binary", () => {
       {
         env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" },
         extendEnv: false,
-        input: canonicalBytes(attestation.record),
+        input: listed as string,
         reject: false,
       },
     );

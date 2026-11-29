@@ -278,6 +278,7 @@ export class Network<R> {
   private readonly by: Int32Array;
   // Points no chain of steps joins, either way, have no bound between them.
   private readonly joined: Int32Array;
+  private readonly members: number[][];
   private epoch = 0;
 
   constructor(points: readonly string[]) {
@@ -294,6 +295,7 @@ export class Network<R> {
     this.seen = new Int32Array(n);
     this.by = new Int32Array(n);
     this.joined = Int32Array.from({ length: n }, (_, i) => i);
+    this.members = Array.from({ length: n }, (_, i) => [i]);
   }
 
   private root(point: number): number {
@@ -354,9 +356,13 @@ export class Network<R> {
     if ((held !== undefined && (edges.lengths[held] as number) <= step.most) || (u === v && step.most >= 0)) {
       return null;
     }
-    const cycle = this.settle(u, v, step.most);
-    if (cycle !== null) {
-      return [step, ...cycle];
+    if (this.root(u) === this.root(v)) {
+      const cycle = this.settle(u, v, step.most);
+      if (cycle !== null) {
+        return [step, ...cycle];
+      }
+    } else {
+      this.shift(u, v, step.most);
     }
     const back = this.into[v] as Edges<R>;
     if (held === undefined) {
@@ -374,10 +380,38 @@ export class Network<R> {
       back.lengths[at] = step.most;
       back.steps[at] = step;
     }
-    this.joined[this.root(u)] = this.root(v);
+    this.join(u, v);
     this.from.clear();
     this.to.clear();
     return null;
+  }
+
+  /** Moves the smaller of two parts no step joins so `v <= u + most` holds, which keeps every step
+   * within it: a story told in order then costs a step at a time, not a lowering of all before. */
+  private shift(u: number, v: number, most: number): void {
+    const p = this.potential;
+    const first = (p[u] as number) + most - (p[v] as number);
+    if (first < 0) {
+      const [a, b] = [this.members[this.root(u)] as number[], this.members[this.root(v)] as number[]];
+      for (const at of a.length <= b.length ? a : b) {
+        p[at] = (p[at] as number) + (a.length <= b.length ? -first : first);
+      }
+    }
+  }
+
+  private join(u: number, v: number): void {
+    const [a, b] = [this.root(u), this.root(v)];
+    if (a === b) {
+      return;
+    }
+    const [small, large] =
+      (this.members[a] as number[]).length <= (this.members[b] as number[]).length ? [a, b] : [b, a];
+    this.joined[small] = large;
+    const into = this.members[large] as number[];
+    for (const at of this.members[small] as number[]) {
+      into.push(at);
+    }
+    this.members[small] = [];
   }
 
   /** Lowers the schedule so `v <= u + most` holds too (Cotton and Maler 2006), or returns the

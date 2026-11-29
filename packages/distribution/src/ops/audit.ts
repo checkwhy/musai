@@ -95,7 +95,7 @@ export interface DraftAuditOutput {
 
 const STATES: readonly AuditState[] = ["holds", "stale", "fails", "open", "unchecked", "no claim"];
 
-/** How short a claim's sentence may be and still be found inside a draft's. */
+/** How short a claim's sentence may be and still be found inside a longer one of a draft's. */
 const MATCHED_FLOOR = 12;
 
 const STALE_REASONS: ReadonlySet<string> = new Set(["stale", "expired", "unmeasured"]);
@@ -135,8 +135,7 @@ function claimSentences(opened: Workspace, names: readonly string[]): { slot: st
     if (record?.kind !== "claim" || !names.includes(repositoryNamedBy(record.conditions) ?? "")) {
       return [];
     }
-    const normal = normalisedSentence(String(record.conditions["statement"]));
-    return normal.length < MATCHED_FLOOR ? [] : [{ slot, normal }];
+    return [{ slot, normal: normalisedSentence(String(record.conditions["statement"])) }];
   });
 }
 
@@ -474,7 +473,7 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     }
     normals.forEach((normal, at) => {
       for (const { slot, normal: claim } of claimed) {
-        if (normal.includes(claim)) {
+        if (normal === claim || (claim.length >= MATCHED_FLOOR && normal.includes(claim))) {
           add(at, { slot, via: "match" });
         }
       }

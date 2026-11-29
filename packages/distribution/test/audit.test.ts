@@ -69,6 +69,23 @@ describe("a draft audited before it leaves", () => {
     expect(audit.label).toBe("holds");
   });
 
+  test("finds a short claim only where a sentence of the draft is that claim's sentence", async () => {
+    const { context } = await claimedFolder();
+    const short = await runHandler(
+      checkRun,
+      { statement: "tests pass", command: ["node", "-e", "process.exit(0)"], reads: ["tracked.txt"] },
+      context,
+    );
+    const text = "Tests pass. No tests pass on Windows.\n";
+
+    const audit = await runHandler(draftAudit, { text }, context);
+
+    expect(audit.sentences).toMatchObject([
+      { sentence: "Tests pass.", state: "holds", via: "match", claim: short.short },
+      { sentence: "No tests pass on Windows.", state: "no claim" },
+    ]);
+  });
+
   test("finds a claim a code fence names, leaving out its other lines and never footnoting inside it", async () => {
     const { dir, context, checked } = await claimedFolder();
     const file = join(dir, "REPORT.md");

@@ -1,3 +1,4 @@
+import type { Readings } from "./canon.ts";
 import { refusal } from "./errors.ts";
 import type { PredicateKind, Stated } from "./inputs.ts";
 import {
@@ -115,6 +116,7 @@ export function worldsListed(rows: readonly Row[]): string[] {
  * and what it inherits from its bases wherever it says nothing itself. */
 export class Worlds {
   private readonly views = new Map<string, ViewRow[]>();
+  private readonly unsettledRows = new Map<string, ViewRow[]>();
 
   private constructor(
     private readonly byWorld: ReadonlyMap<string, readonly Row[]>,
@@ -303,12 +305,78 @@ export class Worlds {
         reached.add(record);
         return first && !said.has(overrideKey(row));
       });
-    const rows = identified([...unsaying(mine), ...inherited].sort((a, b) => effective(a) - effective(b)));
+    const all = identified([...unsaying(mine), ...inherited].sort((a, b) => effective(a) - effective(b)));
+    const rows = settledBy(all);
     if (path.length === 0) {
       this.views.set(key, rows);
+      const kept = new Set(rows);
+      this.unsettledRows.set(
+        key,
+        all.filter((row) => isFact(row) && row.retract === 0 && !kept.has(row)),
+      );
     }
     return rows;
   }
+
+  /** The statements a reading wrote that the view leaves out, their readings not settling them. */
+  unsettled(world: string, place: number | null): ViewRow[] {
+    this.view(world, place);
+    return this.unsettledRows.get(world + "\u0000" + String(place)) ?? [];
+  }
+}
+
+/** Whether a statement's readings meet what its predicate asks: each reader of its passage
+ * wrote it or disputes it, and a person's acceptance settles it. */
+export function settles(row: Row, readings: Readings): boolean {
+  const writers = row.writings ?? 0;
+  const disputers = row.disputes ?? 0;
+  if (row.reviewed === 1 || disputers === 0) {
+    return true;
+  }
+  return readings === "any" ? writers > 0 : readings === "majority" ? writers > disputers : false;
+}
+
+/** The rows their readings settle: where readings state one slot two ways, the one more wrote,
+ * if its predicate's ; readings lets it count, so every reader of the view counts only that. */
+function settledBy(rows: readonly ViewRow[]): ViewRow[] {
+  if (!rows.some((row) => (row.disputes ?? 0) > 0)) {
+    return rows as ViewRow[];
+  }
+  const asked = new Map<string, Readings>();
+  for (const row of rows) {
+    if (row.kind === "predicate" && row.name !== null) {
+      asked.set(row.name, (row.readings ?? "any") as Readings);
+    }
+  }
+  const readingsOf = (row: Row): Readings => asked.get(row.predicate as string) ?? "any";
+  const slots = new Map<string, ViewRow[]>();
+  for (const row of rows.filter(isFact)) {
+    appendTo(slots, row.subject + "\u0000" + row.predicate + "\u0000" + slotOf(row), row);
+  }
+  const out = new Set<ViewRow>();
+  for (const slot of slots.values()) {
+    const byFile = new Map<string | null, ViewRow[]>();
+    for (const row of slot) {
+      appendTo(byFile, row.declared, row);
+    }
+    if (byFile.size < 2 || !slot.some((row) => (row.disputes ?? 0) > 0)) {
+      for (const row of slot) {
+        if (row.retract === 1 || settles(row, readingsOf(row))) {
+          out.add(row);
+        }
+      }
+      continue;
+    }
+    const standing = [...byFile.values()]
+      .map((rowsOfFile) => bySaid(rowsOfFile).at(-1) as ViewRow)
+      .filter((row) => row.retract === 0 && settles(row, readingsOf(row)))
+      .sort((a, b) => (b.writings ?? 0) - (a.writings ?? 0) || effective(a) - effective(b));
+    const chosen = standing[0];
+    for (const row of chosen === undefined ? [] : (byFile.get(chosen.declared) as ViewRow[])) {
+      out.add(row);
+    }
+  }
+  return rows.filter((row) => !isFact(row) || out.has(row));
 }
 
 /** Kinds whose retraction unsays their slot: it and every row before it there say nothing, or of
@@ -713,7 +781,7 @@ export function speakingRows(rows: readonly ViewRow[]): ViewRow[] {
 
 /** The slot a row stands in, within its subject and predicate: one value's slot is its voice's
  * own, so a correction replaces what that voice said and no other. */
-function slotOf(row: Row): string {
+export function slotOf(row: Row): string {
   const within =
     row.kind === "facts"
       ? row.value

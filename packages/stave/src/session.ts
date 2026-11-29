@@ -1,10 +1,10 @@
 import { typeCheck } from "./check.js";
-import { type Env, Evaluator, type Fn, type Limits, OPEN, type SlotRead, type Truth } from "./eval.js";
+import { conjunctsOf, type Env, Evaluator, type Fn, type Limits, OPEN, type SlotRead, type Truth } from "./eval.js";
 import { type Expr, ExprParser, ParseError, type Term } from "./expr.js";
 import { builtins, spanFunction, writtenBeforeFunction, writtenJustBeforeFunction } from "./functions.js";
 import type { Finding } from "./lex.js";
 import { type Cond, type FillDecl, Program, type QueryDecl, type Statement } from "./program.js";
-import { questionFaults, safetyCheck } from "./safety.js";
+import { predicatesKnown, predicatesRead, questionFaults, safetyCheck } from "./safety.js";
 import { sha256 } from "./sha256.js";
 import { byText, type Ctx, equal, key, numeric, plain, type Span, show, type Value } from "./values.js";
 
@@ -62,6 +62,12 @@ export interface Asked {
   readonly open: readonly AskedRow[];
   readonly rests: readonly Place[];
   readonly unsettled: readonly Unsettled[];
+  /** The stated predicates the question reads, through the derives and queries it names. */
+  readonly reads: readonly string[];
+  /** Those of them assumed open: what no statement says of them is open, not false. */
+  readonly assumedOpen: readonly string[];
+  /** Those of them it asks who knows or believes. */
+  readonly known: readonly string[];
 }
 
 /** How many derivations deep a question's lines are followed back to the statements beneath. */
@@ -504,9 +510,116 @@ export class Session {
     return read === unsure ? read : "stale";
   }
 
-  /** Asks an expression, its `?` variables the columns of its answer; refused where a column is
-   * bound by no positive test or a name is declared nowhere in scope. */
-  ask(text: string, ctx?: Ctx): Asked {
+  /** The stated predicates a question reads, those assumed open and those asked who knows,
+   * found without evaluating it; refused as `ask` refuses. */
+  reads(text: string): Pick<Asked, "reads" | "assumedOpen" | "known"> {
+    const where = this.question(text).where;
+    const reads = predicatesRead(where, this.program);
+    return {
+      reads,
+      assumedOpen: reads.filter((p) => this.program.preds.get(p)?.assume === "open"),
+      known: predicatesKnown(where, this.program),
+    };
+  }
+
+  /** The point a question's answer cannot move past: every place it reads lies at or before it,
+   * so once the record is whole up to there, what comes after changes no row. */
+  horizon(text: string): string | undefined {
+    const where = this.question(text).where;
+    const ats: { readonly term: Term; readonly dim: string; readonly edges: readonly Edge[] }[] = [];
+    let unplaced = false;
+    const reads = (t: Term): boolean =>
+      t.k === "path" ||
+      (t.k === "call" && (this.program.preds.has(t.f) || this.program.derives.has(t.f))) ||
+      Object.values(t).some((v) => typeof v === "object" && v !== null && "k" in v && reads(v as Term));
+    const walk = (e: Expr, edges: readonly Edge[], placed: boolean): void => {
+      switch (e.k) {
+        case "and": {
+          const conjuncts = conjunctsOf(e);
+          const here = [...edges, ...conjuncts.flatMap(edgesOf)];
+          for (const c of conjuncts) {
+            walk(c, here, placed);
+          }
+          return;
+        }
+        case "or":
+          walk(e.a, edges, placed);
+          walk(e.b, edges, placed);
+          return;
+        case "when":
+          walk(e.c, edges, placed);
+          walk(e.t, edges, placed);
+          return;
+        case "quant": {
+          const conjuncts = [...(e.where === undefined ? [] : conjunctsOf(e.where)), ...conjunctsOf(e.body)];
+          const here = [...edges, ...conjuncts.flatMap(edgesOf)];
+          for (const c of conjuncts) {
+            walk(c, here, placed);
+          }
+          return;
+        }
+        case "at":
+          for (const [dim, term] of e.coords) {
+            ats.push({ term, dim, edges });
+          }
+          walk(e.e, edges, true);
+          return;
+        case "not":
+        case "stated":
+        case "in":
+        case "held":
+        case "believes":
+        case "knows":
+        case "is":
+          walk(e.e, edges, placed);
+          return;
+        case "cmp":
+        case "has":
+          unplaced ||= !placed && (reads(e.a) || reads(e.b));
+          return;
+        case "test":
+        case "iskind":
+          unplaced ||= !placed && reads(e.t);
+          return;
+        case "const":
+          return;
+      }
+    };
+    walk(where, edgesOf(where), false);
+    if (unplaced || ats.length === 0) {
+      return undefined;
+    }
+    const names = new Set([
+      ...ats.flatMap(({ edges }) => edges.flatMap(([, later]) => (later.k === "name" ? [later.v] : []))),
+      ...ats.flatMap(({ term }) => (term.k === "name" ? [term.v] : [])),
+    ]);
+    const dim = (ats[0] as { dim: string }).dim;
+    if (ats.some((a) => a.dim !== dim)) {
+      return undefined;
+    }
+    const bounds = (x: string): boolean =>
+      ats.every(({ term, edges }) => {
+        const bounded = new Set<string>();
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const [early, later] of edges) {
+            const under = (later.k === "name" && later.v === x) || (later.k === "var" && bounded.has(later.name));
+            if (under && early.k === "var" && !bounded.has(early.name)) {
+              bounded.add(early.name);
+              grew = true;
+            }
+          }
+        }
+        if (term.k === "var") {
+          return bounded.has(term.name);
+        }
+        return term.k === "name" && this.evaluator.le(dim, term.v, x);
+      });
+    const found = [...names].filter(bounds);
+    return found.find((x) => found.every((y) => this.evaluator.le(dim, x, y)));
+  }
+
+  private question(text: string): { readonly where: Expr; readonly q: QueryDecl; readonly columns: string[] } {
     const where = this.parseExpr(text);
     const q: QueryDecl = {
       use: "query",
@@ -526,8 +639,18 @@ export class Session {
     if (faults.unbound.length > 0) {
       throw new ParseError("no positive test binds " + faults.unbound.map((c) => "?" + c).join(", "));
     }
+    return { where, q, columns };
+  }
+
+  /** Asks an expression, its `?` variables the columns of its answer; refused where a column is
+   * bound by no positive test or a name is declared nowhere in scope. */
+  ask(text: string, ctx?: Ctx): Asked {
+    const { where, q, columns } = this.question(text);
     const here = ctx ?? (this.homes[0] as Ctx);
     const whole = this.readsUnder(where, new Map(), here);
+    const reads = predicatesRead(where, this.program);
+    const assumedOpen = reads.filter((p) => this.program.preds.get(p)?.assume === "open");
+    const known = predicatesKnown(where, this.program);
     if (columns.length === 0) {
       return {
         answer: this.truth(text, here),
@@ -536,6 +659,9 @@ export class Session {
         open: [],
         rests: whole.rests,
         unsettled: whole.unsettled,
+        reads,
+        assumedOpen,
+        known,
       };
     }
     const { holds, open } = this.evaluator.rows(q, [], here);
@@ -555,6 +681,9 @@ export class Session {
       open: undecided.map(({ values, rests }) => ({ values, rests })),
       rests: [],
       unsettled: [...unsettled.values()].sort((a, b) => byText(a.slot, b.slot)),
+      reads,
+      assumedOpen,
+      known,
     };
   }
 
@@ -645,11 +774,11 @@ export class Session {
   }
 
   /** Every finding the vocabularies declare, evaluated in each context the documents state into. */
-  findings(options: { readonly possible?: boolean } = {}): EvalFinding[] {
+  findings(options: { readonly possible?: boolean; readonly groups?: ReadonlySet<string> } = {}): EvalFinding[] {
     const out: EvalFinding[] = [];
     for (const ctx of this.homes) {
       for (const q of this.program.queries.values()) {
-        if (q.use !== "finding") {
+        if (q.use !== "finding" || (options.groups !== undefined && !options.groups.has(q.group ?? ""))) {
           continue;
         }
         for (const args of this.paramTuples(q)) {
@@ -944,4 +1073,14 @@ function canonical(v: Json): string {
   const o = v as { readonly [k: string]: Json };
   const keys = Object.keys(o).sort();
   return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonical(o[k] as Json)).join(",") + "}";
+}
+
+/** An order test, earlier term first: `a before b` and `b after a` are both (a, b). */
+type Edge = readonly [Term, Term];
+
+function edgesOf(e: Expr): Edge[] {
+  if (e.k !== "cmp" || (e.op !== "before" && e.op !== "after")) {
+    return [];
+  }
+  return [e.op === "before" ? [e.a, e.b] : [e.b, e.a]];
 }

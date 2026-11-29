@@ -53,6 +53,9 @@ export interface StoredRow {
   readonly declared?: string;
   readonly kept?: string;
   readonly yielded?: string;
+  readonly assume?: string;
+  readonly covered?: string;
+  readonly readings?: string;
 }
 
 /** A stored row as a query answers it: every column present, and where it stands in the store. */
@@ -115,6 +118,9 @@ export interface Holding {
   readonly from: string;
   readonly contested: boolean;
   readonly stated: readonly Statement[];
+  /** Of a sum: the least and most it comes to if each statement its readings leave unsettled
+   * counts or not, and how many such statements there are. */
+  readonly bounds?: { readonly low: string; readonly high: string; readonly unsettled: number };
 }
 
 export interface Change {
@@ -187,6 +193,9 @@ export const COLUMNS = [
   "declared",
   "kept",
   "yielded",
+  "assume",
+  "covered",
+  "readings",
 ] as const;
 
 export const STORED_ROW = {
@@ -367,9 +376,9 @@ export function claimType(id: string, identity: readonly string[], documentation
   return { kind: "claim-type", id, version: "1", input: { identityDimensions: identity }, output: true, documentation };
 }
 
-/** A world's readers and operations read the whole world, so each asks what a world of 50,000
- * statements needs. */
-const WORLD_LIMITS = { timeLimitMs: 60_000, memoryLimitMb: 2048 };
+/** A world's readers and operations read the whole world, so each asks what a long book read by
+ * three readers needs. */
+const WORLD_LIMITS = { timeLimitMs: 300_000, memoryLimitMb: 6144 };
 
 export function operation(id: string, input: unknown, documentation: string, authority: string | null = null): unknown {
   return {
@@ -463,6 +472,9 @@ export function storedRows(name: string, input: FoldInput): unknown {
     knower: stated["knower"],
     teller: kind === "reserve" ? undefined : stated["from"],
     declared: stated["declared"],
+    assume: stated["assume"],
+    covered: stated["covered"],
+    readings: stated["readings"],
   });
   if (kind === "merge") {
     row["name"] = stated["branch"];

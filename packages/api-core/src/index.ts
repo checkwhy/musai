@@ -251,6 +251,7 @@ export {
 } from "./repository.js";
 export { givesPrincipalClass, makerFirst, type SignatureCheck, signatureCheck } from "./signature-check.js";
 export { repositoryOf, standingDraft, tooWide } from "./standing.js";
+export { WorkspaceSteps } from "./steps.js";
 export {
   type Retirement,
   retirementOf,

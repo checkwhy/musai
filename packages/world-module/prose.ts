@@ -291,6 +291,15 @@ export function holdingLine(holding: Holding, world: string, width: Width = "lin
     holding.predicate +
     " " +
     values.inline +
+    (holding.bounds === undefined
+      ? ""
+      : " (between " +
+        holding.bounds.low +
+        " and " +
+        holding.bounds.high +
+        ": " +
+        holding.bounds.unsettled +
+        " statement(s) its readings leave unsettled)") +
     (holding.kind === "sum" ? " (" + restsOn(holding.stated) + ")" : "") +
     "  (from " +
     holding.from +

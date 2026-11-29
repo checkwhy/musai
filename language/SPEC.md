@@ -234,8 +234,14 @@ properties:
 - **change**: `free` or `caused`. A `caused` predicate's change of value along an inertial
   dimension asks for a cause, and the world pack's `uncaused` finding reads it. Default `free`.
 - **assume**: `closed` (default) or `open`. Under `closed`, a slot no statement fills fails;
-  under `open`, it is open. Nothing unstated is unknown unless declared so: an unknown that
-  matters is a hole (§8) or an open predicate.
+  under `open`, it is open, and a `sum` slot is open with the total of what is stated, since an
+  unstated amount may yet be added. Nothing unstated is unknown unless declared so: an unknown that
+  matters is a hole (§8) or an open predicate, as one whose source has not been read through.
+- **covered**: of an open predicate, the spans of a dimension its source has been read through
+  for it, each `a..b` (the points from `a` to `b`) or one point, comma-separated. At a point in a
+  span with no point outside every span before it, a slot of the predicate reads as under
+  `closed`, since an inertial or summed value there may rest on a statement at any earlier point;
+  elsewhere it is open. A reader that reads a text in order covers each passage as it goes.
 - **settled by**: the fillers that may decide a statement's truth when it is asserted as a claim
   whose truth is not yet known (§8.3).
 - **infix**: a two-parameter flag may be declared `infix`, and is then written `a with b` as well
@@ -751,7 +757,9 @@ placed statements it **rests on**: every statement the slots its evaluation read
 whether written at that coordinate or persisting from an earlier one, and each a function cited;
 a closed question names them whatever its value, so a question that fails names what it read.
 Apart from the rows, the answer lists each slot read that a hole, a contest or an `open`
-assumption leaves **unsettled**, with its values and its hole's fillers.
+assumption leaves **unsettled**, with its values and its hole's fillers, and the stated predicates
+the question **reads**, through every derive and query it names, with those assumed open: what a
+reader of the sources must read them for before an answer of absence can hold.
 
 A question naming a predicate, function or query no vocabulary in scope declares, or with a
 column no positive test binds (§4.2), is refused rather than answered empty, since a question

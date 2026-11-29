@@ -256,6 +256,10 @@ function overruledBy(
   return found;
 }
 
+/** What a restating reading testifies: both, or only what it reads otherwise, its own lines
+ * asserted when they landed. */
+export type Testifies = "both" | "disputes";
+
 /** The declarations of every file read for `world` against what the world holds: the lines it
  * cannot read, and the calls that would bring the world to what the files say. */
 export function compileWorld(
@@ -266,6 +270,9 @@ export function compileWorld(
   worlds: Worlds,
   partial = false,
   over: readonly string[] = [],
+  of: readonly string[] = [],
+  testifies: Testifies = "both",
+  readAt: readonly string[] = [],
 ): Compilation {
   const compiled = files.map((file) => compileSource(file.path, file.text));
   const mine = compiled.filter((each) => each.world === null || each.world === world);
@@ -363,6 +370,7 @@ export function compileWorld(
     }
     wanted.push({ verb, input: full, from: at });
   };
+  const added = new Map<string, Declared>();
   for (const at of declared) {
     const said = at.statement;
     switch (said.kind) {
@@ -379,6 +387,9 @@ export function compileWorld(
             name: said.name,
             kind: said.shape,
             ...(said.means === undefined ? {} : { means: said.means }),
+            ...(said.assume === undefined ? {} : { assume: said.assume }),
+            ...(said.covered === undefined ? {} : { covered: said.covered }),
+            ...(said.readings === undefined ? {} : { readings: said.readings }),
           });
         }
         break;
@@ -413,6 +424,25 @@ export function compileWorld(
         if (said.add === undefined && shape === "amount") {
           problem(at, said.predicate + " is an amount: write " + slot + " + 12, or - 12");
           break;
+        }
+        if (said.add !== undefined) {
+          const amount = [at.path, said.subject, said.predicate, said.at, said.voice ?? "", said.note ?? ""];
+          const before = added.get(amount.join("\u0000"));
+          if (before !== undefined) {
+            problem(
+              at,
+              slot +
+                " adds again at " +
+                said.at +
+                " under the note of line " +
+                before.line +
+                ", which this line would replace: give each amount its own note, as ; note " +
+                said.at +
+                " pay 2",
+            );
+            break;
+          }
+          added.set(amount.join("\u0000"), at);
         }
         if (shape === "many" && said.value === undefined) {
           problem(at, said.predicate + " holds many values: name the one this line states, as " + slot + " = <value>");
@@ -464,12 +494,12 @@ export function compileWorld(
         const folder = source.replace(/^\.\//, "").replace(/\/+$/, "");
         return folder === "." || path.startsWith(folder + "/");
       }));
-  // A cause or setup of a predicate of many values stands per value, so one is unsaid alone.
-  const keptKey = (row: Row): string =>
-    overrideKey(row) +
-    ((row.kind === "cause" || row.kind === "setup") && shapeOf(row.predicate as string) === "many"
-      ? "\u0000" + (row.value ?? "")
-      : "");
+  // A fact stands per file, since two readings of one passage may state one slot two ways.
+  const perValue = (row: Row): boolean =>
+    (row.kind === "cause" || row.kind === "setup") && shapeOf(row.predicate as string) === "many";
+  const keptKey = (row: Row, path: string | null = row.declared): string =>
+    overrideKey(row) + (perValue(row) ? "\u0000" + (row.value ?? "") : "") + (isFact(row) ? "\u0000" + path : "");
+  const testified = new Set(of);
   const own = worlds.mine(world, null);
   const slots = new Map<string, ViewRow[]>();
   for (const row of own) {
@@ -481,12 +511,19 @@ export function compileWorld(
     return now.filter(
       (row) =>
         row.retract === 0 &&
-        covered(row.declared) &&
+        (covered(row.declared) || testified.has(row.declared as string)) &&
         !(row.kind === "same" && row.value === (row.subject ?? row.predicate)),
     );
   });
-  const held = new Map(standingDeclared.map((row) => [row.declared + "\u0000" + rowSignature(row), row]));
-  const heldKeys = new Set(standingDeclared.map((row) => row.declared + "\u0000" + overrideKey(row)));
+  const ownDeclared = standingDeclared.filter((row) => !testified.has(row.declared as string));
+  const held = new Map(ownDeclared.map((row) => [row.declared + "\u0000" + rowSignature(row), row]));
+  // What the other readings of the passage wrote, by statement, so a line written alike is theirs.
+  const heldElsewhere = new Map(
+    standingDeclared
+      .filter((row) => testified.has(row.declared as string))
+      .map((row) => [rowSignature(row), row] as const),
+  );
+  const heldKeys = new Set(ownDeclared.map((row) => row.declared + "\u0000" + overrideKey(row)));
   const landings: Landing[] = [];
   const keptKeys = new Set<string>();
   const stated = new Map<string, { readonly at: Declared; readonly value: string | null }>();
@@ -495,6 +532,7 @@ export function compileWorld(
   let unchanged = 0;
   const restated = new Set<string>();
   const spoken = new Set<string>(over);
+  const read = readAt.length === 0 ? null : new Set(readAt);
   for (const each of wanted) {
     const rows = foldedRows(name, each.verb, each.input);
     for (const row of rows) {
@@ -508,7 +546,7 @@ export function compileWorld(
     }
     const keys = rows.map((row) => overrideKey(row as unknown as Row));
     for (const row of rows) {
-      keptKeys.add(keptKey(row as unknown as Row));
+      keptKeys.add(keptKey(row as unknown as Row, each.from.path));
     }
     if (each.verb === "fact") {
       const key = keys[0] as string;
@@ -527,7 +565,9 @@ export function compileWorld(
       }
       stated.set(key, { at: each.from, value });
     }
-    const holding = rows.map((row) => held.get(each.from.path + "\u0000" + rowSignature(row)));
+    const holding = rows.map(
+      (row) => held.get(each.from.path + "\u0000" + rowSignature(row)) ?? heldElsewhere.get(rowSignature(row)),
+    );
     if (holding.every((row) => row !== undefined)) {
       unchanged++;
       for (const row of holding) {
@@ -582,7 +622,7 @@ export function compileWorld(
         continue;
       }
     }
-    const unsay = unsayingOf(row, keptKey(row) !== overrideKey(row));
+    const unsay = unsayingOf(row, perValue(row));
     unsaid.push({
       verb: unsay.verb,
       input: { world, ...unsay.input, declared: row.declared },
@@ -607,10 +647,16 @@ export function compileWorld(
     landings: [...order.slice(0, 4).flatMap(byVerb), ...unsaid, ...order.slice(4).flatMap(byVerb)],
     unchanged,
     partial,
-    held: [...restated],
+    held: testifies === "disputes" ? [] : [...restated],
     disputed: partial
-      ? standingDeclared
-          .filter((row) => isFact(row) && spoken.has(row.predicate as string) && !restated.has(row.record))
+      ? (testified.size > 0 ? standingDeclared.filter((row) => testified.has(row.declared as string)) : ownDeclared)
+          .filter(
+            (row) =>
+              isFact(row) &&
+              spoken.has(row.predicate as string) &&
+              !restated.has(row.record) &&
+              (read === null || read.has(row.at as string)),
+          )
           .map((row) => row.record)
       : [],
     places,
@@ -704,12 +750,20 @@ export function declarePlan(name: string, compilation: Compilation): unknown {
   return { put, attest, needs: [] };
 }
 
-/** A second writer's assertion of each line held alike and disputing of each it read otherwise,
- * landing nothing of its own. */
-export function restatePlan(compilation: Compilation): unknown {
+/** A further reader's testimony: its new statements put, lines held alike asserted, the rest
+ * disputed; a line that would correct a held one is a dispute, never a fix. */
+export function restatePlan(name: string, compilation: Compilation): unknown {
+  const own = declarePlan(name, {
+    ...compilation,
+    landings: compilation.landings.filter(
+      (landing) => (landing.verb === "fact" || landing.verb === "learn") && landing.change === "new",
+    ),
+    held: [],
+  }) as { readonly put: unknown[]; readonly attest: unknown[] };
   return {
-    put: [],
+    put: own.put,
     attest: [
+      ...own.attest,
       ...compilation.held.map((record) => ({ subject: { record }, purpose: "asserted" })),
       ...compilation.disputed.map((record) => ({ subject: { record }, purpose: "disputed" })),
     ],

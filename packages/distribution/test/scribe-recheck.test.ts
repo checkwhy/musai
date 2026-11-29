@@ -1,0 +1,182 @@
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type OperationContext, runHandler } from "@musai/api-core";
+import { timestamp } from "@musai/records";
+import { fixedClock, generateTestKey, type TestKey } from "@musai/test-support";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { MUSAI_CORE } from "../src/core.js";
+import { scribeRun } from "../src/ops/scribe.js";
+import { workspaceInit } from "../src/ops/workspace.js";
+import { blocksOf, firstBreaks, marksOfMoments, onlyAt, sumStatements, suspectsOf } from "../src/scribe/recheck.js";
+import { verb } from "./installed-verb.js";
+
+const FIXTURES = fileURLToPath(new URL("fixtures/scribe-recheck/", import.meta.url));
+const PAYER = ["node", join(FIXTURES, "payer.mjs"), "misreads"];
+const MARKS = "^Scene (\\d+)\\.";
+
+describe("the scenes a broken bound points at", () => {
+  const passages = [
+    { index: 0, from: 1, to: 3, text: "Scene 0. Ann has 5.\nScene 1. Ann paid Bob 4.\nScene 2. Bob rests.\n" },
+    { index: 1, from: 4, to: 5, text: "Scene 3. Bob paid Cy 3.\nScene 4. Cy sings.\n" },
+  ];
+  const blocks = blocksOf(passages, new RegExp(MARKS));
+  const markOf = marksOfMoments(["s0", "s1", "s2", "s3", "s4"], new Set(blocks.map((block) => block.mark)));
+  const shortfall = { subject: "Bob", predicate: "purse", moment: "s3", by: 2, under: true };
+  const statements = sumStatements(
+    "world w\n@s1\n  Bob.purse - 4 ; note s1 pay 1\n  Ann.purse + 4 ; note s1 pay 1\n@s3\n  Bob.purse - 3\n  Cy.purse + 3\n",
+    new Set(["purse"]),
+  );
+
+  test("are each marked line and the lines after it, in text order across passages", () => {
+    expect(blocks.map((block) => [block.mark, block.passage, block.from, block.to])).toEqual([
+      ["0", 0, 1, 1],
+      ["1", 0, 2, 2],
+      ["2", 0, 3, 3],
+      ["3", 1, 4, 4],
+      ["4", 1, 5, 5],
+    ]);
+  });
+
+  test("are nearest the break first: a line that read otherwise covers the shortfall, or a scene naming the subject with no line", () => {
+    const found = suspectsOf(shortfall, blocks, statements, markOf, ["Bob"], new Set(), 8);
+    expect(found.map((block) => block.mark)).toEqual(["3", "2", "1"]);
+  });
+
+  test("point from each sum's earliest break alone, its later ones following from it", () => {
+    const later = { ...shortfall, moment: "s4" };
+    const other = { ...shortfall, subject: "Cy", moment: "s4" };
+    expect(firstBreaks([later, shortfall, other], blocks, markOf)).toEqual([shortfall, other]);
+  });
+
+  test("leave out a scene read again already, and stop at the count asked", () => {
+    const found = suspectsOf(shortfall, blocks, statements, markOf, ["Bob"], new Set(["3"]), 1);
+    expect(found.map((block) => block.mark)).toEqual(["2"]);
+  });
+
+  test("leave out a line too small to cover the shortfall however it was misread", () => {
+    const small = { ...shortfall, by: 10 };
+    const found = suspectsOf(small, blocks, statements, markOf, ["Nobody"], new Set(), 8);
+    expect(found).toEqual([]);
+  });
+
+  test("are read from a file cut to their moments, its world line kept", () => {
+    expect(onlyAt("world w\n@s1\n  a.p + 1\n@s3\n  b.p + 2\n@s4 c.p + 3\n", new Set(["s3", "s4"]))).toBe(
+      "world w\n@s3\n  b.p + 2\n@s4 c.p + 3\n",
+    );
+  });
+});
+
+describe("a scribe that rechecks where a bound breaks", () => {
+  let key: TestKey;
+  const made: string[] = [];
+
+  beforeAll(async () => {
+    key = await generateTestKey("author");
+  }, 60_000);
+
+  afterAll(async () => {
+    await rm(key.dir, { recursive: true, force: true });
+    for (const dir of made) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function coins(misread: Record<string, string>): Promise<OperationContext> {
+    const workspace = await mkdtemp(join(tmpdir(), "musai-scribe-recheck-"));
+    made.push(workspace);
+    const context: OperationContext = {
+      core: MUSAI_CORE,
+      workspace,
+      scope: "default",
+      now: fixedClock(timestamp("2026-11-28T00:00:00.000Z")),
+      via: "tty",
+      principalName: "author",
+    };
+    await runHandler(workspaceInit, { workspace, key: key.keyPath }, context);
+    await copyFile(join(FIXTURES, "coins.md"), join(workspace, "coins.md"));
+    for (const [file, scenes] of Object.entries(misread)) {
+      await writeFile(join(workspace, file), scenes);
+    }
+    return context;
+  }
+
+  const args = {
+    source: "coins.md",
+    size: 300,
+    trace: true,
+    model: "misreads",
+    second: "reader",
+    third: "judge",
+    recheck: true,
+    whole: true,
+    marks: MARKS,
+    command: PAYER,
+  };
+
+  const calls = async (context: OperationContext): Promise<string[]> =>
+    (await readFile(join(context.workspace, "calls.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter((line) => !line.startsWith("misreads "));
+
+  const purse = async (context: OperationContext, who: string): Promise<string> => {
+    const { text } = (await verb(context, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
+    return new RegExp("^\\s*" + who + "\\.purse.*$", "m").exec(text)?.[0].trim() ?? text;
+  };
+
+  test("reads again only the scenes before the break that could hold a swapped payment, a third model only where two differ", async () => {
+    const context = await coins({ swap: "1" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect((await calls(context)).sort()).toEqual(["judge 1", "reader 1", "reader 2,3"]);
+    expect(done.landedNow.flatMap((each) => each.rechecked ?? []).sort()).toEqual(["1", "2", "3"]);
+    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
+    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+  }, 240_000);
+
+  test("finds a payment the first reading left out in a scene that names the subject", async () => {
+    const context = await coins({ drop: "5" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(done.landedNow.flatMap((each) => each.rechecked ?? []).sort()).toEqual(["1", "4", "5", "6"]);
+    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+  }, 240_000);
+
+  test("reads nothing again that a call cut off before keeping its tally landed already", async () => {
+    const context = await coins({ swap: "1" });
+    await runHandler(scribeRun, args, context);
+    const tallies = join(context.workspace, ".musai/local/scribe");
+    for (const name of (await readdir(tallies)).filter((each) => each.endsWith(".json"))) {
+      const tally = JSON.parse(await readFile(join(tallies, name), "utf8")) as Record<string, unknown>;
+      await writeFile(join(tallies, name), JSON.stringify({ ...tally, rechecked: [] }));
+    }
+    await rm(join(context.workspace, "calls.log"));
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
+  }, 240_000);
+
+  test("reads nothing again where no bound breaks", async () => {
+    const context = await coins({});
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await calls(context)).toEqual([]);
+  }, 240_000);
+
+  test("counts a payment two readings write alike under majority though each numbers it its own way", async () => {
+    const context = await coins({ amounts: "yes" });
+    const { recheck: _recheck, ...whole } = args;
+    const done = await runHandler(scribeRun, whole, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Bob")).toMatch(/\b8\b/);
+    expect(await purse(context, "Ann")).toMatch(/\b0\b/);
+  }, 240_000);
+
+  test("refuses a recheck with no second model to read the scenes again", async () => {
+    const context = await coins({});
+    const { second: _second, third: _third, ...alone } = args;
+    await expect(runHandler(scribeRun, alone, context)).rejects.toThrow("--recheck");
+  }, 240_000);
+});

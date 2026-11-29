@@ -132,8 +132,23 @@ export async function readTrustBranch(ctx: GitContext): Promise<TrustBranch> {
   return readTrustBranchAt(ctx, await readTrustTip(ctx));
 }
 
-/** Every trust-branch file as it stood at `commit`. */
-export async function readTrustBranchAt(ctx: GitContext, commit: string): Promise<TrustBranch> {
+/** Trust branches as read, by repository and commit: a commit's files never change. */
+const trustAt = new Map<string, Promise<TrustBranch>>();
+
+/** Every trust-branch file as it stood at `commit`, read once per process. */
+export function readTrustBranchAt(ctx: GitContext, commit: string): Promise<TrustBranch> {
+  const key = `${ctx.gitDir}\u0000${commit}`;
+  const known = trustAt.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  const read = readTrustFilesAt(ctx, commit);
+  trustAt.set(key, read);
+  read.catch(() => trustAt.delete(key));
+  return read;
+}
+
+async function readTrustFilesAt(ctx: GitContext, commit: string): Promise<TrustBranch> {
   const batched = await batchedTrustFilesAt(ctx, commit);
   const config = await readConfigAt(ctx, commit, batched.get(CONFIG_FILE)!);
   const allowedSigners = await readOptionalTrustFileAt(

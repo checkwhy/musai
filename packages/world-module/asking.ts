@@ -47,6 +47,7 @@ interface AskArguments {
   readonly world: string;
   readonly question: string;
   readonly limit?: number;
+  readonly reads?: boolean;
 }
 
 const ROWS = 20;
@@ -61,6 +62,17 @@ function refused(error: unknown, question: string, world: string): never {
 /** A Stave question's answer over a world, each row with the canon lines it rests on, and the
  * question echoed: the answer proves what was asked, and only that. */
 export function answerAsk(session: Session, lines: Lines, args: AskArguments): unknown {
+  if (args.reads === true) {
+    let read: ReturnType<Session["reads"]>;
+    try {
+      read = session.reads(args.question);
+    } catch (error) {
+      refused(error, args.question, args.world);
+    }
+    const data = { world: args.world, question: args.question, ...read };
+    const text = ["reads " + args.world + ": " + args.question, "reads: " + read.reads.join(", ")];
+    return { kind: "answer", data, text: text.join("\n") };
+  }
   let asked: Asked;
   try {
     asked = session.ask(args.question);
@@ -82,8 +94,14 @@ export function answerAsk(session: Session, lines: Lines, args: AskArguments): u
     columns: asked.columns,
     rows,
     open,
+    rowCount: asked.rows.length,
+    openCount: asked.open.length,
     rests: placed(asked.rests),
     unsettled: asked.unsettled.map(unsettled),
+    reads: asked.reads,
+    assumedOpen: asked.assumedOpen,
+    known: asked.known,
+    horizon: session.horizon(args.question) ?? null,
     more,
   };
   return { kind: "answer", data, text: askedText(data) };
@@ -99,6 +117,8 @@ function askedText(data: {
   readonly open: readonly { values: readonly string[]; rests: readonly Shown[] }[];
   readonly rests: readonly Shown[];
   readonly unsettled: readonly { slot: string; state: string; values: readonly string[]; fillers: readonly string[] }[];
+  readonly reads: readonly string[];
+  readonly assumedOpen: readonly string[];
   readonly more: number;
 }): string {
   const rested = (rests: readonly Shown[], indent: string): string[] =>
@@ -129,6 +149,13 @@ function askedText(data: {
         (u.state === "hole" ? "a hole" : u.state) +
         (u.values.length === 0 ? "" : " (" + u.values.join(" | ") + ")") +
         (u.fillers.length === 0 ? "" : ", filled by " + u.fillers.join(", ")),
+    );
+  }
+  if (data.assumedOpen.length > 0) {
+    out.push(
+      "not whole: " +
+        data.assumedOpen.join(", ") +
+        " (assume open), so what no line says of them is open, not false; read the rest of the text for them",
     );
   }
   return out.join("\n");

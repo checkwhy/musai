@@ -1,3 +1,5 @@
+import type { Readings } from "./canon.ts";
+
 export interface EnvelopeRequest {
   readonly contribution: string;
   readonly id: string;
@@ -132,6 +134,9 @@ export interface PredicateInput {
   readonly name: string;
   readonly kind: PredicateKind;
   readonly means?: string;
+  readonly assume?: "open";
+  readonly covered?: string;
+  readonly readings?: Readings;
   readonly retract?: boolean;
   readonly declared?: string;
 }

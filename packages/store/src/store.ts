@@ -138,10 +138,15 @@ export function writerOfRef(ref: string): { readonly writer: string; readonly sc
 
 /** Every writer's ref, by writer then scope; a ref under the prefix in no such shape is skipped. */
 export async function listWriterTips(ctx: GitContext): Promise<WriterTip[]> {
-  return (await gitForEachRef(ctx, WRITER_REF_PREFIX))
+  return writerTipsOf(await gitForEachRef(ctx, WRITER_REF_PREFIX));
+}
+
+/** The writers' tips among listed refs, of one scope where it is named. */
+function writerTipsOf(refs: readonly { ref: string; sha: string }[], scope?: string): WriterTip[] {
+  return refs
     .flatMap(({ ref, sha }) => {
       const named = writerOfRef(ref);
-      return named === null ? [] : [{ ...named, tip: sha }];
+      return named === null || (scope !== undefined && named.scope !== scope) ? [] : [{ ...named, tip: sha }];
     })
     .sort((a, b) => byCodeUnit(a.writer, b.writer) || byCodeUnit(a.scope, b.scope));
 }
@@ -277,6 +282,8 @@ export class Store implements RecordStore, RecordWriter {
   private readonly reached = new Set<string>();
   /** Each commit this store swapped in, by the tip it landed on, `""` naming an empty scope. */
   private readonly landedOn = new Map<string, string>();
+  /** This store's writer ref as the last tip listed it, once the union reached it. */
+  private writerListed: { readonly ref: string; readonly tip: string | null } | undefined;
 
   constructor(options: StoreOptions) {
     this.ctx = options.ctx;
@@ -321,9 +328,11 @@ export class Store implements RecordStore, RecordWriter {
   /** The union's tip, once it holds every writer's: a writer it does not yet reach is merged in. */
   async tip(): Promise<string | null> {
     for (;;) {
-      const union = await gitRevParse(this.ctx, this.refName);
-      const behind = await this.writersBeyond(union);
+      const refs = await gitForEachRef(this.ctx, this.refName, WRITER_REF_PREFIX);
+      const union = refs.find(({ ref }) => ref === this.refName)?.sha ?? null;
+      const behind = await this.writersBeyond(union, writerTipsOf(refs, this.scope));
       if (behind.length === 0) {
+        await this.listWriter(refs);
         return union;
       }
       const merged = await this.unionWith(union, behind);
@@ -333,10 +342,18 @@ export class Store implements RecordStore, RecordWriter {
     }
   }
 
+  /** Keeps this store's writer ref as listed, so a write landing past the union moves it in one
+   * compare-and-swap instead of reading it again. */
+  private async listWriter(refs: readonly { ref: string; sha: string }[]): Promise<void> {
+    const named = this.writerPromise === null ? null : await this.writerPromise;
+    const ref = named === null ? null : writerRefName(named, this.scope);
+    this.writerListed = ref === null ? undefined : { ref, tip: refs.find((each) => each.ref === ref)?.sha ?? null };
+  }
+
   /** The writers of this scope whose tip `union` does not reach. */
-  private async writersBeyond(union: string | null): Promise<WriterTip[]> {
+  private async writersBeyond(union: string | null, writers: readonly WriterTip[]): Promise<WriterTip[]> {
     const beyond: WriterTip[] = [];
-    for (const writer of await writersOf(this.ctx, this.scope)) {
+    for (const writer of writers) {
       if (writer.tip === union || this.reached.has(writer.tip)) {
         continue;
       }
@@ -392,6 +409,13 @@ export class Store implements RecordStore, RecordWriter {
       return;
     }
     const ref = writerRefName(await named, this.scope);
+    const listed = this.writerListed;
+    this.writerListed = undefined;
+    // A commit landed past a union that reached the listed tip descends it.
+    if (listed?.ref === ref && listed.tip !== commit && (await gitUpdateRefCas(this.ctx, ref, commit, listed.tip))) {
+      this.reached.add(commit);
+      return;
+    }
     for (;;) {
       const held = await gitRevParse(this.ctx, ref);
       if (held === commit || (held !== null && (await gitIsAncestor(this.ctx, commit, held)))) {
@@ -692,19 +716,11 @@ export class Store implements RecordStore, RecordWriter {
       item.signature === undefined ? [] : [{ path: sidecarPath(ids[index]!), text: item.signature }],
     );
 
-    const filePaths = await Promise.all(
-      bytesList.map(async (bytes, index) => {
-        const filePath = join(tmpDir, `${index}`);
-        await writeFile(filePath, bytes);
-        return filePath;
-      }),
+    const filePaths = await writtenAll(
+      bytesList.map((bytes, index) => ({ path: join(tmpDir, `${index}`), content: bytes })),
     );
-    const signaturePaths = await Promise.all(
-      signatures.map(async (signature, index) => {
-        const filePath = join(tmpDir, `signature-${index}`);
-        await writeFile(filePath, signature.text);
-        return filePath;
-      }),
+    const signaturePaths = await writtenAll(
+      signatures.map((signature, index) => ({ path: join(tmpDir, `signature-${index}`), content: signature.text })),
     );
 
     const blobShas = await gitHashObjectBatch(this.ctx, [...filePaths, ...signaturePaths]);
@@ -870,4 +886,16 @@ export class Store implements RecordStore, RecordWriter {
       await answers.return();
     }
   }
+}
+
+// A batch can hold more records than a process may keep files open, so writes go in chunks.
+const WRITES_AT_ONCE = 256;
+
+async function writtenAll(
+  files: readonly { readonly path: string; readonly content: Uint8Array | string }[],
+): Promise<string[]> {
+  for (let at = 0; at < files.length; at += WRITES_AT_ONCE) {
+    await Promise.all(files.slice(at, at + WRITES_AT_ONCE).map((file) => writeFile(file.path, file.content)));
+  }
+  return files.map((file) => file.path);
 }

@@ -1,9 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalBytes, KernelError } from "@musai/records";
+import { KernelError } from "@musai/records";
 import { execa } from "execa";
 import type { Attestation } from "./attestation.js";
+import { sealMessage, sealText } from "./seal.js";
 import { agentEnv, SigningKeyError, signingHalf } from "./signing-key.js";
 
 /** The namespace every attestation is signed and verified under, so a signature made for another
@@ -38,23 +39,30 @@ export interface SignAttestationInput {
   readonly keyPath: string;
 }
 
-/** Signs an attestation's canonical bytes with ssh-keygen and returns the sidecar's text. */
+/** Seals one attestation with ssh-keygen and returns the sidecar's text. */
 export async function signAttestation(input: SignAttestationInput): Promise<string> {
   const [signature] = await signAttestations([input.attestation], input.keyPath);
   return signature!;
 }
 
-/** Signs each attestation with one key, in as few ssh-keygen calls as the command line allows. */
-export function signAttestations(attestations: readonly Attestation[], keyPath: string): Promise<string[]> {
-  return signEachBytes(
-    attestations.map((attestation) => canonicalBytes(attestation.record)),
+/** One seal over every attestation, signed by one key at once: each attestation's sidecar is the
+ * same text, which git keeps as one blob. */
+export async function signAttestations(attestations: readonly Attestation[], keyPath: string): Promise<string[]> {
+  if (attestations.length === 0) {
+    return [];
+  }
+  const ids = attestations.map(({ id }) => id);
+  const [signature] = await signMessages(
+    [sealMessage(ids)],
     keyPath,
     attestations.length === 1 ? "an attestation" : `${attestations.length} attestations`,
   );
+  const seal = sealText(ids, signature!);
+  return attestations.map(() => seal);
 }
 
 /** One sidecar per message, in order; ssh-keygen signs every file it is named, each on its own. */
-async function signEachBytes(messages: readonly Uint8Array[], keyPath: string, what: string): Promise<string[]> {
+export async function signMessages(messages: readonly Uint8Array[], keyPath: string, what: string): Promise<string[]> {
   if (messages.length === 0) {
     return [];
   }

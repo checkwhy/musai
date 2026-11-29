@@ -4,6 +4,12 @@ const KINDS = ["changes", "moves", "fixed", "once", "many", "amount"] as const;
  * one never undone, several at once, or a running sum. */
 export type DeclaredKind = (typeof KINDS)[number];
 
+/** How many of a passage's readings must write a statement for it to count: any one, more than
+ * read the passage for its predicate and did not, or every one that read for it. */
+export const READINGS = ["any", "majority", "all"] as const;
+
+export type Readings = (typeof READINGS)[number];
+
 const LAW_FORMS = ["travel", "elapsed", "bound", "requires"] as const;
 
 type LawForm = (typeof LAW_FORMS)[number];
@@ -28,7 +34,15 @@ export type Statement =
       readonly lasts?: string;
       readonly telling?: boolean;
     }
-  | { readonly kind: "predicate"; readonly name: string; readonly shape: DeclaredKind; readonly means?: string }
+  | {
+      readonly kind: "predicate";
+      readonly name: string;
+      readonly shape: DeclaredKind;
+      readonly means?: string;
+      readonly assume?: "open";
+      readonly covered?: string;
+      readonly readings?: Readings;
+    }
   | {
       readonly kind: "law";
       readonly name: string;
@@ -211,10 +225,10 @@ function parts(line: string): string[] {
   return split(line, ";");
 }
 
-/** A value as written, its quotes taken off where it is quoted whole. */
+/** A value as written, its quotes taken off where one quoted string is the whole of it. */
 function unquoted(value: string): string {
   const trimmed = value.trim();
-  return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+  return /^"[^"]*"$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
 }
 
 function listOf(text: string): string[] {
@@ -269,9 +283,16 @@ function slotOf(text: string): { readonly subject: string; readonly predicate: s
   const dot = trimmed.lastIndexOf(".");
   const subject = dot < 0 ? "" : trimmed.slice(0, dot).trim();
   const predicate = dot < 0 ? "" : trimmed.slice(dot + 1).trim();
-  if (subject === "" || !/^[\p{L}\p{N}_-]+$/u.test(predicate)) {
+  if (subject === "" || unquoted(subject).includes('"') || !/^[\p{L}\p{N}_-]+$/u.test(predicate)) {
     throw new LineProblem(
-      'expected subject.predicate, as ida.in, and read "' + trimmed + '"; a predicate is one word after the last dot',
+      'expected subject.predicate, as ida.in, and read "' +
+        trimmed +
+        '"; a predicate is one word after the last dot, and a subject is quoted whole, as "the brewer".in',
+    );
+  }
+  if (!subject.startsWith('"') && subject.split(/[\s.]+/).includes("learns")) {
+    throw new LineProblem(
+      'read "' + trimmed + '" as a subject holding learns: a learning reads knower learns subject.predicate = value',
     );
   }
   return { subject: unquoted(subject), predicate };
@@ -394,9 +415,34 @@ function predicateOf(rest: string): Statement {
       "predicate " + name + " is one of: " + KINDS.join(", ") + "; read " + words.slice(1).join(" "),
     );
   }
-  const attributes = attributesOf(more, ["means"]);
+  const attributes = attributesOf(more, ["means", "assume", "covered", "readings"]);
   const means = attributes.get("means");
-  return { kind: "predicate", name, shape, ...(means === undefined ? {} : { means }) };
+  const assume = attributes.get("assume");
+  if (assume !== undefined && assume !== "open") {
+    throw new LineProblem("; assume takes open, for a predicate whose record is not yet whole; read " + assume);
+  }
+  const covered = attributes.get("covered");
+  if (covered !== undefined && assume === undefined) {
+    throw new LineProblem("; covered names where an open predicate was read through: give it ; assume open");
+  }
+  const readings = attributes.get("readings");
+  if (readings !== undefined && !(READINGS as readonly string[]).includes(readings)) {
+    throw new LineProblem(
+      "; readings is one of " +
+        READINGS.join(", ") +
+        ": how many of the readings of a passage must write a statement; read " +
+        readings,
+    );
+  }
+  return {
+    kind: "predicate",
+    name,
+    shape,
+    ...(means === undefined ? {} : { means }),
+    ...(assume === undefined ? {} : { assume }),
+    ...(covered === undefined ? {} : { covered }),
+    ...(readings === undefined ? {} : { readings: readings as Readings }),
+  };
 }
 
 const LAW_KEYS: Readonly<Record<LawForm, readonly string[]>> = {

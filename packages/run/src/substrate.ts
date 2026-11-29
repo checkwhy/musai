@@ -324,6 +324,15 @@ async function measureTree(
   descriptor: ResourceDescriptor,
   recordDirs: readonly string[],
 ): Promise<ResourceDescriptor> {
+  return (await measureScreened(checkouts, descriptor, recordDirs)).measured;
+}
+
+/** The measured tree and what its screen left out, from one screen. */
+async function measureScreened(
+  checkouts: CheckoutBindings,
+  descriptor: ResourceDescriptor,
+  recordDirs: readonly string[],
+): Promise<{ readonly measured: ResourceDescriptor; readonly leftOut: readonly LeftOut[] }> {
   const name = descriptor.name;
   if (name === undefined) {
     throw new RunRefusedError(
@@ -376,7 +385,7 @@ async function measureTree(
       reads === undefined
         ? stood
         : await gitNarrowTree(ctx, stood, (path) => readCovers(reads, path), join(scratchDir, "narrowed"));
-    return { name, digest: { gitTree: measured } };
+    return { measured: { name, digest: { gitTree: measured } }, leftOut: screened.leftOut };
   } catch {
     throw new RunRefusedError(`refusing to run: the working tree bound for substrate ${name} could not be measured`);
   } finally {
@@ -510,14 +519,13 @@ export async function readsWithoutFiles(
   readonly links: readonly { readonly link: string; readonly why: string }[];
 }> {
   const ctx = await boundContext(binding);
-  const tree = await measureTree(
+  const { measured, leftOut } = await measureScreened(
     { [TREE_SUBSTRATE_NAME]: binding },
     { name: TREE_SUBSTRATE_NAME, uri: TREE_SUBSTRATE_URI, annotations: { [READS_ANNOTATION]: readsText(reads) } },
     recordDirs,
   );
-  const narrowed = tree.digest!.gitTree!;
+  const narrowed = measured.digest!.gitTree!;
   const files = (await gitLsTree(ctx, narrowed)).map(({ path }) => path);
-  const { leftOut } = await screenTree(ctx, binding.directory, recordDirs, reads);
   const empty = reads
     .filter((read) => !files.some((file) => readCovers([read], file)))
     .map((path) => ({

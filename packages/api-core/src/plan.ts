@@ -318,6 +318,7 @@ export async function realisePlan(
   context: OperationContext,
   operation: string,
   principal: string | undefined,
+  held: "refused" | "lands-nothing" = "refused",
 ): Promise<AppliedPlan> {
   const put: MintedRecord[] = [];
   for (const [index, entry] of plan.put.entries()) {
@@ -354,7 +355,7 @@ export async function realisePlan(
     }
   }
 
-  if (put.length === 0 && attest.length === 0 && plan.attest.length > 0) {
+  if (put.length === 0 && attest.length === 0 && plan.attest.length > 0 && held === "refused") {
     throw new OperationError({
       reason: "invalid-input",
       about: [operation],

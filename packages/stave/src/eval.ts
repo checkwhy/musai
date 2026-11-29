@@ -1,3 +1,4 @@
+import { dateBefore } from "./dates.js";
 import type { Binder, Expr, SetTerm, Term } from "./expr.js";
 import type {
   Cond,
@@ -157,6 +158,10 @@ interface Order {
   readonly line: (a: string) => string;
   /** Each coordinate's place in one topological order, which every `a < b` keeps. */
   readonly extension: ReadonlyMap<string, number>;
+  /** Pairs stated order puts first and later whose dates say otherwise, none dated between. */
+  readonly misdated: readonly (readonly [string, string])[];
+  /** Each coordinate's stated steps before it, dates aside. */
+  readonly steps: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export class Evaluator {
@@ -212,6 +217,8 @@ export class Evaluator {
     }
     const decl = this.program.dims.get(dim);
     const edges = new Map<string, Set<string>>();
+    const misdated: (readonly [string, string])[] = [];
+    let steps = new Map<string, Set<string>>();
     const roots = new Map<string, string>();
     const root = (a: string): string => {
       const up = roots.get(a);
@@ -254,13 +261,27 @@ export class Evaluator {
           }
         }
       }
+      steps = new Map([...edges].map(([b, a]) => [b, new Set(a)]));
       if (by.includes("on")) {
         const dated = (this.byPred.get("on") ?? []).map((s) => [plain(s.args[0] as Value), plain(s.value)] as const);
+        // A date orders only what stated order leaves open: one misread date closes no cycle.
+        const stated = dated.length < 2 ? () => false : reachability(steps);
+        const contradicted: (readonly [string, string])[] = [];
         for (const [a, da] of dated) {
           for (const [b, db] of dated) {
-            if (da < db) {
+            if (!dateBefore(da, db)) {
+              continue;
+            }
+            if (stated(b, a)) {
+              contradicted.push([b, a]);
+            } else {
               add(a, b);
             }
+          }
+        }
+        for (const [first, later] of contradicted) {
+          if (!dated.some(([c]) => stated(first, c) && stated(c, later))) {
+            misdated.push([first, later]);
           }
         }
       }
@@ -275,6 +296,8 @@ export class Evaluator {
         return precedes(a, b);
       },
       line: root,
+      misdated,
+      steps,
     };
     this.orders.set(dim, order);
     return order;
@@ -897,6 +920,49 @@ export class Evaluator {
     }
   }
 
+  private readonly closedCache = new Map<string, ReadonlySet<string>>();
+
+  /** Whether an open predicate reads closed at these coordinates: covered there along a dimension,
+   * and at every point before, since a value read there may have been stated at any of them. */
+  private closedAt(decl: PredDecl, coords: ReadonlyMap<string, Value>): boolean {
+    if (decl.covered === undefined) {
+      return false;
+    }
+    for (const [d, x] of coords) {
+      if (this.closedPoints(decl, d).has(key(x))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The points of `d` a predicate's covered spans close: in a span, no uncovered point before. */
+  private closedPoints(decl: PredDecl, d: string): ReadonlySet<string> {
+    const k = decl.name + "\u0001" + d;
+    let found = this.closedCache.get(k);
+    if (found === undefined) {
+      const points = this.coordinates(d);
+      const named = new Map(points.map((v) => [plain(v), v]));
+      const spans = (decl.covered ?? []).flatMap(([a, b]) => {
+        const [from, to] = [named.get(a), named.get(b)];
+        return from === undefined || to === undefined ? [] : [[from, to] as const];
+      });
+      const inSpan = (v: Value): boolean => spans.some(([a, b]) => this.le(d, a, v) && this.le(d, v, b));
+      const covered = spans.length === 0 ? [] : points.filter(inSpan);
+      const uncovered = spans.length === 0 ? [] : points.filter((v) => !inSpan(v));
+      const least = uncovered.filter((u) => !uncovered.some((w) => !equal(w, u) && this.lt(d, w, u)));
+      found = new Set(covered.filter((v) => !least.some((u) => this.le(d, u, v))).map(key));
+      this.closedCache.set(k, found);
+    }
+    return found;
+  }
+
+  /** The points of `d` where an open predicate reads open, in `coordinates` order. */
+  private openPoints(decl: PredDecl, d: string): Value[] {
+    const closed = this.closedPoints(decl, d);
+    return this.coordinates(d).filter((v) => !closed.has(key(v)));
+  }
+
   /** Draws whose candidate set has moved since the fill pinned it, by slot, with the set pinned. */
   readonly staleDraws = new Map<string, readonly Value[]>();
 
@@ -957,10 +1023,13 @@ export class Evaluator {
       if (decl?.settledBy !== undefined) {
         return { values: [], state: "hole", statements: [] };
       }
+      if (decl?.assume === "open" && !this.closedAt(decl, coords)) {
+        return { values: [], state: "open", statements: [] };
+      }
       if (card === "sum") {
         return { values: ["0"], state: "ok", statements: [] };
       }
-      return { values: [], state: decl?.assume === "open" ? "open" : "empty", statements: [] };
+      return { values: [], state: "empty", statements: [] };
     }
     if (card === "sum") {
       const amounts = new Map(live.map((s) => [this.amountKey(s), s]));
@@ -968,7 +1037,12 @@ export class Evaluator {
       for (const s of amounts.values()) {
         total = addDecimal(total, plain(s.value));
       }
-      return { values: [total], state: "ok", statements: live };
+      // Assumed open, a total is what the record has so far, never the whole of it.
+      return {
+        values: [total],
+        state: decl?.assume === "open" && !this.closedAt(decl, coords) ? "open" : "ok",
+        statements: live,
+      };
     }
     if (card === "many" && decl?.keyedBy === undefined) {
       const values = uniqueValues(live.map((s) => s.value));
@@ -1477,7 +1551,9 @@ export class Evaluator {
       if (read === undefined || !("live" in read)) {
         return undefined;
       }
-      live.push(...read.live);
+      for (const s of read.live) {
+        live.push(s);
+      }
     }
     const kept = this.unsuperseded(live, live, decl, coords, undefined, undefined);
     return { live: kept.sort(bySeen) };
@@ -1859,7 +1935,28 @@ export class Evaluator {
 
   /** `unordered(a, b)`: a and b are two coordinates of one dimension, neither before the other. */
   private *unordered(args: readonly [Term, Term], env: Env, mode: Mode): Generator<Env> {
+    const [first, second] = args.map((t) => (t.k === "var" && !env.vars.has(t.name) ? undefined : this.ground(t, env)));
     for (const d of this.program.dims.keys()) {
+      // Both given, the answer is one lookup, not a walk along either's partners.
+      if (first !== undefined && second !== undefined) {
+        if (this.unorderedKeys(d).get(key(first))?.has(key(second)) === true) {
+          yield env;
+        }
+        continue;
+      }
+      // The pairs go both ways round, so a coordinate given on either side is looked up first.
+      const given = first ?? second;
+      if (given !== undefined) {
+        for (const other of this.unorderedWith(d).get(key(given)) ?? []) {
+          const [a, b] = first === undefined ? [other, given] : [given, other];
+          const one = this.unify(args[0], a, env, mode);
+          const two = one === undefined ? undefined : this.unify(args[1], b, one, mode);
+          if (two !== undefined) {
+            yield two;
+          }
+        }
+        continue;
+      }
       for (const [a, b] of this.unorderedPairs(d)) {
         const one = this.unify(args[0], a, env, mode);
         const two = one === undefined ? undefined : this.unify(args[1], b, one, mode);
@@ -1868,6 +1965,64 @@ export class Evaluator {
         }
       }
     }
+  }
+
+  /** `meets(a, b)`: a and b are unordered, and no step stated just before a is unordered with b,
+   * nor any just after b with a: where a run of one line of steps meets the end of another. */
+  private *meets(args: readonly [Term, Term], env: Env, mode: Mode): Generator<Env> {
+    for (const d of this.program.dims.keys()) {
+      for (const [a, b] of this.meetingPairs(d)) {
+        const one = this.unify(args[0], a, env, mode);
+        const two = one === undefined ? undefined : this.unify(args[1], b, one, mode);
+        if (two === undefined) {
+          continue;
+        }
+        if (this.citing) {
+          // A meeting rests on the steps stated for either side, a date aside.
+          for (const side of [plain(a), plain(b)]) {
+            for (const by of (this.program.dims.get(d)?.orderBy ?? []).filter((p) => p !== "on")) {
+              for (const s of this.byPred.get(by) ?? []) {
+                if (plain(s.args[0] as Value) === side) {
+                  this.cite(s);
+                }
+              }
+            }
+          }
+        }
+        yield two;
+      }
+    }
+  }
+
+  private readonly meetingCache = new Map<string, readonly (readonly [Value, Value])[]>();
+
+  private meetingPairs(d: string): readonly (readonly [Value, Value])[] {
+    const kept = this.meetingCache.get(d);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const { steps } = this.orderOf(d);
+    const base = (v: Value): string => stepped(plain(v)).base;
+    const unordered = new Map<string, Set<string>>();
+    for (const [a, b] of this.unorderedPairs(d)) {
+      unordered.set(base(a), (unordered.get(base(a)) ?? new Set<string>()).add(base(b)));
+    }
+    const after = new Map<string, string[]>();
+    for (const [b, before] of steps) {
+      for (const a of before) {
+        after.set(a, [...(after.get(a) ?? []), b]);
+      }
+    }
+    const pairs: (readonly [Value, Value])[] = [];
+    for (const [a, b] of this.unorderedPairs(d)) {
+      const [x, y] = [base(a), base(b)];
+      const earlier = [...(steps.get(x) ?? [])].some((n) => unordered.get(n)?.has(y) === true);
+      if (!earlier && !(after.get(y) ?? []).some((c) => unordered.get(c)?.has(x) === true)) {
+        pairs.push([a, b]);
+      }
+    }
+    this.meetingCache.set(d, pairs);
+    return pairs;
   }
 
   /** `joined(a, b)`: two coordinates of one dimension its steps join, whatever their values. */
@@ -1880,6 +2035,15 @@ export class Evaluator {
       for (const a of from) {
         const one = this.unify(args[0], a, env, mode);
         if (one === undefined) {
+          continue;
+        }
+        const u = args[1];
+        const other = u.k === "var" && !one.vars.has(u.name) ? undefined : this.ground(u, one);
+        if (other !== undefined) {
+          // Both given, the answer is whether they share a line: no walk along it.
+          if (lineOf.get(key(other)) === lineOf.get(key(a))) {
+            yield one;
+          }
           continue;
         }
         for (const b of lines.get(lineOf.get(key(a)) as string) ?? []) {
@@ -1919,6 +2083,38 @@ export class Evaluator {
   }
 
   private readonly unorderedCache = new Map<string, readonly (readonly [Value, Value])[]>();
+  private readonly unorderedWithCache = new Map<string, Map<string, Value[]>>();
+
+  private readonly unorderedKeysCache = new Map<string, Map<string, Set<string>>>();
+
+  private unorderedKeys(d: string): Map<string, Set<string>> {
+    let kept = this.unorderedKeysCache.get(d);
+    if (kept === undefined) {
+      kept = new Map([...this.unorderedWith(d)].map(([at, partners]) => [at, new Set(partners.map(key))]));
+      this.unorderedKeysCache.set(d, kept);
+    }
+    return kept;
+  }
+
+  /** Each coordinate's unordered partners, in the order its pairs are listed. */
+  private unorderedWith(d: string): Map<string, Value[]> {
+    const kept = this.unorderedWithCache.get(d);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const out = new Map<string, Value[]>();
+    for (const [a, b] of this.unorderedPairs(d)) {
+      const at = key(a);
+      const partners = out.get(at);
+      if (partners === undefined) {
+        out.set(at, [b]);
+      } else {
+        partners.push(b);
+      }
+    }
+    this.unorderedWithCache.set(d, out);
+    return out;
+  }
 
   /** A dimension's unordered pairs, both ways round, in the order its coordinates are listed:
    * where the order is total, only those a coordinate outside it takes part in. */
@@ -1931,10 +2127,9 @@ export class Evaluator {
     const rank = COMPARED_ORDERS.has(this.program.dims.get(d)?.order ?? "") ? undefined : this.orderOf(d).rank;
     const outside =
       rank === undefined ? undefined : new Set(coords.filter((v) => !rank.has(stepped(plain(v)).base)).map(key));
-    const pairs: (readonly [Value, Value])[] = [];
-    if (outside === undefined) {
-      pairs.push(...this.unorderedAlongChains(d, coords));
-    } else {
+    // A long array spread into push overflows the stack, so the pairs are taken whole.
+    const pairs: (readonly [Value, Value])[] = outside === undefined ? this.unorderedAlongChains(d, coords) : [];
+    if (outside !== undefined) {
       const strays = coords.filter((v) => outside.has(key(v)));
       for (const a of coords) {
         for (const b of outside.has(key(a)) ? coords : strays) {
@@ -2126,7 +2321,9 @@ export class Evaluator {
           }
         }
       } else {
-        pairs.push(...this.coveringPairs(dim, listed));
+        for (const pair of this.coveringPairs(dim, listed)) {
+          pairs.push(pair);
+        }
       }
     }
     if (this.ctxSolving.size === 0) {
@@ -2664,7 +2861,7 @@ export class Evaluator {
         return;
       }
       case "at":
-        yield* this.solveAt(e.e, e.coords, 0, env, mode, new Map(env.coords), bounding.get(e));
+        yield* this.solveAt(e.e, e.coords, 0, env, mode, new Map(env.coords), bounding.get(e), existential.get(e));
         return;
       case "held": {
         for (const [p, env2] of this.termValues(e.point, env, mode)) {
@@ -2762,6 +2959,7 @@ export class Evaluator {
     mode: Mode,
     acc: Map<string, Value>,
     tests?: readonly Expr[],
+    projected?: ReadonlySet<string>,
   ): Generator<Env> {
     if (i === coords.length) {
       const inner: Env = { ...env, coords: acc };
@@ -2773,7 +2971,11 @@ export class Evaluator {
     const [d, t] = coords[i] as readonly [string, Term];
     const free = t.k === "var" && !env.vars.has(t.name) ? t.name : undefined;
     const hinted =
-      free === undefined ? undefined : (this.statedPoints(e, d, env, mode) ?? this.contestedPoints(e, d, env, mode));
+      free === undefined
+        ? undefined
+        : (this.statedPoints(e, d, env, mode) ??
+          this.contestedPoints(e, d, env, mode) ??
+          (projected?.has(free) === true ? this.valuePoints(e, d, free, env, mode, tests ?? []) : undefined));
     const values: Iterable<[Value, Env]> =
       hinted === undefined || free === undefined
         ? this.coordValues(d, t, env, mode)
@@ -2783,7 +2985,7 @@ export class Evaluator {
     for (const [v, env2] of values) {
       const next = new Map(acc);
       next.set(d, v);
-      yield* this.solveAt(e, coords, i + 1, env2, mode, next, tests);
+      yield* this.solveAt(e, coords, i + 1, env2, mode, next, tests, projected);
     }
   }
 
@@ -2813,6 +3015,87 @@ export class Evaluator {
       this.pointsCache.set(k, this.slotPoints(c, subject, pred, d) ?? null);
     }
     return this.pointsCache.get(k) ?? undefined;
+  }
+
+  /** The coordinates of `d` a slot's value can first hold at, where only whether one exists is
+   * asked: its statements' points, each a value reaches no earlier than where it is stated. */
+  private valuePoints(
+    e: Expr,
+    d: string,
+    free: string,
+    env: Env,
+    mode: Mode,
+    tests: readonly Expr[],
+  ): Value[] | undefined {
+    if (env.stated === true || e.k !== "cmp" || e.op !== "=") {
+      return undefined;
+    }
+    const path = e.a.k === "path" ? e.a : e.b.k === "path" ? e.b : undefined;
+    if (path === undefined || (path.t.k !== "var" && path.t.k !== "name")) {
+      return undefined;
+    }
+    const decl = this.program.preds.get(path.p);
+    const open = decl?.assume === "open" && mode === "U";
+    if (decl === undefined || decl.params.length !== 1 || (open && decl.covered === undefined)) {
+      return undefined;
+    }
+    const persistence = this.persistence(decl, this.program.dims.get(d));
+    // A value carried forward from before a lower bound holds past it with no statement there.
+    const lower = tests.some(
+      (t) =>
+        t.k === "cmp" &&
+        ((t.op === "after" && t.a.k === "var" && t.a.name === free) ||
+          (t.op === "before" && t.b.k === "var" && t.b.name === free)),
+    );
+    if (persistence !== "pointwise" && (persistence !== "inertial" || lower)) {
+      return undefined;
+    }
+    let subject: Value | null = null;
+    if (path.t.k === "name" || env.vars.has(path.t.name)) {
+      const values = [...this.termValues(path.t, env, mode)];
+      if (values.length !== 1) {
+        return undefined;
+      }
+      subject = (values[0] as [Value, Env])[0];
+      if (subject === OPEN) {
+        return undefined;
+      }
+    }
+    const c = env.ctx;
+    const k = [this.ctxKey(c), subject === null ? "?" : key(subject), path.p, d, open ? "open" : "value"].join(
+      "\u0001",
+    );
+    if (!this.pointsCache.has(k)) {
+      const stated = this.slotPoints(c, subject, path.p, d);
+      // Read open, a slot is open also wherever its source was not read through for it.
+      const points =
+        stated === undefined ? undefined : open ? this.unionPoints(d, stated, this.openPoints(decl, d)) : stated;
+      this.pointsCache.set(k, points === undefined ? null : this.withinPoints(d, points));
+    }
+    return this.pointsCache.get(k) ?? undefined;
+  }
+
+  private unionPoints(d: string, a: readonly Value[], b: readonly Value[]): Value[] {
+    const place = this.coordinatePlaces(d);
+    const out = new Map([...a, ...b].map((v) => [key(v), v]));
+    return [...out.entries()].sort(([x], [y]) => (place.get(x) ?? 0) - (place.get(y) ?? 0)).map(([, v]) => v);
+  }
+
+  /** The points, each followed by the points declared within it, which a statement there covers. */
+  private withinPoints(d: string, points: Value[]): Value[] {
+    const within = this.byPred.get("within") ?? [];
+    if (within.length === 0) {
+      return points;
+    }
+    const place = this.coordinatePlaces(d);
+    const out = new Map(points.map((v) => [key(v), v]));
+    for (const s of within) {
+      const child = s.args[0] as Value;
+      if (out.has(key(s.value)) && place.has(key(child))) {
+        out.set(key(child), child);
+      }
+    }
+    return [...out.entries()].sort(([a], [b]) => (place.get(a) ?? 0) - (place.get(b) ?? 0)).map(([, v]) => v);
   }
 
   private readonly pointsCache = new Map<string, Value[] | null>();
@@ -3047,6 +3330,12 @@ export class Evaluator {
 
   private *quant(e: Extract<Expr, { k: "quant" }>, env: Env, mode: Mode): Generator<Env> {
     if (e.q === "some") {
+      // Bound by its body alone, a `some` has the same solutions in any order of its conjuncts.
+      const ordered = e.binders.every((b) => b.set === undefined && b.type === undefined) ? existence(e) : e;
+      if (ordered.k === "quant" && ordered.body !== e.body) {
+        yield* this.quant(ordered, env, mode);
+        return;
+      }
       for (const b of this.bindAll(e.binders, 0, env, mode)) {
         const w = e.where;
         const passes = w === undefined ? [b] : this.solve(w, b, mode);
@@ -3467,8 +3756,33 @@ export class Evaluator {
       yield* this.unordered(t.args as readonly [Term, Term], env, mode);
       return;
     }
+    if (t.k === "call" && t.f === "misdated" && t.args.length === 2) {
+      for (const d of this.program.dims.keys()) {
+        for (const [a, b] of this.orderOf(d).misdated) {
+          const one = this.unify(t.args[0] as Term, a, env, mode);
+          const two = one === undefined ? undefined : this.unify(t.args[1] as Term, b, one, mode);
+          if (two === undefined) {
+            continue;
+          }
+          if (this.citing) {
+            for (const s of this.byPred.get("on") ?? []) {
+              const at = plain(s.args[0] as Value);
+              if (at === a || at === b) {
+                this.cite(s);
+              }
+            }
+          }
+          yield two;
+        }
+      }
+      return;
+    }
     if (t.k === "call" && t.f === "joined" && t.args.length === 2) {
       yield* this.joined(t.args as readonly [Term, Term], env, mode);
+      return;
+    }
+    if (t.k === "call" && t.f === "meets" && t.args.length === 2) {
+      yield* this.meets(t.args as readonly [Term, Term], env, mode);
       return;
     }
     if (t.k === "call" && t.f === "next-stated" && t.args.length === 5) {
@@ -4067,6 +4381,44 @@ export class Evaluator {
     });
   }
 
+  private readonly pointIndex = new WeakMap<
+    readonly Statement[],
+    Map<string, { readonly at: Map<string, Statement[]>; readonly loose: readonly Statement[] }>
+  >();
+
+  /** The statements of a list a stated read at these coordinates can find, in the list's order:
+   * those placed there, or placed nowhere along a dimension the coordinates name. */
+  private placedAmong(list: readonly Statement[], coords: ReadonlyMap<string, Value>): readonly Statement[] {
+    let byDim = this.pointIndex.get(list);
+    if (byDim === undefined) {
+      byDim = new Map();
+      const dims = new Set(list.flatMap((s) => [...s.conds].filter(([d, c]) => c.k === "point" && d !== "face")));
+      for (const d of new Set([...dims].map(([d]) => d))) {
+        const at = new Map<string, Statement[]>();
+        const loose: Statement[] = [];
+        for (const s of list) {
+          const cond = s.conds.get(d);
+          if (cond?.k === "point") {
+            const k = key(cond.v);
+            at.set(k, [...(at.get(k) ?? []), s]);
+          } else {
+            loose.push(s);
+          }
+        }
+        byDim.set(d, { at, loose });
+      }
+      this.pointIndex.set(list, byDim);
+    }
+    for (const [d, x] of coords) {
+      const found = byDim.get(d);
+      if (found !== undefined) {
+        const here = [...(found.at.get(key(x)) ?? []), ...found.loose].filter((s) => this.placedAt(s, coords));
+        return here.sort((p, q) => p.id - q.id);
+      }
+    }
+    return list;
+  }
+
   private *enumerateSlots(f: string, args: readonly Term[], env: Env, mode: Mode): Generator<[Value, Env]> {
     const known: (Value | undefined)[] = args.map((a) =>
       (a.k === "var" && !env.vars.has(a.name)) || a.k === "wild" ? undefined : this.ground(a, env),
@@ -4074,8 +4426,18 @@ export class Evaluator {
     const seen = new Set<string>();
     const statements: { args: readonly Value[] }[] = [];
     const contexts = new Set<string>();
+    const coords = env.stated === true ? this.coordsFor(env) : undefined;
     const collect = (c: Ctx, depth: number): void => {
-      statements.push(...this.ownMatching(c, f, known, mode));
+      // A stated read finds no derived statement, so it looks among what is stated, by place.
+      const own =
+        coords === undefined
+          ? this.ownMatching(c, f, known, mode)
+          : this.placedAmong(this.ofPred(this.ownStated(this.ctxKey(c)), f), coords).filter((s) =>
+              argsMatch(s.args, known),
+            );
+      for (const s of own) {
+        statements.push(s);
+      }
       contexts.add(this.ctxKey(c));
       if (depth < 20) {
         for (const b of this.bases(c)) {
@@ -4723,6 +5085,47 @@ const existences = new WeakMap<Expr, Expr>();
  * coordinates it is read at are first filtered by. */
 const bounding = new WeakMap<Expr, readonly Expr[]>();
 
+/** The coordinate variables of an `at` that only an existence check reads: bound by the check
+ * and named elsewhere in it only by order tests, so any one place they can hold at answers it. */
+const existential = new WeakMap<Expr, ReadonlySet<string>>();
+
+function markExistential(e: Extract<Expr, { k: "quant" }>): void {
+  const free = new Set<string>();
+  const conjuncts: Expr[] = [];
+  const gather = (q: Extract<Expr, { k: "quant" }>): void => {
+    for (const b of q.binders) {
+      if (b.set === undefined && b.type === undefined) {
+        free.add(b.v);
+      }
+    }
+    for (const c of [...(q.where === undefined ? [] : conjunctsOf(q.where)), ...conjunctsOf(q.body)]) {
+      if (c.k === "quant" && c.q === "some" && c.binders.every((b) => b.set === undefined && b.type === undefined)) {
+        gather(c);
+      } else {
+        conjuncts.push(c);
+      }
+    }
+  };
+  gather(e);
+  for (const c of conjuncts) {
+    const at = c.k === "stated" ? c.e : c;
+    if (at.k !== "at") {
+      continue;
+    }
+    const only = coordinateVars(c).filter(
+      (v) =>
+        free.has(v) &&
+        conjuncts.every(
+          (other) =>
+            other === c || !reads(other, v) || (other.k === "cmp" && (other.op === "before" || other.op === "after")),
+        ),
+    );
+    if (only.length > 0) {
+      existential.set(at, new Set(only));
+    }
+  }
+}
+
 /** `some` for a `no`, its conjuncts in an order that binds a coordinate before comparing it:
  * only whether a solution exists is asked, so the order is free. */
 function existence(e: Extract<Expr, { k: "quant" }>): Expr {
@@ -4732,10 +5135,14 @@ function existence(e: Extract<Expr, { k: "quant" }>): Expr {
     const free = new Set(e.binders.filter((b) => b.set === undefined && b.type === undefined).map((b) => b.v));
     const placed = new Set(conjuncts.flatMap(coordinateVars));
     const late = (c: Expr): boolean => {
-      const unbound = c.k === "cmp" ? [...termVars(c.a), ...termVars(c.b)].filter((v) => free.has(v)) : [];
-      return unbound.length > 0 && unbound.every((v) => placed.has(v));
+      const vars = c.k === "cmp" ? [...termVars(c.a), ...termVars(c.b)] : [];
+      const unbound = vars.filter((v) => free.has(v));
+      // An order test binds nothing, so it can wait for the `at` that places its coordinate.
+      const ordering = c.k === "cmp" && (c.op === "before" || c.op === "after") && vars.some((v) => placed.has(v));
+      return ordering || (unbound.length > 0 && unbound.every((v) => placed.has(v)));
     };
     const ordered = [...conjuncts.filter((c) => !late(c)), ...conjuncts.filter(late)];
+    markExistential(e);
     for (const c of conjuncts) {
       const at = c.k === "stated" ? c.e : c;
       if (at.k !== "at") {
@@ -4769,7 +5176,7 @@ function ready(c: Expr, env: Env): boolean {
   return c.k === "cmp" && [...termVars(c.a), ...termVars(c.b)].every((v) => env.vars.has(v));
 }
 
-function conjunctsOf(e: Expr): Expr[] {
+export function conjunctsOf(e: Expr): Expr[] {
   return e.k === "and" ? [...conjunctsOf(e.a), ...conjunctsOf(e.b)] : [e];
 }
 

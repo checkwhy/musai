@@ -40,6 +40,11 @@ function quoted(value: string, inList = false): string {
   return plain && !(inList && value.includes(",")) ? value : '"' + value + '"';
 }
 
+/** A subject as a slot reads it back: quoted where a space or a mark would split the slot. */
+function subjectOf(name: string): string {
+  return /^[^\s;=#@",:]+$/.test(name) ? name : '"' + name + '"';
+}
+
 /** `subject/predicate[=value]`, as the records keep a fact named in a list, as a canon ref. */
 function ref(key: string): string {
   const colon = key.indexOf(":");
@@ -47,7 +52,7 @@ function ref(key: string): string {
   const rest = knower === "" ? key : key.slice(colon + 1);
   const slash = rest.indexOf("/");
   const equals = rest.indexOf("=", slash);
-  const slot = rest.slice(0, slash) + "." + rest.slice(slash + 1, equals < 0 ? undefined : equals);
+  const slot = subjectOf(rest.slice(0, slash)) + "." + rest.slice(slash + 1, equals < 0 ? undefined : equals);
   return knower + slot + (equals < 0 ? "" : " = " + quoted(rest.slice(equals + 1), true));
 }
 
@@ -98,7 +103,11 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
   for (const row of view) {
     if (row.kind === "predicate" && !OWN.has(row.name as string)) {
       const means = row.note === null ? "" : " ; means " + quoted(row.note);
-      out.line("predicate " + row.name + " " + row.value + means, row.record);
+      const assume =
+        (row.assume === null ? "" : " ; assume " + row.assume) +
+        (row.covered === null ? "" : " ; covered " + row.covered);
+      const readings = row.readings === null ? "" : " ; readings " + row.readings;
+      out.line("predicate " + row.name + " " + row.value + means + assume + readings, row.record);
     }
   }
   const momentNames = new Set(view.flatMap((row) => (row.kind === "moment" ? [row.name as string] : [])));
@@ -272,7 +281,7 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
     view.filter((row) => row.kind === "predicate" && row.value === "once").map((row) => row.name as string),
   );
   const factLine = (row: ViewRow): string => {
-    const slot = row.subject + "." + row.predicate;
+    const slot = subjectOf(row.subject as string) + "." + row.predicate;
     const head =
       row.kind === "amount"
         ? slot + ((row.amount as string).startsWith("-") ? " - " + (row.amount as string).slice(1) : " + " + row.amount)
@@ -304,7 +313,15 @@ export function printWorld(world: string, all: readonly ViewRow[]): Printed {
   const learnLine = (row: ViewRow): string => {
     const value = row.value === null ? "" : " = " + quoted(row.value);
     const from = row.teller === null ? "" : " ; from " + row.teller;
-    return row.knower + " learns " + row.subject + "." + row.predicate + value + from;
+    return (
+      subjectOf(row.knower as string) +
+      " learns " +
+      subjectOf(row.subject as string) +
+      "." +
+      row.predicate +
+      value +
+      from
+    );
   };
   const scenes = new Set(view.filter((row) => row.kind === "scene").map((row) => row.name));
   // A line told in a scene the view no longer holds is still canon, and prints with its moment.

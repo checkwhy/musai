@@ -131,33 +131,9 @@ export class TemporalNetwork<R> {
    * steps both ways hold at one fixed distance. */
   private solve(): Solved {
     const n = this.size;
-    const potential = new Float64Array(n);
-    const queued = new Uint8Array(n).fill(1);
-    const relaxed = new Int32Array(n);
-    const queue = Array.from({ length: n }, (_, i) => i);
-    for (let head = 0; head < queue.length; head++) {
-      const u = queue[head] as number;
-      queued[u] = 0;
-      for (const e of this.out[u] as number[]) {
-        const v = this.to[e] as number;
-        const via = (potential[u] as number) + (this.length[e] as number);
-        if (via < (potential[v] as number)) {
-          potential[v] = via;
-          relaxed[v] = (relaxed[v] as number) + 1;
-          if ((relaxed[v] as number) > n) {
-            return {
-              potential: undefined,
-              root: new Int32Array(0),
-              offset: new Float64Array(0),
-              fixed: [],
-            };
-          }
-          if (queued[v] === 0) {
-            queued[v] = 1;
-            queue.push(v);
-          }
-        }
-      }
+    const potential = this.schedule();
+    if (potential === undefined) {
+      return { potential: undefined, root: new Int32Array(0), offset: new Float64Array(0), fixed: [] };
     }
     const fixed: number[][] = Array.from({ length: n }, () => []);
     for (let e = 0; e < this.from.length; e++) {
@@ -188,6 +164,36 @@ export class TemporalNetwork<R> {
       }
     }
     return { potential, root, offset, fixed };
+  }
+
+  /** Bellman-Ford in Yen's order, steps up the points ascending then steps down descending, so a
+   * network laid out in time order settles in a few rounds; undefined where no schedule holds. */
+  private schedule(): Float64Array | undefined {
+    const n = this.size;
+    const potential = new Float64Array(n);
+    for (let round = 0; round <= n; round++) {
+      let changed = false;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let k = 0; k < n; k++) {
+          const u = pass === 0 ? k : n - 1 - k;
+          for (const e of this.out[u] as number[]) {
+            const v = this.to[e] as number;
+            if (pass === 0 ? v < u : v > u) {
+              continue;
+            }
+            const via = (potential[u] as number) + (this.length[e] as number);
+            if (via < (potential[v] as number)) {
+              potential[v] = via;
+              changed = true;
+            }
+          }
+        }
+      }
+      if (!changed) {
+        return potential;
+      }
+    }
+    return undefined;
   }
 
   /** Dijkstra over lengths the schedule makes non-negative, stopping at `target` if given. */

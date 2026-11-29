@@ -1,14 +1,31 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { type OperationDescriptor, OperationError, openWorkspace, type Workspace } from "@musai/api-core";
+import {
+  type OperationContext,
+  type OperationDescriptor,
+  OperationError,
+  openWorkspace,
+  type Workspace,
+  WorkspaceSteps,
+} from "@musai/api-core";
 import { exitCodeForLabel, versionString } from "@musai/records";
-import { RunRefusedError } from "@musai/run";
-import { labelledClaim } from "../claim.js";
+import {
+  BinaryNotFoundError,
+  commandLine,
+  RunRefusedError,
+  resolveBinaries,
+  type Step,
+  Steps,
+  stepKey,
+  type Testimony,
+  withScratch,
+} from "@musai/run";
 import { claimSlotNamed, familyMembers, namesHere, shortIdOf } from "../claim-ref.js";
 import { type DocExample, examplesIn, includedCode, type Misfenced, misfencedIn } from "../examples.js";
 import { markOf } from "../text.js";
-import { type CheckRunOutput, checkRun, judgedBy } from "./check.js";
-import { claimWhy } from "./why.js";
+import { checkRun } from "./check.js";
 
 export interface DocsCheckInput {
   /** The pages, or the directories holding them, whose examples are read. */
@@ -16,27 +33,36 @@ export interface DocsCheckInput {
   /** The block languages whose examples the command runs, such as ["sql", "psql"]. */
   readonly lang?: readonly string[];
   /** The runner: it is handed each example as one JSON argument after these words. */
-  readonly command?: readonly string[];
+  readonly command: readonly string[];
   readonly targets?: readonly string[];
   readonly input?: readonly string[];
   readonly tool?: readonly string[];
   readonly reads?: readonly string[];
   readonly timeout?: number;
-  /** Run every example again, even one whose claim still holds or fails as recorded. */
+  /** Run every example again, even one whose step is kept. */
   readonly again?: boolean;
+  /** How many examples run at once. */
+  readonly parallel?: number;
   /** A file the report is written to, as Markdown. */
   readonly out?: string;
 }
 
-export type ExampleState = "holds" | "fails" | "open" | "stale" | "changed" | "no claim";
+export type ExampleState = "holds" | "fails" | "open";
 
 export interface CheckedExample {
   readonly target?: string;
   readonly state: ExampleState;
-  readonly claim?: string;
+  /** The step's key, short, under which its testimony is kept. */
+  readonly step: string;
+  /** Whether the runner ran in this call, rather than its testimony being kept from before. */
+  readonly ran: boolean;
   readonly reason?: string;
   /** The runner's last lines, where the example did not hold. */
   readonly said?: readonly string[];
+  /** The command a stranger runs to see the same, where the example did not hold. */
+  readonly rerun?: string;
+  /** The claim, short, whose receipt shows a failing example fails. */
+  readonly claim?: string;
 }
 
 export interface DocExampleRow {
@@ -51,19 +77,20 @@ export interface DocExampleRow {
 
 export interface DocsCheckOutput {
   readonly label: "holds" | "fails" | "open";
-  readonly ran: boolean;
   readonly pages: number;
   readonly examples: readonly DocExampleRow[];
   readonly counts: Readonly<Record<ExampleState, number>>;
+  /** Examples the runner ran in this call; every other one's testimony was kept. */
+  readonly ran: number;
   /** Blocks fenced as what they do not hold: a lint apart from the examples' states. */
   readonly misfenced: readonly (Misfenced & { readonly file: string })[];
 }
 
-const STATES: readonly ExampleState[] = ["holds", "fails", "open", "stale", "changed", "no claim"];
-const STALE_REASONS: ReadonlySet<string> = new Set(["stale", "expired", "unmeasured"]);
+const STATES: readonly ExampleState[] = ["holds", "fails", "open"];
 const PAGE = /\.(md|markdown|mdx|rst)$/;
 const FIRST_LINE_WIDTH = 60;
 const SAID_LINES = 8;
+const DEFAULT_TIMEOUT_S = 600;
 
 function refused(detail: string, about: string): OperationError {
   return new OperationError({ reason: "invalid-input", about: [about], detail });
@@ -101,7 +128,7 @@ function firstLine(code: string): string {
 }
 
 /** Each example's sentence names its page and its words, never its line, so an edit elsewhere on
- * the page leaves its claim where it stands. */
+ * the page leaves its sentence where it stands. */
 function statementsOf(file: string, examples: readonly DocExample[]): string[] {
   const seen = new Map<string, number>();
   return examples.map(({ lang, code }) => {
@@ -115,56 +142,140 @@ function statementsOf(file: string, examples: readonly DocExample[]): string[] {
 /** What the runner is handed: the example, the output the page shows for it, and the examples of
  * the page before it, which a reader would have run first. */
 function runnerArgument(example: DocExample, before: readonly DocExample[]): string {
-  const shown = (each: DocExample) => ({ code: each.code, ...(each.shows === undefined ? {} : { shows: each.shows }) });
-  return JSON.stringify({ lang: example.lang, ...shown(example), before: before.map(shown) });
-}
-
-/** The state an example's claim reads, its inputs read again and nothing run; `changed` where
- * the claim's command is not the one the page's example now asks for. */
-async function recorded(
-  opened: Workspace,
-  slot: string,
-  command: readonly string[] | undefined,
-): Promise<CheckedExample> {
-  const { status, indexed } = await labelledClaim(opened, slot, "reread");
-  const short = shortIdOf(slot);
-  const conditions = (indexed.record as { conditions: Record<string, unknown> }).conditions;
-  if (command !== undefined && judgedBy(conditions).key !== JSON.stringify(command)) {
-    return { state: "changed", claim: short, reason: "the page's example no longer reads as the claim's" };
-  }
-  if (status.label === "holds" || status.label === "fails") {
-    return { state: status.label, claim: short };
-  }
-  return { state: STALE_REASONS.has(status.reason) ? "stale" : "open", claim: short, reason: status.reason };
-}
-
-async function saidBy(short: string, context: Parameters<typeof claimWhy.handler>[1]): Promise<string[]> {
-  const why = await claimWhy.handler({ claim: short }, context);
-  return (why.runs[0]?.outputTail ?? []).slice(-SAID_LINES);
+  const shown = (each: DocExample) => ({
+    lang: each.lang,
+    code: each.code,
+    ...(each.shows === undefined ? {} : { shows: each.shows }),
+  });
+  return JSON.stringify({ ...shown(example), before: before.map(shown) });
 }
 
 function filled(words: readonly string[], target: string | undefined): string[] {
   return target === undefined ? [...words] : words.map((word) => word.replaceAll("{target}", target));
 }
 
-function ranRow(output: CheckRunOutput): CheckedExample {
-  return {
-    ...(output.target === undefined ? {} : { target: output.target }),
-    state: output.label,
-    claim: output.short,
-    ...(output.reason === null ? {} : { reason: output.reason }),
-  };
+function sha256(bytes: string | Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** What a target's examples read beyond the command and the example, by digest: each file named,
+ * each program, each image as its engine holds it now. */
+async function readsOn(
+  here: string,
+  input: DocsCheckInput,
+  target: string | undefined,
+): Promise<{ readonly reads: Record<string, string>; readonly path: string }> {
+  const reads: Record<string, string> = {};
+  for (const path of input.reads ?? []) {
+    const bytes = await readFile(resolve(here, path)).catch(() => null);
+    if (bytes === null) {
+      throw refused(`refusing to check: --reads names ${path}, and no file stands there`, path);
+    }
+    reads["file:" + path] = sha256(bytes);
+  }
+  const programs = [...new Set([...(input.tool ?? []), input.command[0] as string])];
+  const directories: string[] = [];
+  for (const name of programs) {
+    const [binary] = await resolveBinaries([name]).catch((error: unknown) => {
+      throw error instanceof BinaryNotFoundError
+        ? refused(`refusing to check: the runner runs ${name}, and no directory on PATH holds it`, name)
+        : error;
+    });
+    reads["tool:" + name] = binary!.digest;
+    directories.push(binary!.directory);
+  }
+  for (const spec of filled(input.input ?? [], target)) {
+    const image = /^image:(.+)$/.exec(spec)?.[1];
+    if (image === undefined) {
+      const bytes = await readFile(resolve(here, spec)).catch(() => null);
+      if (bytes === null) {
+        throw refused(`refusing to check: --input ${spec} is neither image:<name> nor a file here`, spec);
+      }
+      reads["file:" + spec] = sha256(bytes);
+    } else {
+      reads[spec] = await imageId(image);
+    }
+  }
+  return { reads, path: [...new Set(directories)].join(":") };
+}
+
+/** The image's id as the engine holds it, so a re-tagged image is a new input. */
+async function imageId(image: string): Promise<string> {
+  const said = await spawned(["docker", "image", "inspect", "--format", "{{.Id}}", image], {}, 60).catch(() => null);
+  if (said === null || said.exit !== 0) {
+    throw refused(`refusing to check: no engine here holds the image ${image}; pull it and check again`, image);
+  }
+  return said.output.trim();
+}
+
+/** Runs a command under the variables named alone, its output both streams in order. */
+function spawned(
+  argv: readonly string[],
+  env: Readonly<Record<string, string>>,
+  seconds: number,
+  cwd?: string,
+): Promise<Testimony> {
+  const [program, ...args] = argv as [string, ...string[]];
+  return new Promise((done, fail) => {
+    const child = spawn(program, args, {
+      env: { PATH: process.env["PATH"] ?? "", ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(cwd === undefined ? {} : { cwd }),
+    });
+    const chunks: Buffer[] = [];
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      child.kill("SIGKILL");
+    }, seconds * 1000);
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      fail(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (late) {
+        fail(new Error(`it ran past its ${seconds} s limit and was ended`));
+        return;
+      }
+      done({ exit: code ?? -1, output: Buffer.concat(chunks).toString("utf8") });
+    });
+  });
+}
+
+/** Performs a runner's step under a declared environment: the PATH holding its programs, and a
+ * scratch home and temp of its own, never the shell's variables. */
+function performer(here: string, path: string, seconds: number): (step: Step) => Promise<Testimony> {
+  return (step) =>
+    withScratch(({ root }) =>
+      spawned(
+        step.command,
+        {
+          PATH: path,
+          HOME: join(root, "home"),
+          TMPDIR: join(root, "tmp"),
+          LANG: "C",
+          LC_ALL: "C",
+          TZ: "UTC",
+        },
+        seconds,
+        here,
+      ),
+    );
+}
+
+function stateOf(exit: number): ExampleState {
+  return exit === 0 ? "holds" : exit === 1 ? "fails" : "open";
 }
 
 function renderDocsText(output: DocsCheckOutput): string {
   const lines = output.examples.flatMap((row) =>
     row.checks.map((check) => {
-      const mark =
-        check.state === "holds" || check.state === "fails" || check.state === "open" ? markOf(check.state) : "◌";
       const on = check.target === undefined ? "" : ` on ${check.target}`;
-      const claim = check.claim === undefined ? "" : ` · ${check.claim}`;
       const said = check.said === undefined || check.said.length === 0 ? "" : ` — ${check.said.at(-1)}`;
-      return `${mark} ${check.state}${on} · ${row.file}:${row.line} · ${row.lang} ${JSON.stringify(firstLine(row.code))}${claim}${said}`;
+      return `${markOf(check.state)} ${check.state}${on} · ${row.file}:${row.line} · ${row.lang} ${JSON.stringify(firstLine(row.code))} · ${check.step}${said}`;
     }),
   );
   const tally = STATES.filter((state) => output.counts[state] > 0)
@@ -173,12 +284,12 @@ function renderDocsText(output: DocsCheckOutput): string {
   return [
     ...lines,
     ...output.misfenced.map(({ file, line, says }) => `lint · ${file}:${line} · ${says}`),
-    `${output.examples.length} examples on ${output.pages} pages: ${tally === "" ? "none" : tally}`,
+    `${output.examples.length} examples on ${output.pages} pages: ${tally === "" ? "none" : tally}; ${output.ran} ran, the rest kept`,
   ].join("\n");
 }
 
 /** The report a docs maintainer reads: each example that does not hold, page by page, with what
- * the runner said and the calls that show and hand on the receipt. */
+ * the runner said and the command that shows it again. */
 export function docsReport(output: DocsCheckOutput): string {
   const tally = STATES.filter((state) => output.counts[state] > 0)
     .map((state) => `${output.counts[state]} ${state}`)
@@ -212,6 +323,8 @@ export function docsReport(output: DocsCheckOutput): string {
             "",
             `Receipt${on}: \`musai why ${check.claim}\`, as a plain script: \`musai script ${check.claim}\`.`,
           );
+        } else if (check.rerun !== undefined) {
+          sections.push("", `To see it${on}, run:`, "", "```sh", check.rerun, "```");
         }
       }
     }
@@ -223,15 +336,102 @@ export function docsReport(output: DocsCheckOutput): string {
   return `${sections.join("\n")}\n`;
 }
 
-/** `docs.check`: every code example of a documentation tree as a claim that it runs as the page
- * shows, checked by a runner the caller names, on each target. */
+interface Receipting {
+  readonly statement: string;
+  readonly argument: string;
+  readonly input: DocsCheckInput;
+  readonly opened: Workspace;
+  readonly names: readonly string[];
+  readonly context: OperationContext;
+}
+
+/** Each failing example's claim, checked with a receipt a stranger reruns: made where its step ran
+ * in this call or no claim names it yet, so a held failure costs nothing again. */
+async function withReceipts(
+  checks: readonly CheckedExample[],
+  targets: readonly (string | undefined)[],
+  { statement, argument, input, opened, names, context }: Receipting,
+): Promise<CheckedExample[]> {
+  const out = [...checks];
+  const due: (string | undefined)[] = [];
+  for (const [index, check] of checks.entries()) {
+    if (check.state !== "fails") {
+      continue;
+    }
+    const slot = existingSlot(opened, statement, targets[index], names);
+    if (slot !== undefined && !check.ran) {
+      out[index] = { ...check, claim: shortIdOf(slot) };
+    } else {
+      due.push(targets[index]);
+    }
+  }
+  if (due.length === 0) {
+    return out;
+  }
+  const named = due.filter((target): target is string => target !== undefined);
+  const ran = await checkRun
+    .handler(
+      {
+        statement,
+        command: [...input.command, argument],
+        replace: true,
+        ...(named.length === 0 ? {} : { targets: named }),
+        ...(input.input === undefined ? {} : { input: input.input }),
+        ...(input.tool === undefined ? {} : { tool: input.tool }),
+        ...(input.reads === undefined ? {} : { reads: input.reads }),
+        ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
+      },
+      context,
+    )
+    .catch((error: unknown) => {
+      if (error instanceof RunRefusedError) {
+        return error;
+      }
+      throw error;
+    });
+  if (ran instanceof RunRefusedError) {
+    for (const target of due) {
+      const at = targets.indexOf(target);
+      out[at] = { ...out[at]!, reason: `no receipt: ${ran.message}` };
+    }
+    return out;
+  }
+  for (const member of ran.members ?? [ran]) {
+    const at = targets.indexOf(member.target);
+    out[at] = {
+      ...out[at]!,
+      claim: member.short,
+      ...(member.label === "fails"
+        ? {}
+        : { reason: `its receipt reads ${member.label}: the runner answered otherwise` }),
+    };
+  }
+  return out;
+}
+
+/** The claim an example's sentence names on one target, where one was made. */
+function existingSlot(
+  opened: Workspace,
+  statement: string,
+  target: string | undefined,
+  names: readonly string[],
+): string | undefined {
+  if (target !== undefined) {
+    return familyMembers(opened.index, statement, names).members.find((member) => member.target === target)?.slot;
+  }
+  const slot = claimSlotNamed(opened.index, statement, names);
+  return opened.index.claimAtSlot(slot) === undefined ? undefined : slot;
+}
+
+/** `docs.check`: every code example of a documentation tree as a step that runs it as the page
+ * shows, by a runner the caller names, on each target. */
 export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
   id: "docs.check",
   version: versionString("1"),
   input: {
     type: "object",
     additionalProperties: false,
-    required: ["in"],
+    required: ["in", "command"],
     properties: {
       in: {
         type: "array",
@@ -250,7 +450,7 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
         type: "array",
         items: { type: "string" },
         description:
-          "the runner, handed each example as one more argument, JSON holding its lang, code, the output the page shows for it (shows) and the page's earlier examples (before), which it replays in one session before the example where a page's state carries, as a SET does; it exits 0 where the example runs as shown, 1 where it does not, and any other code where it cannot tell, such as an example needing data the page never loads; absent, nothing runs and each example reads as its claim was last recorded",
+          "the runner, handed each example as one more argument, JSON holding its lang, code, the output the page shows for it (shows) and the page's earlier examples (before), which it replays in one session before the example where a page's state carries, as a SET does; it exits 0 where the example runs as shown, 1 where it does not, and any other code where it cannot tell, such as an example needing data the page never loads",
       },
       targets: {
         type: "array",
@@ -261,7 +461,8 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
       input: {
         type: "array",
         items: { type: "string", minLength: 1 },
-        description: "what the runner reads beyond the tree, as check_run takes it, such as image:postgres:{target}",
+        description:
+          "what the runner reads beyond the example, each an image as image:<name> or a file, such as image:postgres:{target}, so an image re-tagged runs every example on it again",
       },
       tool: {
         type: "array",
@@ -271,12 +472,18 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
       reads: {
         type: "array",
         items: { type: "string", minLength: 1 },
-        description: "the files the runner reads, such as its own script, so each claim stands on those alone",
+        description: "the files the runner reads, such as its own script, so an edit to one runs every example again",
       },
       timeout: { type: "integer", minimum: 1, description: "seconds one example may run; absent, 600" },
       again: {
         type: "boolean",
-        description: "run every example again, even one whose claim still holds or fails as recorded",
+        description: "run every example again, even one whose testimony is kept",
+      },
+      parallel: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "how many examples run at once; examples of one target share whatever the runner starts for it, so raise it only for a runner whose examples cannot meet; absent, 1",
       },
       out: { type: "string", minLength: 1, description: "a file the report is written to, as Markdown" },
     },
@@ -287,7 +494,7 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
     required: ["label", "ran", "pages", "examples", "counts", "misfenced"],
     properties: {
       label: { enum: ["holds", "fails", "open"] },
-      ran: { type: "boolean" },
+      ran: { type: "integer", minimum: 0 },
       pages: { type: "integer", minimum: 0 },
       examples: {
         type: "array",
@@ -306,13 +513,16 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
               items: {
                 type: "object",
                 additionalProperties: false,
-                required: ["state"],
+                required: ["state", "step", "ran"],
                 properties: {
                   target: { type: "string" },
                   state: { enum: [...STATES] },
-                  claim: { type: "string" },
+                  step: { type: "string" },
+                  ran: { type: "boolean" },
                   reason: { type: "string" },
                   said: { type: "array", items: { type: "string" } },
+                  rerun: { type: "string" },
+                  claim: { type: "string" },
                 },
               },
             },
@@ -346,33 +556,42 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
   plans: false,
   reasons: ["invalid-input"],
   documentation:
-    "For documentation that must not lie: reads every code example of a docs tree (Markdown, MyST or reStructuredText) and makes each a claim that it runs as the page shows, checked by a runner you name on each target, such as each release of the product the docs describe. The runner is handed one example at a time with the page's earlier examples and the output the page prints for it, and exits 0, 1, or another code where it cannot tell. Each example's claim goes stale when its target moves (an image re-tagged, a new release) and reads changed once the page's example is edited, and only those run again. Without a command it runs nothing and reports each example as last recorded. With out, it writes a Markdown report of every example that does not hold, with the runner's words and the receipt.",
+    "For documentation that must not lie: runs every code example of a docs tree (Markdown, MyST or reStructuredText) with a runner you name on each target, such as each release of the product the docs describe. The runner is handed one example at a time with the page's earlier examples and the output the page prints for it, under a declared environment, and exits 0 where it runs as shown, 1 where it does not, or another code where it cannot tell. Each run is a step kept under the digest of the runner's command, the example, and what it reads (the files named, the programs, each image as the engine holds it), so a second call runs only the examples whose page, runner, programs or image moved, and a workspace handed the steps directory of another whose key it trusts runs nothing it already holds. Each failing example is also checked as a claim, so it carries a receipt a stranger reruns (why, script), made once while its step stands. With out, it writes a Markdown report of every example that does not hold, with the runner's words and the receipt or the command that shows it again.",
   paths: ["in", "out", "reads"],
   cli: {
     verb: "docs",
     positional: [],
     rest: "command",
-    flags: ["in", "lang", "targets", "input", "tool", "reads", "timeout", "again", "out"],
+    flags: ["in", "lang", "targets", "input", "tool", "reads", "timeout", "again", "parallel", "out"],
     describe:
       "check every code example of a docs tree with a runner, per version: docs --in docs --lang sql --targets 6.5.1 -- python3 run.py {target}",
   },
   renderText: renderDocsText,
   exitCode: (output) => exitCodeForLabel(output.label),
   async handler(input, context) {
+    if (input.command.length === 0) {
+      throw refused("refusing to check the docs: name the runner after --, as -- python3 run.py {target}", "command");
+    }
     const here = context.checkout ?? context.workspace;
     const opened = await openWorkspace(context);
     const repository = await opened.repository();
     const top = repository === null ? here : repository.top;
-    const names = await namesHere(opened);
-    const runner = input.command === undefined || input.command.length === 0 ? undefined : input.command;
     const langs =
       input.lang === undefined || input.lang.length === 0
         ? undefined
         : new Set(input.lang.map((lang) => lang.toLowerCase()));
     const targets: readonly (string | undefined)[] =
       input.targets === undefined || input.targets.length === 0 ? [undefined] : [...new Set(input.targets)];
+    const seconds = input.timeout ?? DEFAULT_TIMEOUT_S;
+    const read = await Promise.all(targets.map((target) => readsOn(here, input, target)));
+    const kept = await WorkspaceSteps.of(opened);
+    const steps = new Steps(kept, performer(here, read[0]!.path, seconds), input.parallel ?? 1);
     const pages = [...new Set((await Promise.all(input.in.map((path) => pagesUnder(resolve(here, path))))).flat())];
-    const rows: DocExampleRow[] = [];
+    const planned: {
+      readonly row: Omit<DocExampleRow, "checks">;
+      readonly argument: string;
+      readonly steps: Step[];
+    }[] = [];
     const misfenced: (Misfenced & { readonly file: string })[] = [];
     for (const page of pages) {
       const file = relative(top, page);
@@ -392,100 +611,80 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
       );
       const statements = statementsOf(file, examples);
       for (const [at, example] of examples.entries()) {
-        const statement = statements[at]!;
-        const command = runner === undefined ? undefined : [...runner, runnerArgument(example, examples.slice(0, at))];
-        const checks: CheckedExample[] = [];
-        for (const target of targets) {
-          const slot = existingSlot(opened, statement, target, names);
-          const last =
-            slot === undefined
-              ? ({ state: "no claim" } as const)
-              : await recorded(opened, slot, command === undefined ? undefined : filled(command, target));
-          checks.push({ ...(target === undefined ? {} : { target }), ...last });
-        }
-        const settled = (check: CheckedExample) => check.state === "holds" || check.state === "fails";
-        const due = targets.filter((_, index) => input.again === true || !settled(checks[index]!));
-        if (command !== undefined && due.length > 0) {
-          const named = due.filter((target): target is string => target !== undefined);
-          const ran = await checkRun
-            .handler(
-              {
-                statement,
-                command,
-                replace: true,
-                ...(named.length === 0 ? {} : { targets: named }),
-                ...(input.input === undefined ? {} : { input: input.input }),
-                ...(input.tool === undefined ? {} : { tool: input.tool }),
-                ...(input.reads === undefined ? {} : { reads: input.reads }),
-                ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
-              },
-              context,
-            )
-            .catch((error: unknown) => {
-              if (error instanceof RunRefusedError) {
-                return error;
-              }
-              throw error;
-            });
-          if (ran instanceof RunRefusedError) {
-            for (const target of due) {
-              const at = targets.indexOf(target);
-              checks[at] = { ...checks[at]!, state: "open", reason: ran.message, said: [ran.message] };
-            }
-          } else {
-            for (const member of (ran.members ?? [ran]).map(ranRow)) {
-              checks[targets.indexOf(member.target)] = member;
-            }
-          }
-        }
-        for (const [index, check] of checks.entries()) {
-          if (
-            command !== undefined &&
-            check.claim !== undefined &&
-            check.state !== "holds" &&
-            check.said === undefined
-          ) {
-            checks[index] = { ...check, said: await saidBy(check.claim, context) };
-          }
-        }
-        rows.push({ file, line: example.line, lang: example.lang, statement, code: example.code, checks });
-        await context.reportProgress?.(
-          `${file}:${example.line} ${checks.map((c) => (c.target === undefined ? "" : c.target + " ") + c.state).join(", ")}`,
-        );
+        const argument = runnerArgument(example, examples.slice(0, at));
+        planned.push({
+          row: { file, line: example.line, lang: example.lang, statement: statements[at]!, code: example.code },
+          argument,
+          steps: targets.map((target, index) => ({
+            command: [...filled(input.command, target), argument],
+            input: "",
+            reads: read[index]!.reads,
+          })),
+        });
       }
     }
+    const again = input.again === true;
+    const answers = planned.map(({ steps: each }) =>
+      each.map((step) =>
+        steps.run(step, again).then(
+          (testimony) => ({ testimony, ran: steps.performed(step) }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+        ),
+      ),
+    );
+    const names = await namesHere(opened);
+    const rows: DocExampleRow[] = [];
+    for (const [at, { row, argument, steps: each }] of planned.entries()) {
+      const checks: CheckedExample[] = [];
+      for (const [index, target] of targets.entries()) {
+        const answer = await answers[at]![index]!;
+        const step = each[index]!;
+        const short = stepKey(step).slice(0, 12);
+        const on = target === undefined ? {} : { target };
+        if ("error" in answer) {
+          checks.push({ ...on, state: "open", step: short, ran: true, reason: answer.error, said: [answer.error] });
+          continue;
+        }
+        const state = stateOf(answer.testimony.exit);
+        const lines = answer.testimony.output.trimEnd().split("\n");
+        checks.push({
+          ...on,
+          state,
+          step: short,
+          ran: answer.ran,
+          ...(state === "holds" ? {} : { said: lines.slice(-SAID_LINES), rerun: commandLine(step.command) }),
+        });
+      }
+      rows.push({
+        ...row,
+        checks: await withReceipts(checks, targets, {
+          statement: row.statement,
+          argument,
+          input,
+          opened,
+          names,
+          context,
+        }),
+      });
+      await context.reportProgress?.(
+        `${row.file}:${row.line} ${checks.map((c) => (c.target === undefined ? "" : c.target + " ") + c.state).join(", ")}`,
+      );
+    }
+    await steps.settled();
+    await kept.vouch(opened);
     const counts = Object.fromEntries(STATES.map((state) => [state, 0])) as Record<ExampleState, number>;
+    let ran = 0;
     for (const { checks } of rows) {
-      for (const { state } of checks) {
-        counts[state] += 1;
+      for (const check of checks) {
+        counts[check.state] += 1;
+        ran += check.ran ? 1 : 0;
       }
     }
     const label = counts.fails > 0 ? "fails" : counts.holds === rows.length * targets.length ? "holds" : "open";
-    const output: DocsCheckOutput = {
-      label,
-      ran: runner !== undefined,
-      pages: pages.length,
-      examples: rows,
-      counts,
-      misfenced,
-    };
+    const output: DocsCheckOutput = { label, pages: pages.length, examples: rows, counts, ran, misfenced };
     if (input.out !== undefined) {
       await writeFile(resolve(here, input.out), docsReport(output));
     }
     return output;
   },
 };
-
-/** The claim an example's sentence names on one target, where one was made. */
-function existingSlot(
-  opened: Workspace,
-  statement: string,
-  target: string | undefined,
-  names: readonly string[],
-): string | undefined {
-  if (target !== undefined) {
-    return familyMembers(opened.index, statement, names).members.find((member) => member.target === target)?.slot;
-  }
-  const slot = claimSlotNamed(opened.index, statement, names);
-  return opened.index.claimAtSlot(slot) === undefined ? undefined : slot;
-}

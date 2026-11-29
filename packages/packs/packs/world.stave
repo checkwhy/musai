@@ -243,11 +243,14 @@ finding law-elapsed(l: law) -> (s: subject, m: moment, n: value, d: value)
   says "law {l} breaks at {m}: {s} is {n}, {whole-years(d, date-of(m))} years after {d}"
   severity error ; group laws
 
+derive past-bound(l: law, s: subject, m: moment, n: value)
+  when form(l) = bound and stated says(here, s, governs(l), ?d) at story-time: m
+    and says(here, s, governs(l), n) at story-time: m and (n < least(l) or n > most(l))
+
+# A bound breaks where a value passes it from within, or the first one stated does.
 finding law-bound(l: law) -> (s: subject, m: moment, n: value)
-  where form(l) = bound and says(here, s, governs(l), n) at story-time: m
-    and (n < least(l) or n > most(l))
-    and no m0: m0 before m and some n0: says(here, s, governs(l), n0) at story-time: m0
-      and (n0 < least(l) or n0 > most(l))
+  where past-bound(l, s, m, n)
+    and not some m0: next-stated(here, s, governs(l), m0, m) and past-bound(l, s, m0, ?n0)
   says "law {l} breaks at {m}: {s}.{governs(l)} is {n}"
   severity error ; group laws
 
@@ -380,13 +383,22 @@ finding loose() -> (m: moment, w: moment)
   severity warning ; group story-order
 
 # Two fine moments on one line that nothing orders: story order sets them by name. The finding
-# names the later written, which is the one an `after` is likeliest missing from.
+# names the later written, which is the one an `after` is likeliest missing from, and only where
+# two runs of story time meet, the first of one against the last of the other, so a branch is
+# one finding, not one per pair of its moments.
 finding unordered() -> (a: moment, b: moment)
-  where unordered(a, b) and a is moment and b is moment and written-before(b, a)
+  where meets(a, b) and a is moment and b is moment and written-before(b, a)
     and not within(a) = within(b)
     and (no x: within(x) = a) and (no x: within(x) = b)
     and joined(a, b)
   says "moment {a} has no order against {b}, so story order sets them by name; add the after that says which comes first"
+  severity warning ; group story-order
+
+# Two dates that story order contradicts: the later moment dated before the earlier, with no dated
+# moment between. Either date may be misread, so the finding names both for a reader to check.
+finding misdated() -> (a: moment, b: moment)
+  where misdated(a, b) and a is moment and b is moment
+  says "moment {b} is dated {on(b)}, before moment {a} on {on(a)}, though story order puts {a} first: one of the two dates, or an after between them, is misread"
   severity warning ; group story-order
 
 # A slot one voice gives two values nothing ranks apart, where it first is; two voices that
@@ -481,9 +493,9 @@ form world-line
 form predicate-line
   pattern "predicate" {p: name} [("changes" | "moves" | "fixed" | "once" | "many" | "amount"):kind]
     ["by" {key: name}]
-  attributes means: text
+  attributes means: text, assume: text, covered: text, readings: text
   means predicate {p}(subject: subject) {properties} ; over story-time, face ; means {means}
-    ; keyed by {key}: text
+    ; keyed by {key}: text ; assume {assume} ; covered {covered}
   table properties by kind
     changes: "-> value ; one ; persistence inertial ; change caused"
     moves:   "-> value ; one ; persistence inertial ; change free"
@@ -613,7 +625,7 @@ form route-line inside law-block
   means law-route({block.l}) = route({a}, {b}, {t}, {way})
 
 form same-line
-  pattern "same" "predicate":of-predicate {alias: value} "=" {name: value}
+  pattern "same" ["predicate":of-predicate] {alias: value} "=" {name: value}
   means same predicate {alias} = {name} when {of-predicate}
   means same {alias} = {name} unless {of-predicate}
 

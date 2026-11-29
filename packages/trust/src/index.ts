@@ -48,12 +48,14 @@ export {
 } from "./policy.js";
 export { parseRevokedKeys } from "./revoked-keys.js";
 export { isRole, parseRoles, ROLES, type Role, type RoleGrant } from "./roles.js";
+export { type Seal, sealMessage, sealOf, sealText } from "./seal.js";
 export {
   operatorTrustFiles,
   SIGNATURE_NAMESPACE,
   type SignAttestationInput,
   signAttestation,
   signAttestations,
+  signMessages,
 } from "./sign.js";
 export {
   AGENT_ANSWER_TIMEOUT_MS,

@@ -1,0 +1,4 @@
+predicate paid many ; means money handed over, written as the amount, then to and the payee
+predicate loves many ; means someone this person falls in love with
+ask unloved-payers: stated ?p.paid = ?x at story-time: ?m and not (some w: some n: ?p.loves = w at story-time: n)
+ask who-knows: ?k knows ?p.loves at story-time: ?m

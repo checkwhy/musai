@@ -1,3 +1,4 @@
+import { spanOfDate } from "./dates.js";
 import type { Evaluator, Fn } from "./eval.js";
 import { TemporalNetwork } from "./network.js";
 import type { Statement } from "./program.js";
@@ -152,10 +153,10 @@ export function spanFunction(ev: Evaluator): (a: string, b: string) => Interval 
       }
       const on = own.get("on")?.[0];
       if (on !== undefined) {
-        const t = minutesOfDate(plain(on.value));
-        if (!Number.isNaN(t)) {
-          edge(0, S(m), t, on);
-          edge(S(m), 0, -t, on);
+        const [from, to] = spanOfDate(plain(on.value));
+        if (!Number.isNaN(from)) {
+          edge(0, S(m), to, on);
+          edge(S(m), 0, -from, on);
         }
       }
       const gap = own.get("gap")?.[0];
@@ -210,23 +211,6 @@ function hex(bytes: Uint8Array): string {
 
 /** Minutes from 1970-01-01T00:00Z to a date written `YYYY[-MM[-DD[Thh:mm[zone]]]]`, a date with
  * no zone read as UTC so every machine places it alike. */
-export function minutesOfDate(text: string): number {
-  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(Z|([+-])(\d{2}):(\d{2}))?)?)?)?$/.exec(text);
-  if (m === null) {
-    return Number.NaN;
-  }
-  const [y, mo, d] = [Number(m[1]), Number(m[2] ?? 1), Number(m[3] ?? 1)];
-  // Days from the civil calendar, after Howard Hinnant's days_from_civil.
-  const yy = mo <= 2 ? y - 1 : y;
-  const era = Math.floor(yy / 400);
-  const yoe = yy - era * 400;
-  const doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1;
-  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
-  const days = era * 146097 + doe - 719468;
-  const offset = m[7] === undefined ? 0 : (m[7] === "-" ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9]));
-  return days * 1440 + Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0) - offset;
-}
-
 function codePointsBefore(a: string, b: string): boolean {
   const [x, y] = [Array.from(a, (c) => c.codePointAt(0) ?? 0), Array.from(b, (c) => c.codePointAt(0) ?? 0)];
   for (let i = 0; i < Math.min(x.length, y.length); i++) {

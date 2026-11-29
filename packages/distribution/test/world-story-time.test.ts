@@ -38,3 +38,27 @@ describe("a note on a moment", () => {
     expect(built).toContain("0 line(s) unread");
   });
 });
+
+describe("a long story told in order", () => {
+  test("times a journey across thirty thousand scenes, each a gap after the last", async () => {
+    const scenes = 30_000;
+    const text = [
+      "world long",
+      "predicate in moves",
+      "law roads: travel in",
+      "Ford -- Vale 16h",
+      "moment s0",
+      ...Array.from({ length: scenes - 1 }, (unused, k) => `moment s${k + 1} after s${k} gap 1h`),
+      "@s0",
+      "  Ann.in = Ford",
+      `@s${scenes - 10}`,
+      "  Ann.in = Vale",
+      `@s${scenes - 1}`,
+      "  Ann.in = Ford",
+      "",
+    ].join("\n");
+    const { text: found } = await readWorld("long", "laws", { sources: ["canon"] }, { "canon/long.canon": text });
+    expect(found).toContain(`law roads breaks at s${scenes - 1}`);
+    expect(found).not.toContain(`breaks at s${scenes - 10}`);
+  }, 120_000);
+});

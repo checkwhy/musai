@@ -3,9 +3,10 @@ import { type EvalFinding, type Finding, type Place, plain, type Ref, Session, t
 import { fileLines, type Lines, recordLines } from "./asking.ts";
 import type { Compilation } from "./declare.ts";
 import { type Printed, printWorld } from "./printed.ts";
-import { appendTo, byText, type Holding, type ViewRow } from "./rows.ts";
+import { appendTo, byText, type Holding, type Row, type ViewRow } from "./rows.ts";
 import { kindsOf } from "./vocabulary.ts";
-import { factGroups, holdingsAt, Timeline } from "./worlds.ts";
+import { sum } from "./words.ts";
+import { factGroups, holdingOf, holdingsAt, slotOf, Timeline } from "./worlds.ts";
 
 /** A vocabulary a module brings to the build, and the views listed from it under a title. */
 export interface Brought {
@@ -21,6 +22,8 @@ export interface FoundRow {
   readonly code: string;
   readonly says: string;
   readonly restsOn: readonly string[];
+  /** Its parameters, then its columns, in the order its declaration names them. */
+  readonly values?: readonly string[];
 }
 
 /** A check's findings, each printed for a person and given as data. */
@@ -134,6 +137,7 @@ export function staveChecks(
   brought: readonly Brought[],
   view: readonly ViewRow[],
   places: ReadonlyMap<string, string>,
+  groups?: ReadonlySet<string>,
 ): StaveChecks {
   const { session, lines } = sourceSession(compilation, files, brought, view, places);
   // The files and the records they did not name state the view whole, so its readers read them.
@@ -143,12 +147,13 @@ export function staveChecks(
   const at = (r: Place): string => lines.at(r).at;
   const placed = (f: { file: string; line: number; text: string }): string =>
     (f.line === 0 ? "" : at(f) + ": ") + f.text;
-  type Cited = { file: string; line: number; text: string; rests: readonly Place[] };
+  type Cited = { file: string; line: number; text: string; rests: readonly Place[]; values: readonly Value[] };
   const rowOf = (f: Cited, code: string): FoundRow => ({
     at: f.line === 0 ? null : at(f),
     code,
     says: f.text,
     restsOn: [...new Set(f.rests.map(at))].filter((r) => r !== at(f)),
+    values: f.values.map(plain),
   });
   const cited = (f: Cited, row: FoundRow): string =>
     placed(f) + (row.restsOn.length === 0 ? "" : "\n    rests on " + row.restsOn.join(", "));
@@ -157,7 +162,7 @@ export function staveChecks(
     return { lines: items.map(({ f }, i) => cited(f, rows[i] as FoundRow)), rows };
   };
   // A finding is placed at a line of the files named where one takes part, for the writer of them.
-  const found = session.findings().map((f) => {
+  const found = session.findings(groups === undefined ? {} : { groups }).map((f) => {
     const named = f.file === ELSEWHERE ? f.rests.find((r) => r.file !== ELSEWHERE) : undefined;
     return named === undefined ? f : { ...f, file: named.file, line: named.line };
   });
@@ -168,7 +173,8 @@ export function staveChecks(
     }
   }
   const checks = new Map([...grouped].map(([group, items]) => [group, foundOf(items)]));
-  const viewLines = (name: string): Found => foundOf(session.view(name, []).map((f) => ({ f, code: name })));
+  const viewLines = (name: string): Found =>
+    foundOf(session.view(name, []).map((f) => ({ f: { ...f, values: f.row }, code: name })));
   // The records were checked as their own files were built, and print with no vocabulary version.
   const types = session.types.filter((t) => t.file !== ELSEWHERE);
   return {
@@ -343,6 +349,96 @@ function sameReading(folded: readonly (string | null)[], read: readonly string[]
 }
 
 const NUMERAL = /^-?[0-9]+(\.[0-9]+)?$/;
+
+/** Each sum as the range it could come to while readings leave statements of it unsettled, slot by
+ * slot over the value counted, the values read otherwise, and nothing where the count may fall. */
+export function bounded(
+  holdings: readonly Holding[],
+  view: readonly ViewRow[],
+  unsettled: readonly ViewRow[],
+  asked: string,
+  reads: readonly string[],
+  timeline: Timeline,
+): Holding[] {
+  const key = (subject: string, predicate: string): string => subject + "\u0000" + predicate;
+  const open = new Map(
+    factGroups(
+      unsettled.filter((row) => row.kind === "amount"),
+      reads,
+    ).map((group) => [key(group[0]?.subject as string, group[0]?.predicate as string), group]),
+  );
+  const applies = (row: Row): boolean => holdingOf(timeline, asked, [row], "amount") !== null;
+  const range = (holding: Holding): Holding => {
+    const left = (open.get(key(holding.subject, holding.predicate)) ?? []).filter(applies);
+    if (holding.kind !== "sum" || left.length === 0) {
+      return holding;
+    }
+    const counted = view.filter(
+      (row) =>
+        row.kind === "amount" && row.subject === holding.subject && row.predicate === holding.predicate && applies(row),
+    );
+    const slots = new Map<string, { counted: Row[]; left: Row[] }>();
+    for (const [side, rows] of [
+      ["counted", counted],
+      ["left", left],
+    ] as const) {
+      for (const row of rows) {
+        const slot = slots.get(slotOf(row)) ?? { counted: [], left: [] };
+        slot[side].push(row);
+        slots.set(slotOf(row), slot);
+      }
+    }
+    const [low, high] = [[] as string[], [] as string[]];
+    // A value fewer readings wrote than the one counted is outvoted, and settles nothing open.
+    for (const [at, slot] of slots) {
+      const most = Math.max(0, ...slot.counted.map((row) => row.writings ?? 0));
+      slot.left = slot.left.filter((row) => (row.writings ?? 0) >= most);
+      if (slot.left.length === 0) {
+        slots.delete(at);
+      }
+    }
+    for (const slot of slots.values()) {
+      const values = [...slot.counted, ...slot.left].map((row) => row.amount as string);
+      // Nothing, where no counted statement holds the slot or a disputing reader wrote none there.
+      if (slot.counted.length === 0 || slot.counted.some((row) => (row.disputes ?? 0) > slot.left.length)) {
+        values.push("0");
+      }
+      const sorted = values.sort((a, b) => Number(a) - Number(b));
+      low.push(sorted[0] as string);
+      high.push(sorted.at(-1) as string);
+    }
+    if (slots.size === 0) {
+      return holding;
+    }
+    const settledSlots = sum(counted.filter((row) => !slots.has(slotOf(row))).map((row) => row.amount as string));
+    return {
+      ...holding,
+      bounds: {
+        low: sum([settledSlots, ...low]),
+        high: sum([settledSlots, ...high]),
+        unsettled: [...slots.values()].reduce((n, slot) => n + slot.left.length, 0),
+      },
+    };
+  };
+  const held = new Set(holdings.map((holding) => key(holding.subject, holding.predicate)));
+  // A sum no counted statement feeds still has a range, from what its readings left unsettled.
+  const onlyOpen = [...open.values()]
+    .filter((group) => !held.has(key(group[0]?.subject as string, group[0]?.predicate as string)))
+    .map(
+      (group): Holding => ({
+        subject: group[0]?.subject as string,
+        predicate: group[0]?.predicate as string,
+        kind: "sum",
+        values: ["0"],
+        from: asked,
+        contested: false,
+        stated: [],
+      }),
+    );
+  return [...holdings.map(range), ...onlyOpen.map(range).filter((holding) => holding.bounds !== undefined)].sort(
+    (a, b) => byText(key(a.subject, a.predicate), key(b.subject, b.predicate)),
+  );
+}
 
 /** What holds at a moment of the slots `reads` names, as the world pack reads the records. */
 export function holdingsOf(

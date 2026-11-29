@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type OperationContext, runHandler } from "@musai/api-core";
 import { type Checkout, COMMIT_ENV, fixedClock, makeCheckout } from "@musai/test-support";
@@ -17,12 +17,12 @@ afterEach(async () => {
   }
 });
 
-/** Holds where the example says "good", fails where it says "bad", and cannot tell otherwise; on
- * target "old" every example holds, and each example it is handed lists the page's earlier ones. */
+/** Holds on "good", fails on "bad", cannot tell otherwise, holds all on target "old", and lists
+ * the languages of the page's earlier examples. */
 const RUNNER = [
   "const [target, raw] = process.argv.slice(2);",
   "const example = JSON.parse(raw);",
-  'console.log("after " + example.before.length + ", shows " + (example.shows ?? "nothing"));',
+  'console.log("after " + example.before.map((each) => each.lang).join(" ") + ", shows " + (example.shows ?? "nothing"));',
   'if (target === "old" || example.code.includes("good")) process.exit(0);',
   'process.exit(example.code.includes("bad") ? 1 : 3);',
 ].join("\n");
@@ -52,7 +52,7 @@ async function committed(dir: string, files: Readonly<Record<string, string>>): 
   await execa("git", ["-C", dir, "commit", "-qm", "files"], { env: COMMIT_ENV });
 }
 
-async function workspace(): Promise<{ readonly dir: string; readonly context: OperationContext }> {
+async function workspace(key?: string): Promise<{ readonly dir: string; readonly context: OperationContext }> {
   const made = await makeCheckout("hello");
   checkouts.push(made);
   await committed(made.dir, {
@@ -68,14 +68,14 @@ async function workspace(): Promise<{ readonly dir: string; readonly context: Op
     now,
     via: "model",
   };
-  await runHandler(workspaceInit, { workspace: made.dir }, context);
+  await runHandler(workspaceInit, { workspace: made.dir, ...(key === undefined ? {} : { key }) }, context);
   return { dir: made.dir, context };
 }
 
 const RUN = { lang: ["sql"], command: ["node", "runner.mjs", "new"], reads: ["runner.mjs"], tool: ["node"] };
 const ON_TARGETS = { ...RUN, command: ["node", "runner.mjs", "{target}"], targets: ["old", "new"] };
 
-describe("each example of a docs tree is a claim that it runs as the page shows", () => {
+describe("each example of a docs tree is a step that runs it as the page shows", () => {
   test("checks each example on each target, handing the runner the page's earlier examples and the output shown", async () => {
     const { context } = await workspace();
     const output = await runHandler(docsCheck, { in: ["docs"], ...ON_TARGETS }, context);
@@ -90,7 +90,7 @@ describe("each example of a docs tree is a claim that it runs as the page shows"
       ["docs/guide.md", 3, ["old holds", "new holds"]],
       ["docs/guide.md", 7, ["old holds", "new fails"]],
     ]);
-    expect(output.examples[1]!.checks[1]!.said).toEqual(["after 1, shows 2 rows"]);
+    expect(output.examples[1]!.checks[1]!.said).toEqual(["after sql, shows 2 rows"]);
     expect(output.label).toBe("fails");
   });
 
@@ -115,23 +115,46 @@ describe("each example of a docs tree is a claim that it runs as the page shows"
     expect(output.examples.map(({ code, checks }) => [code, checks[0]!.state])).toEqual([["SELECT good;", "holds"]]);
   });
 
-  test("reads each example as last checked when no runner is named, running nothing", async () => {
-    const { context } = await workspace();
-    await runHandler(docsCheck, { in: ["docs/guide.md"], ...RUN }, context);
-    const listed = await runHandler(docsCheck, { in: ["docs/guide.md"], lang: ["sql"] }, context);
-    expect(listed.ran).toBe(false);
-    expect(listed.examples.map(({ checks }) => checks[0]!.state)).toEqual(["holds", "fails"]);
+  test("runs again only the examples whose page or runner moved", async () => {
+    const { dir, context } = await workspace();
+    expect((await runHandler(docsCheck, { in: ["docs"], ...RUN }, context)).ran).toBe(2);
+    const first = await runHandler(docsCheck, { in: ["docs"], ...RUN }, context);
+    const unchanged = await runHandler(docsCheck, { in: ["docs"], ...RUN }, context);
+    expect([unchanged.ran, unchanged.examples.map(({ checks }) => checks[0]!.state)]).toEqual([0, ["holds", "fails"]]);
+    expect(unchanged.examples[1]!.checks[0]!.claim).toBe(first.examples[1]!.checks[0]!.claim);
+    await committed(dir, { "docs/guide.md": PAGE.replace("good one", "good one, edited") });
+    const edited = await runHandler(docsCheck, { in: ["docs"], ...RUN }, context);
+    expect(edited.examples.map(({ statement, checks }) => [statement, checks[0]!.state, checks[0]!.ran])).toEqual([
+      ['the sql example "good one, edited" in docs/guide.md runs as the page shows', "holds", true],
+      ['the sql example "bad two" in docs/guide.md runs as the page shows', "fails", true],
+    ]);
+    await committed(dir, { "runner.mjs": RUNNER + "\n" });
+    expect((await runHandler(docsCheck, { in: ["docs"], ...RUN }, context)).ran).toBe(2);
   });
 
-  test("reads an example the page has since edited as changed, and runs it again once a runner is named", async () => {
+  test("runs nothing in a fresh workspace handed the steps of one whose key it holds, and everything otherwise", async () => {
+    const first = await workspace();
+    await runHandler(docsCheck, { in: ["docs"], ...RUN }, first.context);
+    const carried = async (key: string | undefined) => {
+      const next = await workspace(key);
+      await cp(join(first.dir, ".musai", "steps"), join(next.dir, ".musai", "steps"), { recursive: true });
+      return (await runHandler(docsCheck, { in: ["docs"], ...RUN }, next.context)).ran;
+    };
+    expect(await carried(join(first.dir, ".musai", "local", "signing", "key"))).toBe(0);
+    expect(await carried(undefined)).toBe(2);
+  });
+
+  test("runs again an example whose kept testimony was changed after it was vouched for", async () => {
     const { dir, context } = await workspace();
     await runHandler(docsCheck, { in: ["docs"], ...RUN }, context);
-    await committed(dir, { "docs/guide.md": PAGE.replace("good one", "good one, edited") });
+    const kept = join(dir, ".musai", "steps", "kept");
+    for (const shard of await readdir(kept)) {
+      for (const name of await readdir(join(kept, shard))) {
+        await writeFile(join(kept, shard, name), JSON.stringify({ exit: 0, output: "" }));
+      }
+    }
     const rerun = await runHandler(docsCheck, { in: ["docs"], ...RUN }, context);
-    expect(rerun.examples.map(({ statement, checks }) => [statement, checks[0]!.state])).toEqual([
-      ['the sql example "good one, edited" in docs/guide.md runs as the page shows', "holds"],
-      ['the sql example "bad two" in docs/guide.md runs as the page shows', "fails"],
-    ]);
+    expect([rerun.ran, rerun.examples.map(({ checks }) => checks[0]!.state)]).toEqual([2, ["holds", "fails"]]);
   });
 
   test("an example the runner cannot decide reads open, and the report names each example that does not hold", async () => {
@@ -144,6 +167,8 @@ describe("each example of a docs tree is a claim that it runs as the page shows"
     expect(report).toContain("### Line 7: fails");
     expect(report).toContain("### Line 15: open");
     expect(report).not.toContain("### Line 3");
+    expect(output.examples[1]!.checks[0]!.rerun).toContain("node runner.mjs new");
     expect(report).toContain(`musai why ${output.examples[1]!.checks[0]!.claim}`);
+    expect(output.examples[2]!.checks[0]!.claim).toBeUndefined();
   });
 });

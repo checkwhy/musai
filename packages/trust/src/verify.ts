@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KernelError, type RecordId, type Timestamp } from "@musai/records";
+import { KernelError, type RecordId, rawId, type Timestamp } from "@musai/records";
 import { execa, type Result } from "execa";
+import { sealOf } from "./seal.js";
 import { opensshEnv, SIGNATURE_NAMESPACE } from "./sign.js";
 
 export type VerifyFailureReason = "signature-invalid" | "not-yet-valid" | "no-longer-valid";
@@ -165,18 +166,53 @@ function classifyFailure(stderr: string): VerifyFailureReason {
   return "signature-invalid";
 }
 
+/** Seals verified in this process, by the signers it was read against, the ssh-keygen found, the
+ * principal, the instant and the seal: one run for a seal however many attestations it covers. */
+const sealsVerified = new Map<string, Promise<VerifyResult>>();
+
+const SEALS_KEPT = 4096;
+
 /** Verifies a sidecar at its attestation's claimed time, so a key rotated out later keeps history;
  * a check reaching no verdict refuses, so no fault reads as a bad signature. */
 export async function verifyAttestation(input: VerifyAttestationInput): Promise<VerifyResult> {
+  const seal = sealOf(input.signature);
+  if (seal === null) {
+    return verifySigned(input, input.signedBytes, input.signature);
+  }
+  const principal = input.attestation.record.principal;
+  // A seal signs ids, and an id is the digest of the bytes it names.
+  if (!seal.ids.includes(input.attestation.id) || rawId(input.signedBytes) !== input.attestation.id) {
+    return { principal, good: false, failureReason: "signature-invalid" };
+  }
+  await refuseMissingSigners(input.attestation, input.allowedSignersPath);
+  const signers = await readFile(input.allowedSignersPath, "utf8");
+  const key = [signers, process.env["PATH"], principal, input.attestation.record.at, input.signature].join("\u0000");
+  const known = sealsVerified.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  if (sealsVerified.size >= SEALS_KEPT) {
+    sealsVerified.clear();
+  }
+  const verified = verifySigned(input, seal.message, seal.signature);
+  sealsVerified.set(key, verified);
+  verified.catch(() => sealsVerified.delete(key));
+  return verified;
+}
+
+async function verifySigned(
+  input: VerifyAttestationInput,
+  messageBytes: Uint8Array,
+  signature: string,
+): Promise<VerifyResult> {
   const principal = input.attestation.record.principal;
   const verifyTime = verifyTimeOf(input.attestation.record.at);
-  const messageBytes = input.signedBytes;
 
   await refuseMissingSigners(input.attestation, input.allowedSignersPath);
   const tmpDir = await mkdtemp(join(tmpdir(), "musai-verify-"));
   try {
     const sigPath = join(tmpDir, "attestation.sig");
-    await writeFile(sigPath, input.signature);
+    await writeFile(sigPath, signature);
 
     const args = buildVerifyArgs({
       allowedSignersPath: input.allowedSignersPath,
