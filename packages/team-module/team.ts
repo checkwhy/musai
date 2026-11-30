@@ -463,7 +463,8 @@ export function teamModule(name: string): (requestBytes: Uint8Array) => Uint8Arr
       return respond(declared);
     }
     if (request.contribution === "fold" && request.id === id.fold) {
-      return respond(foldRows(name, request.input as FoldInput));
+      const { records } = request.input as { readonly records: readonly FoldInput[] };
+      return respond({ answers: records.map((record) => foldRows(name, record)) });
     }
     const plan = request.contribution === "operation" ? plans[request.id] : undefined;
     const reads = plan !== undefined || (request.contribution === "reader" && request.id === id.holds);

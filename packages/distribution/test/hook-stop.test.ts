@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { MUSAI_CORE } from "../src/core.js";
 import { checkRun } from "../src/ops/check.js";
 import { configSet } from "../src/ops/config.js";
-import { HOOK_RUN_TIMEOUT_MS, hookStop } from "../src/ops/hook.js";
+import { HOOK_RUN_TIMEOUT_MS, hookPrompt, hookStop } from "../src/ops/hook.js";
 import { moduleBuild } from "../src/ops/module.js";
 import { workspaceInit } from "../src/ops/workspace.js";
 
@@ -117,6 +117,7 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
   async function workspace(
     at = "2026-10-05T11:00:00.000Z",
     tools: readonly string[] = ["vitest", "make"],
+    gates = '{"stop":"block"}',
   ): Promise<{ dir: string; context: OperationContext }> {
     const made = await makeCheckout();
     checkouts.push(made);
@@ -125,6 +126,9 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
     await runHandler(moduleBuild, { dir: HARNESS_MODULE_DIR }, { ...context, now: fixedClock(BUILT_AT), via: "tty" });
     if (tools.length > 0) {
       await runHandler(configSet, { key: "tools", value: JSON.stringify(tools) }, { ...context, via: "tty" });
+    }
+    if (gates !== "") {
+      await runHandler(configSet, { key: "gates", value: gates }, { ...context, via: "tty" });
     }
     return { dir: made.dir, context };
   }
@@ -200,12 +204,40 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
 
     expect(warned.decision).toBeUndefined();
     expect(warned.systemMessage).toMatch(
-      /release: it does not hold .*\(gate stop\.merged is set to warn, so the turn ends\.\)$/s,
+      /release: it does not hold .*\(gate stop\.merged warns, so the turn ends; musai lab config set gates '\{"stop":"block"\}' makes it block\.\)$/s,
     );
     expect(skipped).toEqual({});
   }, 60_000);
 
-  test("a gate the session loosened itself blocks as if unset", async () => {
+  test("unset, the stop check warns, and the next prompt hands the model what it would have blocked, once", async () => {
+    const { dir, context } = await workspace("2026-10-05T12:02:00.000Z", [], "");
+    const { stdout: apart } = await execa("git", ["-C", dir, "commit-tree", "-m", "apart", "HEAD^{tree}"], {
+      env: { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    });
+    await execa("git", ["-C", dir, "branch", "release", apart]);
+    const path = await transcript(dir, [
+      person("merge it", "2026-10-05T12:00:00.000Z"),
+      said("Merged it into release.", "2026-10-05T12:01:00.000Z"),
+    ]);
+    const prompt = () => runHandler(hookPrompt, { hook: { cwd: dir, session_id: "s1" } }, context);
+
+    const stopped = await runHandler(
+      hookStop,
+      { hook: { transcript_path: path, cwd: dir, session_id: "s1" } },
+      context,
+    );
+    const next = await prompt();
+    const after = await prompt();
+
+    expect(stopped.decision).toBeUndefined();
+    expect(stopped.systemMessage).toMatch(/gate stop\.merged warns, so the turn ends/);
+    expect(next.hookSpecificOutput?.additionalContext).toMatch(
+      /^musai let your last turn end, though it would have stopped it: You said "Merged it into release\."/,
+    );
+    expect(after).toEqual({});
+  }, 60_000);
+
+  test("a gate the session set itself blocks", async () => {
     const { dir, context } = await workspace("2026-10-05T12:02:00.000Z", []);
     const { stdout: apart } = await execa("git", ["-C", dir, "commit-tree", "-m", "apart", "HEAD^{tree}"], {
       env: { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
@@ -994,7 +1026,7 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
     });
   }, 60_000);
 
-  test("installs the harness the distribution ships where none is, and blocks the unreceipted sentence", async () => {
+  test("installs the harness the distribution ships where none is, and warns of the unreceipted sentence", async () => {
     const made = await makeCheckout();
     checkouts.push(made);
     const context: OperationContext = {
@@ -1011,7 +1043,7 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
 
     const output = await runHandler(hookStop, { hook: { transcript_path: path } }, context);
 
-    expect(output.decision).toBe("block");
+    expect(output.systemMessage).toMatch(/^You said "All tests pass\." with no receipt minted this turn/);
     expect(await sessionRuns(context)).toHaveLength(1);
   }, 60_000);
 

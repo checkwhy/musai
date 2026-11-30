@@ -12,7 +12,7 @@ import { docsCheck } from "./docs.js";
 import { doctorRun } from "./doctor.js";
 import { claimDrop } from "./drop.js";
 import { eventsSinceOperation } from "./events.js";
-import { hookPostTool, hookSessionStart, hookStop } from "./hook.js";
+import { hookPostTool, hookPrompt, hookSessionStart, hookStop } from "./hook.js";
 import { claimImpact } from "./impact.js";
 import { forkKeep } from "./keep.js";
 import { keyList, keyRotate } from "./key.js";
@@ -55,6 +55,7 @@ export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   forkKeep,
   hookStop,
   hookPostTool,
+  hookPrompt,
   hookSessionStart,
   keyList,
   keyRotate,

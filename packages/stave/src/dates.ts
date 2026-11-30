@@ -17,6 +17,23 @@ function minutesOfDate(text: string): number {
 
 /** The first and last minute a date can name: one minute for a time, the whole year for `1824`. */
 export function spanOfDate(text: string): readonly [number, number] {
+  const held = spans.get(text);
+  if (held !== undefined) {
+    return held;
+  }
+  if (spans.size >= SPANS_HELD) {
+    spans.clear();
+  }
+  const span = spanOf(text);
+  spans.set(text, span);
+  return span;
+}
+
+// An order check compares dates pairwise, so one date is read thousands of times.
+const spans = new Map<string, readonly [number, number]>();
+const SPANS_HELD = 65_536;
+
+function spanOf(text: string): readonly [number, number] {
   const from = minutesOfDate(text);
   const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text);
   if (Number.isNaN(from) || m === null) {

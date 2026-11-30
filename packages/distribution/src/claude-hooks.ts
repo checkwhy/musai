@@ -9,6 +9,7 @@ import type { LocalCheck } from "./doctor/local-checks.js";
 const HOOKS = [
   { event: "SessionStart", matcher: "*", verb: "session-start", timeout: 30 },
   { event: "PostToolUse", matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", verb: "post-tool", timeout: 30 },
+  { event: "UserPromptSubmit", matcher: "*", verb: "prompt", timeout: 30 },
   { event: "Stop", matcher: "*", verb: "stop", timeout: 600 },
 ] as const;
 

@@ -177,10 +177,12 @@ export function staveChecks(
     foundOf(session.view(name, []).map((f) => ({ f: { ...f, values: f.row }, code: name })));
   // The records were checked as their own files were built, and print with no vocabulary version.
   const types = session.types.filter((t) => t.file !== ELSEWHERE);
+  // A build asked for some checks alone lists no view, which none of them reads.
+  const listing = groups === undefined;
   return {
     checks,
-    disputes: viewLines("dispute"),
-    views: new Map(brought.flatMap((b) => b.views).map((v) => [v.title, viewLines(v.view)])),
+    disputes: listing ? viewLines("dispute") : { lines: [], rows: [] },
+    views: new Map(listing ? brought.flatMap((b) => b.views).map((v) => [v.title, viewLines(v.view)]) : []),
     types: types.map((t) => placed({ file: t.file, line: t.line, text: "[" + t.code + "] " + t.text })),
     data: { findings: found, types },
   };

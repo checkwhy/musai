@@ -6,6 +6,7 @@ import {
   type FoldContributions,
   type FoldExtension,
   type FoldRefusal,
+  type FoldRow,
   FoldRowRefusedError,
   type FoldTable,
 } from "./fold-extension.js";
@@ -131,20 +132,22 @@ async function backfillRows(db: IndexConnection, extension: FoldExtension): Prom
     record_json: string;
   }>;
   const contributed: ContributedRows[] = [];
-  for (const row of rows) {
-    const id = row.id as RecordId;
-    contributed.push({
-      table: extension.table,
-      record: id,
-      rows: await extension.rows({
-        id,
-        kind: row.kind,
-        record: JSON.parse(row.record_json) as MusaiRecord,
-      }),
+  for (let at = 0; at < rows.length; at += FOLD_BATCH) {
+    const records = rows.slice(at, at + FOLD_BATCH).map((row) => ({
+      id: row.id as RecordId,
+      kind: row.kind,
+      record: JSON.parse(row.record_json) as MusaiRecord,
+    }));
+    const answered = await extension.rows(records);
+    records.forEach((record, index) => {
+      contributed.push({ table: extension.table, record: record.id, rows: answered[index] as readonly FoldRow[] });
     });
   }
   return contributed;
 }
+
+/** Records handed to a row function per call: one call's setup costs far more than a record. */
+export const FOLD_BATCH = 512;
 
 function buildFoldTable(db: IndexConnection, table: FoldTable, contributed: readonly ContributedRows[]): void {
   const ddl = ddlFor(table);

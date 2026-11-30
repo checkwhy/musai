@@ -42,7 +42,8 @@ check. `musai --help` lists the rest.
 ## With an agent
 
 ```sh
-musai init --hooks --user            # Claude Code's hooks, for every project you open
+musai init --hooks                   # Claude Code's hooks, for this repository
+musai init --hooks --user            # or for every project you open
 ```
 
 Or, as a Claude Code plugin: `claude plugin marketplace add checkwhy/musai`, then
@@ -52,12 +53,14 @@ Offered tools, models don't reach for a ledger, so musai reads what the agent sa
 end of each turn, every sentence of its report that musai can back becomes a claim checked by its
 own command: "tests pass" by the command the turn ran, "merged into dev" by git, "pushed" by the
 remote branch, "opened PR #12" by the pull request's head, "CI is green" by the checks on that
-commit. One that does not hold holds the turn back once, saying what musai ran and what it said.
-You read `musai status`, not the agent's word.
+commit. One that does not hold is shown to you as the turn ends, saying what musai ran and what it
+said, and handed to the agent with your next message so it corrects itself. You read
+`musai status`, not the agent's word.
 
-Which sentences count and what backs each is a project's `sentences` setting; how hard each gate
-holds (`block`, `warn`, `off`) is its `gates` setting, and a session that loosens a gate itself
-finds it holding as before.
+Once you trust it, `musai lab config set gates '{"stop":"block"}'` makes a sentence that does not hold
+hold the turn back instead. Which sentences count and what backs each is a project's `sentences`
+setting; how hard each gate holds (`block`, `warn`, `off`) is its `gates` setting, and a session
+that sets the gates itself finds them blocking.
 `claude mcp add musai -- musai mcp` adds every public verb as an MCP tool too.
 
 ## Start in a repository you already have

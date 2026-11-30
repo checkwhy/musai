@@ -3,6 +3,7 @@ import {
   compareSpec,
   type Element,
   type FormDecl,
+  headCursor,
   type Match,
   matchForm,
   parsePattern,
@@ -416,8 +417,12 @@ export class Program {
     const { head, parts } = splitAttributes(text);
     let best: ReturnType<typeof matchForm>;
     let tie: FormDecl | undefined;
+    const cursor = headCursor(head.trim(), this.tokenClasses);
+    if (cursor === undefined) {
+      return false;
+    }
     for (const form of this.formsIn(blockForm)) {
-      const found = matchForm(form, head.trim(), this.tokenClasses);
+      const found = matchForm(form, cursor);
       if (found === undefined) {
         continue;
       }
@@ -1811,7 +1816,8 @@ function attributeMatch(
       binds: new Map(),
       order: 0,
     };
-    const found = matchForm(form, value, tokenClasses);
+    const cursor = headCursor(value, tokenClasses);
+    const found = cursor === undefined ? undefined : matchForm(form, cursor);
     const m = found?.slots.get("r");
     if (m !== undefined) {
       return m;
@@ -1936,7 +1942,19 @@ function lookup(slots: ReadonlyMap<string, Match>, name: string): Match | undefi
 }
 
 /** Every name a form's pattern, attributes, tables or `for each` binders can give a value. */
-function formNames(form: FormDecl): Set<string> {
+function formNames(form: FormDecl): ReadonlySet<string> {
+  const held = namesOfForm.get(form);
+  if (held !== undefined) {
+    return held;
+  }
+  const names = namesIn(form);
+  namesOfForm.set(form, names);
+  return names;
+}
+
+const namesOfForm = new WeakMap<FormDecl, ReadonlySet<string>>();
+
+function namesIn(form: FormDecl): Set<string> {
   const names = new Set<string>([...form.attributes.keys(), ...form.tables.keys()]);
   const visit = (elements: readonly Element[]): void => {
     for (const e of elements) {

@@ -153,7 +153,8 @@ export function parsePattern(text: string): Element[] {
 }
 
 /** What a pattern slot of a class may take. */
-interface Cursor {
+/** A line's head read once into tokens, for every form tried on it. */
+export interface Cursor {
   readonly tokens: readonly Token[];
   readonly text: string;
   readonly tokenClasses: ReadonlyMap<string, readonly Element[]>;
@@ -534,19 +535,18 @@ function* matchRef(cursor: Cursor, at: number, end: number): Generator<[Match, n
   yield [{ text: base, kind: "one", cls: { c: "ref" }, sub }, j];
 }
 
-/** Every match of a form over a line's head, best first. */
-export function matchForm(
-  form: FormDecl,
-  head: string,
-  tokenClasses: ReadonlyMap<string, readonly Element[]>,
-): FormMatch | undefined {
-  let tokens: Token[];
+/** A line's head as forms read it, or undefined where it does not tokenize. */
+export function headCursor(head: string, tokenClasses: ReadonlyMap<string, readonly Element[]>): Cursor | undefined {
   try {
-    tokens = tokenize(head);
+    return { tokens: tokenize(head), text: head, tokenClasses };
   } catch {
     return undefined;
   }
-  const cursor: Cursor = { tokens, text: head, tokenClasses };
+}
+
+/** Every match of a form over a line's head, best first. */
+export function matchForm(form: FormDecl, cursor: Cursor): FormMatch | undefined {
+  const { tokens } = cursor;
   let best: FormMatch | undefined;
   for (const s of matchSeq(cursor, form.pattern, 0, { at: 0, slots: new Map(), spec: [] }, tokens.length)) {
     if (s.at === tokens.length) {

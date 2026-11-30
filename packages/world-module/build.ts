@@ -5,8 +5,8 @@ import { begins, breakLine, breaksOf, ends, fallsAfter, fallsOn, Lawbook, lawsOf
 import { type Finding, gapOfBook, lintOf, Manuscript } from "./lint.ts";
 import { namesThatMayBeOne } from "./names.ts";
 import { recordLine } from "./prose.ts";
-import { ids, isFact } from "./rows.ts";
-import { type Brought, type Found, type FoundRow, staveChecks } from "./stave.ts";
+import { isFact } from "./rows.ts";
+import { type Brought, type Found, type FoundRow, type StaveChecks, staveChecks } from "./stave.ts";
 import { readingsAsked, type Worlds } from "./worlds.ts";
 
 /** Asked of the author, never counted against the world: two spellings may be two people. */
@@ -14,6 +14,7 @@ const NAMES = "names that may be one";
 
 /** Statements the readings of their passage wrote differently: listed, counted toward nothing. */
 const READINGS_GROUP = "readings";
+const UNREAD_GROUP = "unread";
 
 /** Each statement of the built files some reader read otherwise: how many readings wrote it, how
  * many did not, and whether its predicate's ; readings lets it count. */
@@ -47,6 +48,14 @@ function readingsOf(compilation: Compilation, worlds: Worlds): Found {
   });
   return { lines: found.map((each) => each.at + ": " + each.says), rows: found };
 }
+
+const UNREAD: StaveChecks = {
+  checks: new Map(),
+  disputes: { lines: [], rows: [] },
+  views: new Map(),
+  types: [],
+  data: { findings: [], types: [] },
+};
 
 /** A problem as a person reads it: where, what is wrong, and the line's own words. */
 export function problemLine(found: Problem): string {
@@ -108,35 +117,31 @@ function lintPlaces(findings: readonly Finding[], compilation: Compilation): (st
   });
 }
 
-/** Each moment after the first that no moment stands before: facts stated earlier never hold
- * at it, which a dated moment written without `after` does by accident. */
 /** What every other module's state check found, by check, each check's findings in one list. */
 export function answerBuild(
   name: string,
   compilation: Compilation,
   worlds: Worlds,
   files: readonly { path: string; text: string }[],
-  filled: readonly Filled[] | undefined,
-  places: ReadonlyMap<string, string>,
+  filled: readonly Filled[],
+  placesOf: () => ReadonlyMap<string, string>,
   checks?: readonly string[],
 ): unknown {
   const world = compilation.world;
   const declared = declaredWorlds(name, compilation, worlds);
-  if (filled === undefined) {
-    return {
-      kind: "request",
-      fills: [{ point: ids(name).vocabulary, input: {} }],
-    };
-  }
   const brought = filled.flatMap((fill) => fill.answers.map((answer) => answer.output as Brought));
-  const stave = staveChecks(
-    compilation,
-    files,
-    brought,
-    declared.view(world, null),
-    places,
-    checks === undefined ? undefined : new Set(checks),
-  );
+  // Unread lines and disagreeing readings are found with no Stave program read and no lint.
+  const unchecked = checks !== undefined && checks.every((check) => check === READINGS_GROUP || check === UNREAD_GROUP);
+  const stave = unchecked
+    ? UNREAD
+    : staveChecks(
+        compilation,
+        files,
+        brought,
+        declared.view(world, null),
+        placesOf(),
+        checks === undefined ? undefined : new Set(checks),
+      );
   const findings: { readonly check: string; readonly found: readonly string[]; readonly data: unknown }[] = [];
   const push = (check: string, found: Found | undefined): void => {
     findings.push({ check, found: found?.lines ?? [], data: { rows: found?.rows ?? [] } });
@@ -158,13 +163,13 @@ export function answerBuild(
   for (const [title, found] of stave.views) {
     push(title, found);
   }
-  push(NAMES, namesThatMayBeOne(declared.view(world, null), compilation.declared));
+  push(NAMES, unchecked ? undefined : namesThatMayBeOne(declared.view(world, null), compilation.declared));
   push(READINGS_GROUP, readingsOf(compilation, worlds));
   const book = new Manuscript(declared.view(world, null));
   // The plot lists a setup nothing pays off, so the lint leaves it out.
-  const linted = lintOf(book, gapOfBook(book, undefined)).filter(
-    (item) => item.kind !== "empty" && item.kind !== "unfired",
-  );
+  const linted = unchecked
+    ? []
+    : lintOf(book, gapOfBook(book, undefined)).filter((item) => item.kind !== "empty" && item.kind !== "unfired");
   const lintAt = lintPlaces(linted, compilation);
   const lintRows: FoundRow[] = linted.map((item, i) => ({
     at: lintAt[i] ?? null,

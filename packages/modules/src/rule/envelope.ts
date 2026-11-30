@@ -2,7 +2,6 @@ import type { ContributionEntry, RunRecipe, VersionString } from "@musai/records
 import {
   ATTESTATION_PURPOSES,
   type AttestationPurpose,
-  canonicalBytes,
   citationRecipeFor,
   DIMENSION_ORDERS,
   type FetchRecipe,
@@ -117,29 +116,27 @@ export function needId(need: Need): RecordId {
   }
 }
 
-function assertNoBinaryPayload(value: unknown, path: string): void {
-  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
-    throw new RangeError(
-      `refusing to encode ${path}: a binary value must cross the boundary as a blob reference, never inline`,
-    );
-  }
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => {
-      assertNoBinaryPayload(item, `${path}[${index}]`);
-    });
-    return;
-  }
-  if (value !== null && typeof value === "object") {
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      assertNoBinaryPayload(item, `${path}.${key}`);
-    }
-  }
+/** A request's JSON with each object's keys sorted, so a module never sees how the kernel built it;
+ * a binary value must cross as a blob reference. */
+export function encodeRequest(request: EnvelopeRequest): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(request, sortedPlain));
 }
 
-/** The canonical bytes of a request; a binary value must cross as a blob reference. */
-export function encodeRequest(request: EnvelopeRequest): Uint8Array {
-  assertNoBinaryPayload(request, "$");
-  return canonicalBytes(request);
+function sortedPlain(key: string, value: unknown): unknown {
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    throw new RangeError(
+      `refusing to encode ${key}: a binary value must cross the boundary as a blob reference, never inline`,
+    );
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return value;
+  }
+  const object = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(object)
+      .sort()
+      .map((each) => [each, object[each]]),
+  );
 }
 
 export function decodeResponse(bytes: Uint8Array): EnvelopeResponse {
@@ -550,25 +547,37 @@ const EXPECTATION_OUTPUT_SCHEMA: JsonSchema = {
   },
 };
 
-/** One record as the fold holds it, never where it landed; a row function sees every record. */
+/** Records as the fold holds them, never where they landed; a row function sees every record. One
+ * call answers many, since a module's context costs more to set up than a record's rows. */
 const FOLD_INPUT_SCHEMA: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "kind", "record"],
+  required: ["records"],
   properties: {
-    id: { type: "string" },
-    kind: { type: "string" },
-    record: { type: "object" },
+    records: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "kind", "record"],
+        properties: {
+          id: { type: "string" },
+          kind: { type: "string" },
+          record: { type: "object" },
+        },
+      },
+    },
   },
 };
 
-/** The rows one record contributes; the entry's manifest narrows `rows.items` to its columns. */
+/** One answer per record, in order; the entry's output is one answer's, narrowing `rows.items`. */
 const FOLD_OUTPUT_SCHEMA: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["rows"],
+  required: ["answers"],
   properties: {
-    rows: { type: "array" },
+    answers: { type: "array", items: { type: "object", required: ["rows"], properties: { rows: { type: "array" } } } },
   },
 };
 
@@ -912,6 +921,10 @@ export function validateEnvelopeInput(contribution: InvokedContribution, request
     };
   }
   const { entry, point } = contribution;
+  if (point.name === "fold") {
+    // A row function's manifest schema describes one record, which the call lists.
+    return everyAgainst(point.input, entry.input, request.input, "records", "invalid-input", entry.id);
+  }
   if (point.name !== "reader" && point.name !== "operation") {
     return validateAgainstConjunction(point.input, entry.input, request.input, "invalid-input", entry.id);
   }
@@ -927,7 +940,32 @@ export function validateEnvelopeInput(contribution: InvokedContribution, request
 /** Checks the output against the same conjunction as the input. */
 export function validateEnvelopeOutput(contribution: InvokedContribution, output: unknown): EnvelopeValidation {
   const { entry, point } = contribution;
+  if (point.name === "fold") {
+    return everyAgainst(point.output, entry.output, output, "answers", "invalid-output", entry.id);
+  }
   return validateAgainstConjunction(point.output, entry.output, output, "invalid-output", entry.id);
+}
+
+/** The whole against the point, then each item of its list against the entry's schema for one. */
+function everyAgainst(
+  whole: JsonSchema,
+  one: unknown,
+  value: unknown,
+  list: string,
+  code: "invalid-input" | "invalid-output",
+  id: string,
+): EnvelopeValidation {
+  const checked = validateAgainstConjunction(whole, true, value, code, id);
+  if (!checked.ok) {
+    return checked;
+  }
+  for (const item of (value as Record<string, readonly unknown[]>)[list] ?? []) {
+    const each = validateAgainstConjunction(true, one, item, code, id);
+    if (!each.ok) {
+      return each;
+    }
+  }
+  return checked;
 }
 
 /** What a subscription is invoked with, the shape `EVENT_SCHEMA` fixes. */

@@ -99,6 +99,13 @@ describe("the envelope: bytes in, bytes out, and nothing else crosses", () => {
     expect(result.ok).toBe(true);
   });
 
+  test("a request crosses with every object's keys in order, whatever order it was built in", () => {
+    const built = (input: Record<string, unknown>) =>
+      new TextDecoder().decode(encodeRequest(requestFor("musai.core/example", input)));
+    expect(built({ b: 1, a: [{ d: null, c: "x" }] })).toBe(built({ a: [{ c: "x", d: null }], b: 1 }));
+    expect(built({ b: 1, a: 2 })).toContain('{"a":2,"b":1}');
+  });
+
   test("an inline binary value is refused naming the field, while a blob reference crosses", () => {
     const withBinary = requestFor("musai.core/example", { payload: new Uint8Array([1, 2, 3]) });
     expect(() => encodeRequest(withBinary)).toThrow(/payload/);

@@ -137,6 +137,7 @@ describe("a verb that drives a kernel primitive, in plan mode", () => {
     "docs.check@1",
     "draft.audit@1",
     "hook.post-tool@1",
+    "hook.prompt@1",
     "hook.session-start@1",
     "hook.stop@1",
     "key.rotate@1",
@@ -182,6 +183,7 @@ describe("a verb that drives a kernel primitive, in plan mode", () => {
       case "hook.post-tool@1":
         return { hook: { tool_name: "Bash", tool_input: { command: "npm test" }, cwd: workspace, session_id: "s" } };
       case "hook.session-start@1":
+      case "hook.prompt@1":
         return { hook: { cwd: workspace, session_id: "s" } };
       case "hook.stop@1":
         return { hook: { transcript_path: join(workspace, "transcript.jsonl") } };

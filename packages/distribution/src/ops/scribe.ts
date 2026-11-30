@@ -2540,6 +2540,9 @@ interface Readers {
 /** The checks whose findings can stop a passage landing; the rest wait for the text's end. */
 const BLOCKING_CHECKS = ["story-order"];
 
+/** A further reading is kept where every line of it reads; what it states is weighed by votes. */
+const UNREAD_ONLY = ["unread"];
+
 /** What the world, read whole once the passages landed, shows at the lines this call landed: a
  * law broken, a contradiction, a hole, read once rather than at every passage. */
 async function noticedIn(
@@ -2648,7 +2651,7 @@ async function furtherReadings(
       (
         await answerReader(at, builder.moduleName, builder.build, {
           ...testify(file, [briefing.file]),
-          checks: BLOCKING_CHECKS,
+          checks: UNREAD_ONLY,
         })
       ).data as SecondBuild
     ).problems;
@@ -2967,7 +2970,7 @@ async function rereadFor(
         restate: true,
         over: watched,
         of: others,
-        checks: BLOCKING_CHECKS,
+        checks: UNREAD_ONLY,
       })
     ).data as SecondBuild
   ).problems;

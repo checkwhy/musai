@@ -96,7 +96,7 @@ describe("workspace.init@1", () => {
 
     expect(output.hooks).toStrictEqual({
       file: join(folder, ".claude", "settings.local.json"),
-      added: ["SessionStart", "PostToolUse", "Stop"],
+      added: ["SessionStart", "PostToolUse", "UserPromptSubmit", "Stop"],
     });
     using opened = await openWorkspace({ core: MUSAI_CORE, workspace, scope, now });
     expect([...(await installedModules(opened)).byName.keys()].sort()).toEqual(["musai.core", "musai.harness-claude"]);
@@ -118,7 +118,7 @@ describe("workspace.init@1", () => {
 
     expect(output.hooks).toStrictEqual({
       file: join(home, ".claude", "settings.json"),
-      added: ["SessionStart", "PostToolUse", "Stop"],
+      added: ["SessionStart", "PostToolUse", "UserPromptSubmit", "Stop"],
     });
     expect(again.hooks?.added).toEqual([]);
     await expect(runHandler(workspaceInit, { workspace, user: true }, context)).rejects.toThrow(/given with --hooks/);

@@ -112,9 +112,29 @@ function erasing(connection: IndexConnection): IndexConnection {
   return connection;
 }
 
+/** Most statements are asked again with each call, and preparing one costs more than running it. */
+function preparedOnce(prepare: (sql: string) => IndexStatement): (sql: string) => IndexStatement {
+  const prepared = new Map<string, IndexStatement>();
+  return (sql) => {
+    const held = prepared.get(sql);
+    if (held !== undefined) {
+      return held;
+    }
+    // A statement spelled with its values inlined is asked once, so the held ones stay bounded.
+    if (prepared.size >= PREPARED_HELD) {
+      prepared.clear();
+    }
+    const statement = prepare(sql);
+    prepared.set(sql, statement);
+    return statement;
+  };
+}
+
+const PREPARED_HELD = 512;
+
 function nodeConnection(database: DatabaseSyncType): IndexConnection {
   return {
-    prepare: (sql) => nodeStatement(database.prepare(sql)),
+    prepare: preparedOnce((sql) => nodeStatement(database.prepare(sql))),
     exec: (sql) => {
       database.exec(sql);
     },
@@ -171,7 +191,7 @@ function bunConnection(database: BunDatabase): IndexConnection {
     return Number((counter.get() as { changes: number } | null)?.changes ?? 0);
   };
   return {
-    prepare: (sql) => bunStatement(database.prepare(sql), changes),
+    prepare: preparedOnce((sql) => bunStatement(database.prepare(sql), changes)),
     exec: (sql) => {
       database.exec(sql);
     },

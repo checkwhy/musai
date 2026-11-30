@@ -41,11 +41,13 @@ describe("lab hook stop — against the built binary, as Claude Code calls it", 
     });
   }
 
-  test("reads the hook's payload on standard input and prints the block decision, exiting 0", async () => {
+  test("reads the hook's payload on standard input and prints the warning, exiting 0", async () => {
     const result = await stop(JSON.stringify({ transcript_path: transcript, stop_hook_active: false }));
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(String(result.stdout))).toMatchObject({ decision: "block" });
+    expect(JSON.parse(String(result.stdout))).toMatchObject({
+      systemMessage: expect.stringMatching(/^You said "All tests pass\." with no receipt minted this turn/),
+    });
   });
 
   test("prints an empty decision with stop_hook_active", async () => {

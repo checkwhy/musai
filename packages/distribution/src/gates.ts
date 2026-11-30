@@ -8,7 +8,7 @@ export type GateMode = "block" | "warn" | "off";
 
 const MODES: readonly GateMode[] = ["block", "warn", "off"];
 
-/** Each gate's mode where the configuration loosens it; a gate it leaves out blocks. */
+/** Each gate's mode as the configuration sets it; one it leaves out takes its default. */
 export type Gates = Readonly<Record<string, GateMode>>;
 
 /** `stop` is the Stop hook, `stop.<family>` one family of sentence it checks, `status` its exit. */
@@ -42,12 +42,15 @@ export function gatesFromConfig(config: WorkspaceConfig): Gates {
   return gates;
 }
 
-/** A family's mode, else the whole gate's, else block. */
+/** A gate's mode where nothing sets it: the Stop hook warns until a person asks it to block. */
+const DEFAULTS: Readonly<Record<string, GateMode>> = { stop: "warn", status: "block" };
+
+/** A family's mode, else the whole gate's, else the gate's default. */
 export function gateMode(gates: Gates, gate: string, family?: string): GateMode {
-  return (family === undefined ? undefined : gates[`${gate}.${family}`]) ?? gates[gate] ?? "block";
+  return (family === undefined ? undefined : gates[`${gate}.${family}`]) ?? gates[gate] ?? DEFAULTS[gate] ?? "block";
 }
 
-/** Every gate the configuration loosens, as `name mode`, for a reader to see plainly. */
+/** Every gate the configuration sets to warn or off, as `name mode`, for a reader to see. */
 export function loosenedGates(gates: Gates): string[] {
   return Object.entries(gates)
     .filter(([, mode]) => mode !== "block")

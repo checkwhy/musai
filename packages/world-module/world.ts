@@ -203,15 +203,23 @@ export function worldModule(name: string): (requestBytes: Uint8Array) => Uint8Ar
       try {
         const worlds = Worlds.of(call.answers);
         const missing = worlds.missing([world]);
+        // A declare reads only the files it names, so it asks for them with the records.
+        const own = request.contribution === "reader" || call.files !== undefined ? {} : { reads: sources.map(canon) };
         if (missing.length > 0) {
           return respond({
             kind: "request",
             queries: missing.map((each) => ({ id: id.query, input: { world: each } })),
+            ...own,
           });
         }
         const view = worlds.view(world, null);
         if (call.files === undefined) {
-          return respond({ kind: "request", reads: readsFor(sources, view) });
+          // A build places its findings in every file the world was read from.
+          return respond(
+            request.contribution === "reader"
+              ? { kind: "request", reads: readsFor(sources, view), fills: [{ point: id.vocabulary, input: {} }] }
+              : { kind: "request", ...own },
+          );
         }
         const named = call.files.filter((file) => namedBy(sources, file.path));
         const { restate, over, of, testifies, at } = call.arguments as {
@@ -222,14 +230,20 @@ export function worldModule(name: string): (requestBytes: Uint8Array) => Uint8Ar
           readonly at?: readonly string[];
         };
         const restating = restate === true;
-        const compilation = compileWorld(name, world, sources, named, worlds, restating, over, of, testifies, at);
+        const compile = () => compileWorld(name, world, sources, named, worlds, restating, over, of, testifies, at);
         if (request.contribution === "reader") {
-          const places = recordPlaces(name, world, view, call.files, named, worlds);
+          if (call.filled === undefined) {
+            return respond({ kind: "request", fills: [{ point: id.vocabulary, input: {} }] });
+          }
+          const compilation = compile();
+          const read = call.files;
+          const placesOf = () => recordPlaces(name, world, view, read, named, worlds);
           const { checks } = call.arguments as { readonly checks?: readonly string[] };
           // A command line passes an option it was not given as an empty list.
           const only = checks === undefined || checks.length === 0 ? undefined : checks;
-          return respond(answerBuild(name, compilation, worlds, named, call.filled, places, only));
+          return respond(answerBuild(name, compilation, worlds, named, call.filled, placesOf, only));
         }
+        const compilation = compile();
         if (restating) {
           const plan = restatePlan(name, compilation) as { readonly attest: readonly unknown[] };
           return plan.attest.length === 0
@@ -293,7 +307,8 @@ export function worldModule(name: string): (requestBytes: Uint8Array) => Uint8Ar
       }
     }
     if (request.contribution === "fold" && request.id === id.fold) {
-      return respond(storedRows(name, request.input as FoldInput));
+      const { records } = request.input as { readonly records: readonly FoldInput[] };
+      return respond({ answers: records.map((record) => storedRows(name, record)) });
     }
     if (request.contribution === "reader" && request.id === id.review) {
       const call = request.input as ReaderCall<ReviewInput>;
@@ -399,7 +414,11 @@ function readsFor(sources: readonly string[], view: readonly ViewRow[]): { path:
     const slash = row.declared.lastIndexOf("/");
     return [slash === -1 ? "." : row.declared.slice(0, slash)];
   });
-  return [...new Set([...sources, ...folders])].map((path) => ({ path, suffixes: CANON_SUFFIXES }));
+  return [...new Set([...sources, ...folders])].map(canon);
+}
+
+function canon(path: string): { path: string; suffixes: string[] } {
+  return { path, suffixes: CANON_SUFFIXES };
 }
 
 /** Whether a file read lies in a source named, as the folder read spells its path. */

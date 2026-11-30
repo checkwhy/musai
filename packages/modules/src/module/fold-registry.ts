@@ -22,7 +22,14 @@ import {
 import type { ContributionEntry, ModuleRecord } from "@musai/records";
 import { isKernelError, isPlainObject, KernelError } from "@musai/records";
 import type { BlobStore } from "@musai/store";
-import { ENVELOPE_PROTOCOL, type EnvelopeRequest, type ErrorCode, kernelPoint } from "../rule/envelope.js";
+import {
+  ENVELOPE_PROTOCOL,
+  type EnvelopeError,
+  type EnvelopeRequest,
+  type EnvelopeResponse,
+  type ErrorCode,
+  kernelPoint,
+} from "../rule/envelope.js";
 import type { HostFactory, ModuleHost } from "./hosts.js";
 
 /** Raised when a `fold` contribution cannot become a table the workspace's engine serves. */
@@ -323,6 +330,10 @@ async function bundlePathOf(index: IndexDb, blobs: BlobStore, table: FoldTable):
   }
 }
 
+function answersOf(response: EnvelopeResponse & { readonly ok: true }): (readonly FoldRow[])[] {
+  return (response.output as { answers: readonly { rows: readonly FoldRow[] }[] }).answers.map((each) => each.rows);
+}
+
 /** One extension per table, each module loaded once per pass rather than once per record. A
  * table whose bundle cannot load gets none and waits for a pass that can. */
 export async function foldExtensionsFrom(
@@ -354,27 +365,55 @@ export async function foldExtensionsFrom(
       if (held === null) {
         continue;
       }
+      const refusal = (record: ContributedRecordInput, error: EnvelopeError): Error => {
+        const about = [table.name, entry.id, record.id];
+        const detail = `refusing to fold ${table.name}, contributed at ${entry.id}, over the record ${record.id}: ${error.message}`;
+        // The declaration's own failure is written down; any other is retried at the next open.
+        return ANSWERED_BY_THE_DECLARATION[error.code]
+          ? new FoldRowRefusedError(detail, about)
+          : new KernelError({ reason: "tool-unavailable", detail, about });
+      };
+      const answer = async (records: readonly ContributedRecordInput[]) => {
+        const request: EnvelopeRequest = {
+          protocol: ENVELOPE_PROTOCOL,
+          contribution: entry.kind,
+          id: entry.id,
+          version: entry.version,
+          input: { records },
+        };
+        const { response } = await host.invoke(held.handle, request, { entry, point });
+        const answered = response.ok ? answersOf(response).length : records.length;
+        return answered === records.length
+          ? response
+          : {
+              ok: false as const,
+              error: {
+                code: "invalid-output" as const,
+                data: undefined,
+                message: `it answered ${answered} of the ${records.length} records it was handed`,
+              },
+            };
+      };
       extensions.push({
         table,
-        rows: async (record: ContributedRecordInput) => {
-          const request: EnvelopeRequest = {
-            protocol: ENVELOPE_PROTOCOL,
-            contribution: entry.kind,
-            id: entry.id,
-            version: entry.version,
-            input: record,
-          };
-          // The declaration's own failure is written down; any other is retried at the next open.
-          const { response } = await host.invoke(held.handle, request, { entry, point });
-          if (!response.ok) {
-            const about = [table.name, entry.id, record.id];
-            const detail = `refusing to fold ${table.name}, contributed at ${entry.id}, over the record ${record.id}: ${response.error.message}`;
-            if (!ANSWERED_BY_THE_DECLARATION[response.error.code]) {
-              throw new KernelError({ reason: "tool-unavailable", detail, about });
-            }
-            throw new FoldRowRefusedError(detail, about);
+        rows: async (records) => {
+          const response = await answer(records);
+          if (response.ok) {
+            return answersOf(response);
           }
-          return (response.output as { rows: readonly FoldRow[] }).rows;
+          if (records.length === 1) {
+            throw refusal(records[0] as ContributedRecordInput, response.error);
+          }
+          // A list refused is answered a record at a time, so a refusal names its record.
+          const one: (readonly FoldRow[])[] = [];
+          for (const record of records) {
+            const alone = await answer([record]);
+            if (!alone.ok) {
+              throw refusal(record, alone.error);
+            }
+            one.push(...answersOf(alone));
+          }
+          return one;
         },
       });
     }

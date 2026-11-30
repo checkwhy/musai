@@ -642,8 +642,8 @@ function foldModule(): ModuleRecord {
 
 /** One row per claim, as a plain function: handing the fold its row functions proves it never
  * reaches for a host itself. */
-const claimRows: FoldExtension["rows"] = async (record) =>
-  record.kind === "claim" ? [{ id: record.id, position: Object.keys(record).length }] : [];
+const claimRows: FoldExtension["rows"] = async (records) =>
+  records.map((record) => (record.kind === "claim" ? [{ id: record.id, position: Object.keys(record).length }] : []));
 
 /** The index's own declarations, with the row function above for every table. */
 function foldContributions(index: IndexDb): FoldContributions {

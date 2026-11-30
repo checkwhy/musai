@@ -1,1 +1,1 @@
-{"decision":"block","reason":"You said \"all tests pass\" with no receipt minted this turn. Mint one, or say what was not run: musai check 'all tests pass' --tool node --tool sh -- pnpm test"}
+{"systemMessage":"You said \"all tests pass\" with no receipt minted this turn. Mint one, or say what was not run: musai check 'all tests pass' --tool node --tool sh -- pnpm test (gate stop.tests warns, so the turn ends; musai lab config set gates '{\"stop\":\"block\"}' makes it block.)"}

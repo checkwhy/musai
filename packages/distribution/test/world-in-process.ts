@@ -78,3 +78,31 @@ export async function readWorld(
     await host.close();
   }
 }
+
+/** The world module's first answer to a call: a request for what it lacks, or its answer. */
+export async function firstAnswer(
+  kind: "reader" | "operation",
+  verb: string,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const host = new InProcessHost();
+  try {
+    const loaded = await host.load(join(distributionArtefactsDir("world"), "bundle.js"), "invoke");
+    const id = "musai.world/" + verb;
+    const manifest = JSON.parse(
+      await readFile(join(distributionArtefactsDir("world"), "manifest.json"), "utf8"),
+    ) as ModuleManifest;
+    const entry = manifest.contributions.find((each) => each.kind === kind && each.id === id);
+    if (entry === undefined) {
+      throw new Error("the world module has no " + kind + " " + id);
+    }
+    const request = { protocol: ENVELOPE_PROTOCOL, contribution: kind, id, version: versionString("1"), input };
+    const { response } = await host.invoke(loaded, request, { entry, point: kernelPoint(kind)! });
+    if (!response.ok) {
+      throw new Error(response.error.message);
+    }
+    return response.output as Record<string, unknown>;
+  } finally {
+    await host.close();
+  }
+}

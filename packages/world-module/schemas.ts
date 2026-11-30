@@ -1037,7 +1037,7 @@ export const BUILD_INPUT = {
       type: "array",
       items: { type: "string", minLength: 1 },
       description:
-        "only the finding groups named, as story-order, so a long world's build skips the checks a caller reads later; absent or empty, every check",
+        "only the finding groups named, as story-order, so a long world's build skips the checks a caller reads later; unread alone only reads the lines; absent or empty, every check",
     },
   },
 };

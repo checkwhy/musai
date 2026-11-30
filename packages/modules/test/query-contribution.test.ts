@@ -137,7 +137,7 @@ function moduleDeclaring(entries: readonly ContributionEntry[]): ModuleRecord {
   };
 }
 
-const kindRows: FoldExtension["rows"] = async (record) => [{ kind: record.kind }];
+const kindRows: FoldExtension["rows"] = async (records) => records.map((record) => [{ kind: record.kind }]);
 
 /** The fixture table's declarations, with `rows` answering for every table asked for. */
 function answering(rows: FoldExtension["rows"]): (index: IndexDb) => FoldContributions {

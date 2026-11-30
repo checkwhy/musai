@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import {
@@ -30,7 +30,7 @@ import {
   versionString,
 } from "@musai/records";
 import { bindUnbound, commandLine, printable, subjectText } from "@musai/run";
-import { resolveWorkTree } from "@musai/store";
+import { LOCAL_DIR, MUSAI_DIR, resolveWorkTree } from "@musai/store";
 import { notesBoundIn } from "../bound-notes.js";
 import { isReadClaim, parseSource, readSourcesOf } from "../cite.js";
 import { labelledClaims, type StatusMove } from "../claim.js";
@@ -65,7 +65,12 @@ import { claimWhy } from "./why.js";
 
 export interface HookStopInput {
   /** The JSON Claude Code hands a `Stop` hook on standard input. */
-  readonly hook: { readonly transcript_path: string; readonly cwd?: string; readonly stop_hook_active?: boolean };
+  readonly hook: {
+    readonly transcript_path: string;
+    readonly cwd?: string;
+    readonly session_id?: string;
+    readonly stop_hook_active?: boolean;
+  };
 }
 
 /** Claude Code's `Stop` decision; empty lets the turn end. */
@@ -418,6 +423,7 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
         properties: {
           transcript_path: { type: "string", minLength: 1 },
           cwd: { type: "string", minLength: 1 },
+          session_id: { type: "string", minLength: 1 },
           stop_hook_active: { type: "boolean" },
         },
       },
@@ -474,7 +480,7 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
     const opened = (await installHarness(held)) ? await openWorkspace(reading) : held;
     const { config } = await opened.storage.trust();
     const loosenedHere = session.commands.some(({ command }) => LOOSENING.test(command));
-    const gates = loosenedHere ? {} : gatesFromConfig(config);
+    const gates: Gates = loosenedHere ? { stop: "block" } : gatesFromConfig(config);
     if (gateMode(gates, "stop") === "off") {
       return {};
     }
@@ -484,14 +490,19 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
       sentences.filter((each) => each !== sentence),
       sentencesFromConfig(config),
     ).filter(({ kind }) => gateMode(gates, "stop", familyOf(kind)) !== "off");
-    const ledger = await ledgerChecked(said, gates, opened.localDir, reading);
+    const warned: string[] = [];
+    const ledger = await ledgerChecked(said, gates, opened.localDir, reading, warned);
     const testsMode = gateMode(gates, "stop", "tests");
     const tests = await testsOutcome(testsMode === "off" ? undefined : sentence, session, parsed, input, context, host);
-    return joinedOutcomes([
+    const outcome = joinedOutcomes([
       ...(loosenedHere ? [{ systemMessage: LOOSENED_HERE }] : []),
       ...ledger,
-      gated(tests, testsMode, "stop.tests"),
+      gated(tests, testsMode, "stop.tests", warned),
     ]);
+    if (warned.length > 0 && input.hook.session_id !== undefined) {
+      await keptForNextPrompt(opened.localDir, input.hook.session_id, warned);
+    }
+    return outcome;
   },
 };
 
@@ -594,6 +605,7 @@ async function ledgerChecked(
   gates: Gates,
   localDir: string,
   context: OperationContext,
+  warned: string[],
 ): Promise<HookStopOutput[]> {
   const lookup = refLookup(context.checkout!);
   const outcomes: HookStopOutput[] = [];
@@ -602,24 +614,27 @@ async function ledgerChecked(
     const bound = await boundByDefault(each.kind.inputs ?? [], localDir);
     outcomes.push(
       ...bound.map((systemMessage) => ({ systemMessage })),
-      gated(await ledgerOutcome(each, lookup, context), gateMode(gates, "stop", family), `stop.${family}`),
+      gated(await ledgerOutcome(each, lookup, context), gateMode(gates, "stop", family), `stop.${family}`, warned),
     );
   }
   return outcomes;
 }
 
-/** `musai config set gates`, which a session may not use to wave its own turn through. */
+/** `musai lab config set gates`, which a session may not use to wave its own turn through. */
 const LOOSENING = /\bconfig\s+set\s+gates\b/;
 
-const LOOSENED_HERE =
-  "This session set musai's gates, so they block as if unset until a session that did not set them.";
+const LOOSENED_HERE = "This session set musai's gates, so they block until a session that did not set them.";
 
-/** Under a gate set to warn, a blocking outcome says what it would block and lets the turn end. */
-function gated(outcome: HookStopOutput, mode: GateMode, gate: string): HookStopOutput {
+const TO_BLOCK = `musai lab config set gates '{"stop":"block"}' makes it block`;
+
+/** Under a gate that warns, a blocking outcome says what it would block and lets the turn end;
+ * its reason waits in `warned` for the session's next prompt. */
+function gated(outcome: HookStopOutput, mode: GateMode, gate: string, warned: string[]): HookStopOutput {
   if (mode === "block" || outcome.decision !== "block") {
     return outcome;
   }
-  const said = [outcome.systemMessage, `${outcome.reason} (gate ${gate} is set to warn, so the turn ends.)`];
+  warned.push(outcome.reason!);
+  const said = [outcome.systemMessage, `${outcome.reason} (gate ${gate} warns, so the turn ends; ${TO_BLOCK}.)`];
   return { systemMessage: said.filter((line) => line !== undefined).join("\n") };
 }
 
@@ -705,6 +720,29 @@ export interface HookPostToolOutput {
 
 /** Where the commands a session was already told about are kept, one file per session. */
 const TOLD_DIR = "hook-told";
+
+const WARNED_DIR = "hook-warned";
+
+function warnedFile(localDir: string, session: string): string {
+  return join(localDir, WARNED_DIR, `${createHash("sha256").update(session).digest("hex")}.json`);
+}
+
+/** What a Stop gate that warns let through, kept for the next prompt to hand the model. */
+async function keptForNextPrompt(localDir: string, session: string, reasons: readonly string[]): Promise<void> {
+  await mkdir(join(localDir, WARNED_DIR), { recursive: true, mode: 0o700 });
+  await writeFile(warnedFile(localDir, session), JSON.stringify(reasons), { mode: 0o600 });
+}
+
+/** The reasons kept for this session's next prompt, taken once. */
+async function takenForPrompt(localDir: string, session: string): Promise<readonly string[]> {
+  const file = warnedFile(localDir, session);
+  const kept = await readable(file);
+  if (kept === undefined) {
+    return [];
+  }
+  await rm(file, { force: true });
+  return JSON.parse(kept) as string[];
+}
 
 /** The check claim standing here whose command is `words`, else `undefined`. */
 function claimRunning(opened: Workspace, words: readonly string[], names: readonly string[]) {
@@ -811,7 +849,7 @@ async function editNote(
   const path = within.split(sep).join("/");
   const { named, whole } = claimsReading(opened, path, await namesHere(opened));
   if (named.length === 0) {
-    return {};
+    return whole === 0 ? {} : wholeFolderNote(opened.localDir, input.hook.session_id, whole);
   }
   const key = `edit ${path} ${named.map(({ short, backed }) => `${short}:${backed}`).join(" ")}`;
   if (input.hook.session_id !== undefined && (await toldBefore(opened.localDir, input.hook.session_id, key))) {
@@ -833,6 +871,22 @@ async function editNote(
       ...(more > 0 ? [`- and ${more} more: render_markdown lists them`] : []),
       `Ask claim_status for ${one ? "it" : "each"} before saying it still holds; it runs the check again on the edited tree.${others}`,
     ].join("\n"),
+  );
+}
+
+/** Once a session: the claims no watcher pinned to their reads stand on the whole folder, so every
+ * edit leaves them stale and the next status runs each again. */
+async function wholeFolderNote(
+  localDir: string,
+  session: string | undefined,
+  whole: number,
+): Promise<HookPostToolOutput> {
+  if (session !== undefined && (await toldBefore(localDir, session, "edit whole folder"))) {
+    return {};
+  }
+  const them = whole === 1 ? "1 musai claim here stands" : `${whole} musai claims here stand`;
+  return told(
+    `${them} on the whole folder, since nothing saw which files ${whole === 1 ? "its command reads" : "their commands read"}: this edit and every later one leaves ${whole === 1 ? "it" : "them"} stale, and musai status runs ${whole === 1 ? "it" : "each"} again. A check naming its reads (--reads <path>) stands on those alone.`,
   );
 }
 
@@ -1140,5 +1194,74 @@ export const hookSessionStart: OperationDescriptor<HookSessionStartInput, HookSe
     }
     const text = await startingContext(opened);
     return text === undefined ? {} : { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } };
+  },
+};
+
+export interface HookPromptInput {
+  /** The JSON Claude Code hands a `UserPromptSubmit` hook on standard input. */
+  readonly hook: { readonly cwd?: string; readonly session_id?: string };
+}
+
+export interface HookPromptOutput {
+  readonly hookSpecificOutput?: { readonly hookEventName: "UserPromptSubmit"; readonly additionalContext: string };
+}
+
+/** `hook.prompt@1`: what a Stop gate that warns let the last turn end with, handed to the model
+ * with the person's next prompt, so a warning corrects the model without stopping it. */
+export const hookPrompt: OperationDescriptor<HookPromptInput, HookPromptOutput> = {
+  id: "hook.prompt",
+  version: versionString("1"),
+  input: {
+    type: "object",
+    additionalProperties: false,
+    required: ["hook"],
+    properties: {
+      hook: {
+        type: "object",
+        properties: { cwd: { type: "string", minLength: 1 }, session_id: { type: "string", minLength: 1 } },
+      },
+    },
+  },
+  output: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      hookSpecificOutput: {
+        type: "object",
+        additionalProperties: false,
+        required: ["hookEventName", "additionalContext"],
+        properties: { hookEventName: { const: "UserPromptSubmit" }, additionalContext: { type: "string" } },
+      },
+    },
+  },
+  effect: "read",
+  authority: null,
+  plans: false,
+  reasons: ["invalid-input"],
+  documentation:
+    "Reads a UserPromptSubmit hook and, where the session's last turn ended past a Stop gate that warns, hands the model what that gate would have blocked, once, beside the person's prompt; it opens no workspace.",
+  paths: ["hook.cwd"],
+  cli: {
+    verb: "prompt",
+    group: "hook",
+    positional: [],
+    flags: [],
+    input: "hook",
+    describe: "hand the model what a warning Stop gate let the last turn end with",
+  },
+  renderText: (output) => output.hookSpecificOutput?.additionalContext ?? "",
+  exitCode: () => 0,
+  async handler(input, context) {
+    const session = input.hook.session_id;
+    const workspace = await workspaceAt(input.hook.cwd ?? context.checkout ?? context.workspace);
+    if (session === undefined || workspace === undefined) {
+      return {};
+    }
+    const reasons = await takenForPrompt(join(workspace, MUSAI_DIR, LOCAL_DIR), session);
+    if (reasons.length === 0) {
+      return {};
+    }
+    const text = `musai let your last turn end, though it would have stopped it: ${reasons.join(" ")} Correct what you said, or back it, before going on.`;
+    return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } };
   },
 };

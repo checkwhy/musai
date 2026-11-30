@@ -105,10 +105,17 @@ async function checkHooks() {
   const declared = JSON.parse(await readFile(hooksPath, "utf8"));
   const events = declared.hooks ?? declared;
   const eventNames = Object.keys(events);
-  const allowedEvents = new Set(["SessionStart", "PreToolUse", "PostToolUse", "Stop", "SubagentStop"]);
+  const allowedEvents = new Set([
+    "SessionStart",
+    "PreToolUse",
+    "PostToolUse",
+    "UserPromptSubmit",
+    "Stop",
+    "SubagentStop",
+  ]);
   for (const eventName of eventNames) {
     if (!allowedEvents.has(eventName)) {
-      fail(`hooks.json declares ${eventName}, outside the five events DESIGN.md names`);
+      fail(`hooks.json declares ${eventName}, outside the events DESIGN.md names`);
     }
   }
   for (const [eventName, matchers] of Object.entries(events)) {

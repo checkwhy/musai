@@ -112,6 +112,21 @@ describe("the index provider this runtime selects", () => {
       connection.close();
     }
   });
+
+  test("reads a table dropped and made anew through a statement prepared before the drop", async () => {
+    const provider = openIndexProvider();
+    const connection = provider.open(":memory:");
+    try {
+      connection.exec("CREATE TABLE held (key TEXT)");
+      connection.prepare("INSERT INTO held (key) VALUES (?)").run("before");
+      expect(connection.prepare("SELECT * FROM held").all()).toEqual([{ key: "before" }]);
+      connection.exec("DROP TABLE held; CREATE TABLE held (key TEXT, value TEXT)");
+      connection.prepare("INSERT INTO held (key, value) VALUES (?, ?)").run("after", "anew");
+      expect(connection.prepare("SELECT * FROM held").all()).toEqual([{ key: "after", value: "anew" }]);
+    } finally {
+      connection.close();
+    }
+  });
 });
 
 describe("the index provider contract, handed a provider the suite did not construct", () => {

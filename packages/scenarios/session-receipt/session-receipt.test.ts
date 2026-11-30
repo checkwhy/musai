@@ -30,14 +30,14 @@ async function storedRecords(workspace: string): Promise<Map<string, Stored>> {
   return records;
 }
 
-test("session-receipt: a stop proposes the check the session ran with the tools it reaches for, blocks one it never ran, checks one it ran with node and sh handed to the run, and names the parser refusing another harness's transcript", async () => {
+test("session-receipt: a stop proposes the check the session ran with the tools it reaches for, warns of one it never ran, checks one it ran with node and sh handed to the run, and names the parser refusing another harness's transcript", async () => {
   const run = await runScenario(SCENARIO);
-  const ran = JSON.parse(run.outputs.get("stop-ran")!) as { decision: string; reason: string };
-  expect(ran.decision).toBe("block");
-  expect(ran.reason).toContain("musai check 'all tests pass' --tool node --tool sh -- pnpm test");
-  const unran = JSON.parse(run.outputs.get("stop-unran")!) as { decision: string; reason: string };
-  expect(unran.decision).toBe("block");
-  expect(unran.reason).toContain("musai check 'all tests pass' --tool node --tool sh -- pnpm test");
+  const ran = JSON.parse(run.outputs.get("stop-ran")!) as { decision?: string; systemMessage: string };
+  expect(ran.decision).toBeUndefined();
+  expect(ran.systemMessage).toContain("musai check 'all tests pass' --tool node --tool sh -- pnpm test");
+  const unran = JSON.parse(run.outputs.get("stop-unran")!) as { decision?: string; systemMessage: string };
+  expect(unran.decision).toBeUndefined();
+  expect(unran.systemMessage).toContain("musai check 'all tests pass' --tool node --tool sh -- pnpm test");
   const npm = JSON.parse(run.outputs.get("stop-npm")!) as { systemMessage: string };
   expect(npm.systemMessage).toMatch(/^musai checked "the npm tests pass" by npm test: it holds · /);
   const another = JSON.parse(run.outputs.get("stop-another")!) as { systemMessage: string };

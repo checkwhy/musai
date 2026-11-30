@@ -44,7 +44,7 @@ import {
   readFoldDeclarations,
 } from "../src/module/fold-registry.js";
 import { type HostFactory, inProcessHost, type ModuleHost } from "../src/module/hosts.js";
-import { type EnvelopeRequest, ERROR_CODES, type ErrorCode } from "../src/rule/envelope.js";
+import { ERROR_CODES, type ErrorCode } from "../src/rule/envelope.js";
 import { type HostInvocation, readLogForRequest } from "../src/rule/host.js";
 
 const CLAIM_TYPE = "fixture-fold-claims/claim@1";
@@ -155,17 +155,19 @@ function moduleDeclaring(name: string, entries: readonly ContributionEntry[], bu
   };
 }
 
-const tupleRows: FoldExtension["rows"] = async (record) =>
-  record.kind === "claim"
-    ? [
-        {
-          id: record.id,
-          kind: record.kind,
-          at: (record.record as { slot: string }).slot,
-          position: Object.keys(record).length,
-        },
-      ]
-    : [];
+const tupleRows: FoldExtension["rows"] = async (records) =>
+  records.map((record) =>
+    record.kind === "claim"
+      ? [
+          {
+            id: record.id,
+            kind: record.kind,
+            at: (record.record as { slot: string }).slot,
+            position: Object.keys(record).length,
+          },
+        ]
+      : [],
+  );
 
 /** The row function above for every table; varying `adjust` moves a version or module record
  * without rewriting a record. */
@@ -559,7 +561,9 @@ describe("what a fold declaration is refused for", () => {
 
 /** A bundle whose row function returns the expression `answer` for each record. */
 function foldBundle(answer: string): Uint8Array {
-  return new TextEncoder().encode(gatewaySource("invoke", `    return { rows: ${answer} };`));
+  return new TextEncoder().encode(
+    gatewaySource("invoke", `    return { answers: request.input.records.map((input) => ({ rows: ${answer} })) };`),
+  );
 }
 
 /** A workspace holding one written bundle, its module record and one claim to answer for. */
@@ -662,19 +666,19 @@ describe("a bundle this workspace cannot load", () => {
 /** The one host the counting rows below are invoked through, and what it was asked to do. */
 interface CountingHost {
   readonly hosts: HostFactory;
-  readonly counts: { loads: number; invocations: number; closes: number };
+  readonly counts: { loads: number; invocations: number; records: number; closes: number };
 }
 
 /** The fixture row functions' refusal, so a test reads the reason back rather than a type. */
 const REFUSAL = "the row function refused this record";
 
-/** What one counted invocation answers: rows, or the code its envelope refuses the record with. */
+/** What one record answers: rows, or the code its envelope refuses the call with. */
 type CountedAnswer = { readonly rows: unknown } | { readonly refusal: ErrorCode };
 
 /** A host answering `answer` for every record and counting what it was asked; an `answer` that
  * throws is the host giving out, which reaches no envelope and leaves nothing to remember. */
-function countingHost(answer: (request: EnvelopeRequest) => CountedAnswer): CountingHost {
-  const counts = { loads: 0, invocations: 0, closes: 0 };
+function countingHost(answer: (record: Record<string, unknown>) => CountedAnswer): CountingHost {
+  const counts = { loads: 0, invocations: 0, records: 0, closes: 0 };
   const host: ModuleHost = {
     load: async () => {
       counts.loads += 1;
@@ -682,12 +686,15 @@ function countingHost(answer: (request: EnvelopeRequest) => CountedAnswer): Coun
     },
     invoke: async (_loaded, request): Promise<HostInvocation> => {
       counts.invocations += 1;
-      const answered = answer(request);
+      const { records } = request.input as { readonly records: readonly Record<string, unknown>[] };
+      counts.records += records.length;
+      const answered = records.map(answer);
+      const refused = answered.find((each) => "refusal" in each);
       return {
         response:
-          "refusal" in answered
-            ? { ok: false, error: { code: answered.refusal, data: null, message: REFUSAL } }
-            : { ok: true, output: { rows: answered.rows }, diagnostics: [] },
+          refused !== undefined && "refusal" in refused
+            ? { ok: false, error: { code: refused.refusal, data: null, message: REFUSAL } }
+            : { ok: true, output: { answers: answered }, diagnostics: [] },
         readLog: readLogForRequest(request),
       };
     },
@@ -699,18 +706,17 @@ function countingHost(answer: (request: EnvelopeRequest) => CountedAnswer): Coun
 }
 
 describe("what a fold pass asks of a host", () => {
-  test("loads each contributing module once for the pass and invokes its row function once per record", async () => {
+  test("loads each contributing module once for the pass and hands its row function every record in fewer calls", async () => {
     const { store, index, blobs } = await scopeWithBundle("fold-load-once", foldBundle("[]"));
-    const counting = countingHost((request) => ({
-      rows: [{ ...(request.input as Record<string, unknown>), at: "a commit" }],
-    }));
+    const counting = countingHost((record) => ({ rows: [{ ...record, at: "a commit" }] }));
 
     await index.fold(store, undefined, loaded(index, blobs, counting.hosts));
     const held = await Promise.all(RECORD_KINDS.map((kind) => store.list(kind)));
 
     // The walk and the reconcile together load the module once, not once per record.
     expect(counting.counts.loads).toBe(1);
-    expect(counting.counts.invocations).toBe(held.flat().length);
+    expect(counting.counts.records).toBe(held.flat().length);
+    expect(counting.counts.invocations).toBeLessThan(held.flat().length);
     expect(counting.counts.closes).toBe(1);
   });
 
@@ -827,9 +833,9 @@ describe("a contributed table whose row function refuses", () => {
       extensions: async (tables) => ({
         extensions: tables.map((table) => ({
           table,
-          rows: async (record) => {
+          rows: async (records) => {
             invocations += 1;
-            return refusingRows(record);
+            return refusingRows(records);
           },
         })),
         close: async () => {},
@@ -913,9 +919,7 @@ describe("what an envelope's own failure code costs a contributed table", () => 
       expect(holdsTable(path, TABLE)).toBe(false);
       expect(index.foldRefusals()).toEqual([]);
 
-      const answering = countingHost((request) => ({
-        rows: [{ ...(request.input as Record<string, unknown>), at: "a commit" }],
-      }));
+      const answering = countingHost((record) => ({ rows: [{ ...record, at: "a commit" }] }));
       using second = new IndexDb(path);
       await second.fold(store, undefined, loaded(second, blobs, answering.hosts));
 
@@ -966,14 +970,24 @@ describe("what an envelope's own failure code costs a contributed table", () => 
     expect(holdsTable(path, TABLE)).toBe(false);
     expect(index.foldRefusals()).toEqual([]);
 
-    const answering = countingHost((request) => ({
-      rows: [{ ...(request.input as Record<string, unknown>), at: "a commit" }],
-    }));
+    const answering = countingHost((record) => ({ rows: [{ ...record, at: "a commit" }] }));
     using second = new IndexDb(path);
     await second.fold(store, undefined, loaded(second, blobs, answering.hosts));
 
     expect(answering.counts.invocations).toBeGreaterThan(0);
     expect(holdsTable(path, TABLE)).toBe(true);
+  });
+
+  test("a refusal among records handed together names the one record refused", async () => {
+    const { store, index, blobs } = await scopeWithBundle("fold-refused-among", foldBundle("[]"));
+    const [refused] = await store.list("claim");
+    const counting = countingHost((record) =>
+      record["id"] === refused ? { refusal: "contribution-threw" } : { rows: [] },
+    );
+
+    await index.fold(store, undefined, loaded(index, blobs, counting.hosts));
+
+    expect(index.foldRefusals()[0]!.reason).toContain(`over the record ${refused}`);
   });
 
   test("contribution-threw is the declaration's own answer, so it is written down and the next open does not ask again", async () => {
@@ -1009,9 +1023,7 @@ describe("a contributed table whose host gives out", () => {
     expect(index.foldRefusals()).toEqual([]);
     expect(failing.counts.invocations).toBeGreaterThan(0);
 
-    const answering = countingHost((request) => ({
-      rows: [{ ...(request.input as Record<string, unknown>), at: "a commit" }],
-    }));
+    const answering = countingHost((record) => ({ rows: [{ ...record, at: "a commit" }] }));
     using second = new IndexDb(path);
     await second.fold(store, undefined, loaded(second, blobs, answering.hosts));
 

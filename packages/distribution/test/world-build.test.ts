@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { readWorld } from "./world-in-process.js";
+import { firstAnswer, readWorld } from "./world-in-process.js";
 
 const TOUR_CANON = fileURLToPath(new URL("../../world-module/tour/canon/ferrow.canon", import.meta.url));
 const MARKET = "  margit.in = Ferrow";
@@ -103,6 +103,22 @@ describe("build over declared canon, in process, with no workspace", () => {
     expect(text).toContain("canon/ferrow.canon:70");
   });
 
+  test("asked only whether its lines read, names an unread line and no check's finding", async () => {
+    const canon = (await readFile(TOUR_CANON, "utf8")).replace(
+      MARKET,
+      MARKET + "\n  this line says nothing canon reads",
+    );
+    const { text } = await readWorld(
+      "ferrow",
+      "build",
+      { sources: ["canon"], checks: ["unread"] },
+      { "canon/ferrow.canon": canon },
+    );
+    expect(text).toContain("1 line(s) unread, 0 finding(s)");
+    expect(text).toContain("canon/ferrow.canon:70");
+    expect(text).not.toContain("[unknown]");
+  });
+
   test("reads a learning glued to its knower by a dot as unread, naming the learning's form", async () => {
     const canon = (await readFile(TOUR_CANON, "utf8")).replace(MARKET, MARKET + "\n  ada.learns margit.in = Ferrow");
     const { text } = await built(canon);
@@ -183,5 +199,23 @@ describe("build over declared canon, in process, with no workspace", () => {
       "\n@market\n  the box.coin - 4 ; note pay 1\n  the box.coin + 4 ; note pay 2\n";
     const { text } = await built(canon);
     expect(text).toContain("0 line(s) unread");
+  });
+
+  test("asks for the files it reads and the vocabularies brought to it in one round", async () => {
+    const asked = await firstAnswer("reader", "build", {
+      arguments: { world: "ferrow", sources: ["canon"] },
+      answers: [{ id: "musai.world/rows", input: { world: "ferrow" }, rows: [] }],
+    });
+    expect(asked["reads"]).toEqual([{ path: "canon", suffixes: [".canon", ".md"] }]);
+    expect(asked["fills"]).toEqual([{ point: "musai.world/vocabulary", input: {} }]);
+  });
+
+  test("a declare asks for the records and only the files it names in one round", async () => {
+    const asked = await firstAnswer("operation", "declare", {
+      arguments: { world: "ferrow", sources: ["canon/ferrow.canon"] },
+      answers: [],
+    });
+    expect(asked["queries"]).toEqual([{ id: "musai.world/rows", input: { world: "ferrow" } }]);
+    expect(asked["reads"]).toEqual([{ path: "canon/ferrow.canon", suffixes: [".canon", ".md"] }]);
   });
 });

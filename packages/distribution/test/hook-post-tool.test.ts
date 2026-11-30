@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type OperationContext, runHandler } from "@musai/api-core";
 import { type Checkout, COMMIT_ENV, fixedClock, makeCheckout } from "@musai/test-support";
 import { execa } from "execa";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { MUSAI_CORE } from "../src/core.js";
 import { checkRun } from "../src/ops/check.js";
 import { hookPostTool } from "../src/ops/hook.js";
@@ -135,5 +135,22 @@ describe("the PostToolUse hook: a check or proof run by hand is pointed at the c
 
     expect(await runHandler(hookPostTool, edit("Edit", join(dir, "tracked.txt"), dir), context)).toEqual({});
     expect(await runHandler(hookPostTool, edit("Write", "/etc/hosts", dir), context)).toEqual({});
+  }, 120_000);
+
+  test("tells a session once that an edit leaves stale the claims standing on the whole folder", async () => {
+    const { dir, context } = await workspace();
+    vi.stubEnv("MUSAI_OBSERVE", "off");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    await runHandler(checkRun, { statement: "the proof passes", command: ["sh", "proof.sh"] }, context);
+
+    const first = await runHandler(hookPostTool, edit("Edit", join(dir, "tracked.txt"), dir), context);
+    const again = await runHandler(hookPostTool, edit("Edit", join(dir, "proof.sh"), dir), context);
+
+    expect(first.hookSpecificOutput?.additionalContext).toMatch(
+      /^1 musai claim here stands on the whole folder, since nothing saw which files its command reads/,
+    );
+    expect(again).toEqual({});
   }, 120_000);
 });

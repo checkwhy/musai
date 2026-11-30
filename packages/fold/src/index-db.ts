@@ -38,8 +38,16 @@ import {
 } from "@musai/records";
 import type { RecordStore } from "@musai/store";
 import { applyCommit } from "./apply-commit.js";
-import type { FoldContributions, FoldEngine, FoldExtension, FoldRefusal, FoldTable } from "./fold-extension.js";
+import type {
+  FoldContributions,
+  FoldEngine,
+  FoldExtension,
+  FoldRefusal,
+  FoldRow,
+  FoldTable,
+} from "./fold-extension.js";
 import {
+  FOLD_BATCH,
   foldRefusalOf,
   foldRefusalRows,
   foldTableIsCurrent,
@@ -1336,25 +1344,25 @@ export class IndexDb {
         }
         const contributed: ContributedRows[] = [];
         const takenDown: Array<{ table: FoldTable; refusal: FoldRefusal | undefined }> = [];
-        for (const { id, record } of added) {
-          // A record already held was answered at its first sighting, the one a backfill sees.
-          if (this.holds(id)) {
+        // A record already held was answered at its first sighting, the one a backfill sees.
+        const unheld = added
+          .filter(({ id }) => !this.holds(id))
+          .map(({ id, record }) => ({ id, kind: record.kind, record }));
+        for (const extension of extensions) {
+          if (refusedTables.has(extension.table.name)) {
             continue;
           }
-          for (const extension of extensions) {
-            if (refusedTables.has(extension.table.name)) {
-              continue;
-            }
-            try {
-              contributed.push({
-                table: extension.table,
-                record: id,
-                rows: await extension.rows({ id, kind: record.kind, record }),
+          try {
+            for (let at = 0; at < unheld.length; at += FOLD_BATCH) {
+              const records = unheld.slice(at, at + FOLD_BATCH);
+              const answered = await extension.rows(records);
+              records.forEach(({ id }, index) => {
+                contributed.push({ table: extension.table, record: id, rows: answered[index] as readonly FoldRow[] });
               });
-            } catch (error) {
-              refusedTables.add(extension.table.name);
-              takenDown.push({ table: extension.table, refusal: foldRefusalOf(extension.table, error) });
             }
+          } catch (error) {
+            refusedTables.add(extension.table.name);
+            takenDown.push({ table: extension.table, refusal: foldRefusalOf(extension.table, error) });
           }
         }
         if (takenDown.length > 0) {

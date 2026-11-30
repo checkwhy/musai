@@ -338,7 +338,11 @@ conformance suite and never travels. A **module** runs behind the envelope, pure
 record, through one in-process host: a worker per module and a fresh context
 per call with no loader, process, clock or randomness, bounded in time and memory: by the
 workspace's `invocation-limits` slot, or by the larger bound a contribution's entry declares where
-its work grows with what it reads, as a world reader reads the whole world. That is
+its work grows with what it reads, as a world reader reads the whole world. A request crosses as
+JSON with every object's keys sorted, never as a record's canonical form: nothing names it by
+digest, and a large world sends its records each round, so a call asks for everything it can name
+in one round; a fold's row function, likewise, is handed records by the hundred, since a fresh
+context costs more than a record's rows and a new module build refolds every record. That is
 hygiene, not a sandbox (`node:vm` is no security boundary), and none is needed while every module
 is the distribution's or a project's own. A shared module owns one model several domains use
 (facts at moments and who knows them, used by fiction and incident drills alike) and declares the
@@ -535,7 +539,7 @@ output schema, an effect class and the authority it needs. None holds logic of i
   claims go.
 - **Claude Code plugin.** A thin shell: the MCP registration (public verbs only, since the
   plugin reaches every model its user runs), one skill, and hooks on
-  `SessionStart`, `PostToolUse` and `Stop` alone. The arrival
+  `SessionStart`, `PostToolUse`, `UserPromptSubmit` and `Stop` alone. The arrival
   note tells a new session, running nothing, which of the folder's claims no longer hold; the edit
   note names the claims a write moved; `status --if-changed` names them before a change; the stop check
   refuses a turn that says tests pass with no receipt since the person last wrote. It reads the
@@ -543,8 +547,11 @@ output schema, an effect class and the authority it needs. None holds logic of i
   checked as its own claim by git or the forge, the stock kinds behind a project's own `sentences`.
   Agents do not reach for a ledger they are offered; the hook is how one is kept.
 - **Gates.** Every place musai stops work (the stop check, each sentence family, `status`'s exit)
-  is a person's setting under `gates`: block, warn or off. A loosened gate is named wherever it
-  bites, and a session that loosened one itself finds it blocking.
+  is a person's setting under `gates`: block, warn or off. The stop check warns until a person
+  sets it to block, since a first day of false stops costs more trust than one missed sentence: the
+  person sees the warning as the turn ends, and the model gets it with the next prompt, so it still
+  corrects what it said. A loosened gate is named wherever it bites, and a session that set the
+  gates itself finds them blocking.
 - **GitHub Action.** Re-runs a committed workspace's checks and posts one Check Run; on a pull
   request it checks the base's tip and the merge in turn and keeps one comment naming what the
   change made false, never blaming it for what the base already broke.

@@ -85,7 +85,8 @@ export interface ContributedRecordInput {
  * anything else for this machine's, which is retried at the next open. */
 export interface FoldExtension {
   readonly table: FoldTable;
-  readonly rows: (record: ContributedRecordInput) => Promise<readonly FoldRow[]>;
+  /** Each record's rows, in the order the records are handed. */
+  readonly rows: (records: readonly ContributedRecordInput[]) => Promise<readonly (readonly FoldRow[])[]>;
 }
 
 /** Read from contributions the fold holds, opening no bundle, so a second read costs a query. */

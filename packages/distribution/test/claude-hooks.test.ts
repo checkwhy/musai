@@ -30,7 +30,7 @@ describe("musai's Claude Code hooks", () => {
 
     expect(await installClaudeHooks(folder)).toStrictEqual({
       file: hookSettingsFile(folder),
-      added: ["SessionStart", "PostToolUse", "Stop"],
+      added: ["SessionStart", "PostToolUse", "UserPromptSubmit", "Stop"],
     });
     expect(await installClaudeHooks(folder)).toStrictEqual({ file: hookSettingsFile(folder), added: [] });
 
@@ -46,7 +46,7 @@ describe("musai's Claude Code hooks", () => {
   test("are named missing where nothing runs them, and stand once added", async () => {
     const missing = await claudeHooksCheck(folder);
     expect(missing).toMatchObject({ name: "claude-code-hooks", ok: false });
-    expect(missing.detail).toContain("on SessionStart or PostToolUse or Stop");
+    expect(missing.detail).toContain("on SessionStart or PostToolUse or UserPromptSubmit or Stop");
     expect(missing.detail).toContain("`musai init --hooks`");
 
     await installClaudeHooks(folder);
@@ -61,7 +61,7 @@ describe("musai's Claude Code hooks", () => {
       },
     });
 
-    expect((await installClaudeHooks(folder)).added).toStrictEqual(["SessionStart", "PostToolUse"]);
+    expect((await installClaudeHooks(folder)).added).toStrictEqual(["SessionStart", "PostToolUse", "UserPromptSubmit"]);
   });
 
   test("an enabled musai plugin runs them all", async () => {
