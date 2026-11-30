@@ -11,6 +11,7 @@ const ROOT_TESTS = [
   "--test",
   "action/check-run.test.mjs",
   "action/docs-check.test.mjs",
+  "action/truth-diff.test.mjs",
   "editors/vscode/findings.test.mjs",
   "scripts/*.test.mjs",
 ];

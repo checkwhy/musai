@@ -56,13 +56,14 @@ export function workspaceNaming(flag: string | undefined): "--workspace" | "MUSA
 export async function startWorkspaceFor(
   distribution: Distribution,
   key: string,
+  input: Readonly<Record<string, unknown>>,
   dir: string,
   context: OperationContext,
 ): Promise<string | undefined> {
   const maker = [...distribution.registry.values()].find((descriptor) => descriptor.makesWorkspace === true);
   if (
     maker === undefined ||
-    distribution.startsWorkspace?.has(key) !== true ||
+    distribution.startsWorkspace?.get(key)?.(input) !== true ||
     context.mode === "plan" ||
     (await holdsWorkspace(dir))
   ) {

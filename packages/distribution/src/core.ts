@@ -9,6 +9,11 @@ export const TRIPLE_DECLARATION: ClaimTypeDeclaration = {
   identityDimensions: ["subject", "predicate", "object"],
 };
 
+/** A claim retired in error: identified by its sentence, and judged by no verb. */
+export const DROPPED_CLAIM_TYPE = "dropped@1";
+
+const DROPPED_DECLARATION: ClaimTypeDeclaration = { type: DROPPED_CLAIM_TYPE, identityDimensions: ["statement"] };
+
 /** musai's core, whose slots, declarative rule and base type the kernel reads through it alone. */
 export const MUSAI_CORE: CoreDeclaration = {
   module: "musai.core",
@@ -20,7 +25,7 @@ export const MUSAI_CORE: CoreDeclaration = {
     needConcurrency: "musai.core/need-concurrency",
   },
   declarativeRule: "musai.core/declarative",
-  claimTypes: [TRIPLE_DECLARATION],
+  claimTypes: [TRIPLE_DECLARATION, DROPPED_DECLARATION],
   shipped: shippedModules,
 };
 

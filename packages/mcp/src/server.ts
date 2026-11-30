@@ -341,8 +341,7 @@ function sessionTools(
         : uncompilableTarget(name, why);
     (standsOver === undefined ? joining : operations).set(name, target);
   }
-  const none: ReadonlySet<string> = new Set();
-  const startsWorkspace = distribution.startsWorkspace ?? none;
+  const startsWorkspace: ReadonlySet<string> = new Set(distribution.startsWorkspace?.keys());
   const standWithoutWorkspace = standingWithoutWorkspace(base.operations, startsWorkspace);
   return {
     ...base,
@@ -438,10 +437,15 @@ async function targetNamed<T extends ToolTarget>(
   distribution: Distribution,
   context: OperationContext,
   name: string,
+  args: Record<string, unknown>,
 ): Promise<T | ContributionTarget | WithheldTarget | EmptyReadTarget | undefined> {
   const held = tools.operations.get(name) ?? tools.joining.get(name);
   if (await noWorkspaceAt(context.workspace)) {
-    if (held !== undefined && tools.standWithoutWorkspace.has(name)) {
+    const starts =
+      held !== undefined && "descriptor" in held
+        ? distribution.startsWorkspace?.get(operationKey(held.descriptor))
+        : undefined;
+    if (held !== undefined && tools.standWithoutWorkspace.has(name) && (starts === undefined || starts(args))) {
       return held;
     }
     if (held !== undefined && "descriptor" in held && held.descriptor.readsClaims === true) {
@@ -747,12 +751,12 @@ export function callTool(
   tools: SessionTools<ToolTarget> = distributionTools(distribution, undefined),
 ): Promise<CallToolResult> {
   return closingWorkspaces(async () => {
-    const found = () => targetNamed(tools, distribution, context, toolName);
+    const found = () => targetNamed(tools, distribution, context, toolName, args);
     const target = await resolveTarget(found, context, toolName, args, log);
     const key = "descriptor" in target ? operationKey(target.descriptor) : undefined;
     const started =
       target.kind === "operation" && key !== undefined && tools.startsWorkspace.has(key)
-        ? await startWorkspaceFor(distribution, key, context.workspace, {
+        ? await startWorkspaceFor(distribution, key, args, context.workspace, {
             ...context,
             mode: args["plan"] === true ? "plan" : context.mode,
           })

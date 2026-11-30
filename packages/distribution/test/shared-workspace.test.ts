@@ -41,7 +41,7 @@ describe("one operator's workspace holding two repositories' check claims, read 
     expect(rendered.claims?.map((claim) => claim.statement)).toEqual(["tests pass"]);
     expect(rendered.elsewhere).toBe(2);
     expect(rendered.markdown.split("\n").at(-1)).toBe(
-      "2 claims over other repositories left out: `musai render` in a checkout of one lists its own.",
+      "2 claims over other repositories left out: `musai status` in a checkout of one lists its own.",
     );
   });
 

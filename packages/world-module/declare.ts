@@ -150,6 +150,11 @@ export function rowSignature(row: Partial<Row> | StoredRow): string {
   return JSON.stringify(kept);
 }
 
+/** A statement as two readings of one event write it alike: a note is the reader's own label. */
+function alikeSignature(row: Partial<Row> | StoredRow): string {
+  return rowSignature({ ...row, note: null } as Partial<Row>);
+}
+
 export function located(at: Declared): string {
   return at.path + ":" + at.line;
 }
@@ -517,12 +522,20 @@ export function compileWorld(
   });
   const ownDeclared = standingDeclared.filter((row) => !testified.has(row.declared as string));
   const held = new Map(ownDeclared.map((row) => [row.declared + "\u0000" + rowSignature(row), row]));
-  // What the other readings of the passage wrote, by statement, so a line written alike is theirs.
-  const heldElsewhere = new Map(
-    standingDeclared
-      .filter((row) => testified.has(row.declared as string))
-      .map((row) => [rowSignature(row), row] as const),
-  );
+  // What the other readings of the passage wrote, so a line written alike is theirs, one for one.
+  const elsewhere = standingDeclared.filter((row) => testified.has(row.declared as string));
+  const taken = new Set<string>();
+  const heldElsewhere = (row: Partial<Row> | StoredRow): Row | undefined => {
+    const exact = rowSignature(row);
+    const alike = alikeSignature(row);
+    const free = elsewhere.filter((each) => !taken.has(each.record));
+    const found =
+      free.find((each) => rowSignature(each) === exact) ?? free.find((each) => alikeSignature(each) === alike);
+    if (found !== undefined) {
+      taken.add(found.record);
+    }
+    return found;
+  };
   const heldKeys = new Set(ownDeclared.map((row) => row.declared + "\u0000" + overrideKey(row)));
   const landings: Landing[] = [];
   const keptKeys = new Set<string>();
@@ -565,15 +578,16 @@ export function compileWorld(
       }
       stated.set(key, { at: each.from, value });
     }
-    const holding = rows.map(
-      (row) => held.get(each.from.path + "\u0000" + rowSignature(row)) ?? heldElsewhere.get(rowSignature(row)),
-    );
+    const holding = rows.map((row) => held.get(each.from.path + "\u0000" + rowSignature(row)) ?? heldElsewhere(row));
     if (holding.every((row) => row !== undefined)) {
       unchanged++;
       for (const row of holding) {
         restated.add((row as Row).record);
       }
       continue;
+    }
+    for (const row of holding) {
+      taken.delete(row?.record ?? "");
     }
     const corrects =
       each.verb === "fact" &&

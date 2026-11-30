@@ -201,6 +201,44 @@ describe("a scribe that rechecks where a bound breaks", () => {
     expect(await purse(context, "Cy")).toBe("7");
   }, 240_000);
 
+  test("counts once a payment a recheck writes alike under a note of its own beside one it corrects", async () => {
+    const context = await coins({ swap: "5", words: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Ann")).toBe("0");
+    expect(await purse(context, "Bob")).toBe("8");
+    expect(await purse(context, "Cy")).toBe("7");
+  }, 240_000);
+
+  test("keeps a predicate's readings where a later passage declares it again silent on them", async () => {
+    const context = await coins({ swap: "5", words: "yes", redeclare: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Ann")).toBe("0");
+    expect(await purse(context, "Cy")).toBe("7");
+  }, 240_000);
+
+  test("keeps a payment a reread writes alike under a note of its own, the two one statement", async () => {
+    const context = await coins({ drop: "5", words: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Ann")).toBe("0");
+    expect(await purse(context, "Bob")).toBe("8");
+    const { text } = (await verb(context, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
+    expect(text).toMatch(
+      /^Bob purse 8 \(sum of 4 statement\(s\): 2 written twice alike \(2 by two models\), 0 disputed/m,
+    );
+  }, 240_000);
+
+  test("takes a further reader's empty reply as no reading, disputing nothing", async () => {
+    const context = await coins({ drop: "5", silent: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    const { text } = (await verb(context, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
+    expect(text).not.toMatch(/\b[1-9]\d* disputed/);
+    expect(await purse(context, "Bob")).toBe("8");
+  }, 240_000);
+
   test("refuses a recheck with no second model to read the scenes again", async () => {
     const context = await coins({});
     const { second: _second, third: _third, ...alone } = args;

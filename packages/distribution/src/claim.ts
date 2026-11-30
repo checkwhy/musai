@@ -99,7 +99,7 @@ import {
   namesHere,
   shortIdOf,
 } from "./claim-ref.js";
-import { DECLARATIVE_RULE } from "./core.js";
+import { DECLARATIVE_RULE, DROPPED_CLAIM_TYPE } from "./core.js";
 import {
   type ConcludedCheck,
   checkEvaluation,
@@ -269,11 +269,37 @@ function siblingHoldsElsewhere(menu: GroupRulings, ownSlot: string, floor: Floor
   return deriveSiblingVerdicts(menu.group, menu.siblings, menu.every, floor).some((entry) => entry.claim === ownSlot);
 }
 
+/** The record that dropped the claim at `slot`, where one did. */
+function droppedAt(opened: Workspace, slot: string): { readonly id: RecordId; readonly statement: string } | undefined {
+  const hex = HEX_SLOT.exec(slot)?.[1];
+  if (hex === undefined) {
+    return undefined;
+  }
+  for (const row of opened.index.claimsWithHexPrefix(hex).filter((held) => held.slot === slot)) {
+    for (const { successor } of opened.index.successorsOf(row.id)) {
+      const record = opened.index.recordById(successor)?.record;
+      if (record?.kind === "claim" && record.type === DROPPED_CLAIM_TYPE) {
+        return { id: successor, statement: String(record.conditions["statement"]) };
+      }
+    }
+  }
+  return undefined;
+}
+
+const HEX_SLOT = /^sha256:([0-9a-f]{64})$/;
+
 /** Why nothing answers for a name: the claims it nearly names, each with its state and named as
  * the next call, or that none does; a superseded id names its successors. */
 export async function missingClaimRefusal(opened: Workspace, named: string): Promise<OperationError> {
   const refusal = (detail: string, next: readonly NextCall[]) =>
     new OperationError({ reason: "no-such-record", about: [named], detail, next });
+  const dropped = droppedAt(opened, named);
+  if (dropped !== undefined) {
+    return refusal(
+      `${shortIdOf(named)}, ${JSON.stringify(dropped.statement)}, was dropped by ${dropped.id}, so no verb answers for it; checking the sentence again makes it afresh`,
+      [],
+    );
+  }
   const successors = opened.index.successorsOf(named as RecordId);
   if (successors.length > 0) {
     const replacements = await Promise.all(

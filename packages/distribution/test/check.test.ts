@@ -1183,6 +1183,7 @@ describe("check: a sentence and a command become a claim and a receipt", () => {
       expect(await readFile(join(dir, "sum.js"), "utf8")).toBe("module.exports = (a, b) => a + b;\n");
       expect(loose).toMatchObject({ label: "open", reason: "undecided", control: { answered: "holds" } });
       expect(loose.control!.sentence).toContain("so nothing shows the command tells the change apart");
+      expect(loose.detail).toBeUndefined();
       await expect(
         runHandler(claimStatus, { claim: pinned.short }, { ...context, mode: "plan" }),
       ).resolves.toMatchObject({ label: "holds" });

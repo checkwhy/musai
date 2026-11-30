@@ -1,17 +1,20 @@
 import { readFile } from "node:fs/promises";
-import { type OperationDescriptor, OperationError, openWorkspace, tooWide, type Workspace } from "@musai/api-core";
-import {
-  REFERENCE_PATTERN,
-  type RecordId,
-  repositoryNamedBy,
-  splitReceiptsSection,
-  versionString,
-} from "@musai/records";
+import { type OperationDescriptor, OperationError, openWorkspace, type Workspace } from "@musai/api-core";
+import { REFERENCE_PATTERN, type RecordId, splitReceiptsSection, versionString } from "@musai/records";
 import { parseAnchors } from "../anchor/markdown.js";
 import { ASSERTERS_SCHEMA, type Asserter, assertedBy, assertersOf } from "../asserted.js";
 import { isReadClaim, readSourcesOf } from "../cite.js";
 import { decidingRun, labelledClaim } from "../claim.js";
-import { CHECK_CLAIM_TYPE, claimSlotNamed, elsewhereAt, elsewhereText, namesHere, shortIdOf } from "../claim-ref.js";
+import {
+  CHECK_CLAIM_TYPE,
+  checkClaimsHere,
+  claimSlotNamed,
+  elsewhereAt,
+  elsewhereText,
+  namesHere,
+  shortIdOf,
+  standingNames,
+} from "../claim-ref.js";
 import { normalisedSentence } from "../near-claims.js";
 import { RENDER_MARKDOWN_OPERATION } from "../operation-ids.js";
 import { markdownCommand, markdownText, markOf, UNCHECKED_MARK } from "../text.js";
@@ -64,20 +67,7 @@ function checklistLine(claim: RenderedClaim, backing: Backing, unread: string | 
 
 function elsewhereLine(elsewhere: number): string {
   const claims = elsewhere === 1 ? "1 claim over another repository" : `${elsewhere} claims over other repositories`;
-  return `${claims} left out: \`musai render\` in a checkout of one lists its own.`;
-}
-
-/** Every name the repository or folder the call stands in answers to, as a check claim names it. */
-async function standingNames(opened: Workspace): Promise<readonly string[]> {
-  const repository = await opened.repository();
-  if (repository === null) {
-    throw new OperationError({
-      reason: "invalid-input",
-      about: [opened.checkout],
-      detail: `refusing to render: ${opened.checkout} is ${tooWide(opened.checkout)}, and the checklist is the check claims of the folder it is run in`,
-    });
-  }
-  return namesHere(opened);
+  return `${claims} left out: \`musai status\` in a checkout of one lists its own.`;
 }
 
 /** Each of the repository's check claims as one checklist line, read from its latest receipts,
@@ -87,19 +77,10 @@ async function checklist(
   by: string | undefined,
   own: string | undefined,
 ): Promise<RenderMarkdownOutput> {
-  const names = await standingNames(opened);
+  const { here, elsewhere } = checkClaimsHere(opened.index, await standingNames(opened, "render"));
   const claims: RenderedClaim[] = [];
   const lines: string[] = [];
-  let elsewhere = 0;
-  for (const slot of opened.index.claimSlotsOfType(CHECK_CLAIM_TYPE)) {
-    const claim = opened.index.claimAtSlot(slot);
-    if (claim?.record.kind !== "claim") {
-      continue;
-    }
-    if (!names.includes(repositoryNamedBy(claim.record.conditions) ?? "")) {
-      elsewhere += 1;
-      continue;
-    }
+  for (const { slot, ...claim } of here) {
     const asserters = await assertersOf(opened, claim.id);
     if (by !== undefined && !assertedBy(asserters, by, own === undefined ? {} : { session: own })) {
       continue;

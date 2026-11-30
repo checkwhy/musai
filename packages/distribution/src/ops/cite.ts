@@ -200,11 +200,12 @@ export const claimCite: OperationDescriptor<ClaimCiteInput, ClaimCiteOutput> = {
     "For a sentence you read rather than ran, where no command could show it: what a function does, what a document or a page says, a version a changelog names. Give the sentence and what it was read from: lines as path#L<first>-L<last>; for a web page, a PDF or a document, the words the sentence rests on as a text fragment #:~:text=<words>, which holds while the source still reads those words wherever they move and through any change around them; for JSON, a value by pointer #/<key>. The passage is read again here and kept, so the claim reads stale the moment it changes, naming what the source reads instead, and holds again only when someone reads it and cites again. A read never judges whether the passage backs the sentence: that is the asserter's word, recorded as theirs, and ranks below any run, so prefer check_run wherever a command can show the sentence. Returns the claim's short id for claim_status and claim_why, and each source with the digest of what was read.",
   statements: ["statement"],
   cli: {
-    verb: "cite",
+    verb: "check",
     positional: ["statement"],
     flags: ["from", "salt", "replace"],
+    selectedBy: ["from"],
     describe:
-      'claim a sentence on the lines it was read from, running nothing: cite "the parser rejects a trailing comma" --from src/parse.ts#L40-L52',
+      'claim a sentence on the lines it was read from, running nothing: check "the parser rejects a trailing comma" --from src/parse.ts#L40-L52',
   },
   renderText: renderCiteText,
   exitCode: (output) => exitCodeForLabel(output.label),

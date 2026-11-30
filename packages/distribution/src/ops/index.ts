@@ -10,6 +10,7 @@ import { configGet, configSet, configUnset } from "./config.js";
 import { templateCoverage } from "./coverage.js";
 import { docsCheck } from "./docs.js";
 import { doctorRun } from "./doctor.js";
+import { claimDrop } from "./drop.js";
 import { eventsSinceOperation } from "./events.js";
 import { hookPostTool, hookSessionStart, hookStop } from "./hook.js";
 import { claimImpact } from "./impact.js";
@@ -36,6 +37,7 @@ export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   blobImport,
   checkRun,
   claimCite,
+  claimDrop,
   claimImpact,
   claimList,
   claimScript,

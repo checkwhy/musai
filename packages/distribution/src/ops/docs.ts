@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   type OperationContext,
@@ -22,8 +23,10 @@ import {
   type Testimony,
   withScratch,
 } from "@musai/run";
+import { packageRootFrom } from "@musai/store";
 import { claimSlotNamed, familyMembers, namesHere, shortIdOf } from "../claim-ref.js";
 import { type DocExample, examplesIn, includedCode, type Misfenced, misfencedIn } from "../examples.js";
+import { statesAResult } from "../stated.js";
 import { markOf } from "../text.js";
 import { checkRun } from "./check.js";
 
@@ -91,6 +94,7 @@ const PAGE = /\.(md|markdown|mdx|rst)$/;
 const FIRST_LINE_WIDTH = 60;
 const SAID_LINES = 8;
 const DEFAULT_TIMEOUT_S = 600;
+const FIRST_LOOK_TIMEOUT_S = 30;
 
 function refused(detail: string, about: string): OperationError {
   return new OperationError({ reason: "invalid-input", about: [about], detail });
@@ -129,10 +133,10 @@ function firstLine(code: string): string {
 
 /** Each example's sentence names its page and its words, never its line, so an edit elsewhere on
  * the page leaves its sentence where it stands. */
-function statementsOf(file: string, examples: readonly DocExample[]): string[] {
+function statementsOf(file: string, examples: readonly DocExample[], says: string): string[] {
   const seen = new Map<string, number>();
   return examples.map(({ lang, code }) => {
-    const base = `the ${lang === "" ? "untagged" : lang} example "${firstLine(code)}" in ${file} runs as the page shows`;
+    const base = `the ${lang === "" ? "untagged" : lang} example "${firstLine(code)}" in ${file} ${says}`;
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     return count === 1 ? base : `${base} (${count})`;
@@ -321,7 +325,7 @@ export function docsReport(output: DocsCheckOutput): string {
         if (check.claim !== undefined) {
           sections.push(
             "",
-            `Receipt${on}: \`musai why ${check.claim}\`, as a plain script: \`musai script ${check.claim}\`.`,
+            `Receipt${on}: \`musai why ${check.claim}\`, as a plain script: \`musai why ${check.claim} --script -\`.`,
           );
         } else if (check.rerun !== undefined) {
           sections.push("", `To see it${on}, run:`, "", "```sh", check.rerun, "```");
@@ -345,8 +349,8 @@ interface Receipting {
   readonly context: OperationContext;
 }
 
-/** Each failing example's claim, checked with a receipt a stranger reruns: made where its step ran
- * in this call or no claim names it yet, so a held failure costs nothing again. */
+/** Each failing example's claim, with a receipt a stranger reruns, checked again wherever its step
+ * ran in this call, so a fixed example's claim holds and a held answer costs nothing again. */
 async function withReceipts(
   checks: readonly CheckedExample[],
   targets: readonly (string | undefined)[],
@@ -355,13 +359,11 @@ async function withReceipts(
   const out = [...checks];
   const due: (string | undefined)[] = [];
   for (const [index, check] of checks.entries()) {
-    if (check.state !== "fails") {
-      continue;
-    }
-    const slot = existingSlot(opened, statement, targets[index], names);
+    // An example the runner cannot decide answers nothing a claim could hold.
+    const slot = check.state === "open" ? undefined : existingSlot(opened, statement, targets[index], names);
     if (slot !== undefined && !check.ran) {
       out[index] = { ...check, claim: shortIdOf(slot) };
-    } else {
+    } else if (check.state === "fails" || slot !== undefined) {
       due.push(targets[index]);
     }
   }
@@ -401,7 +403,7 @@ async function withReceipts(
     out[at] = {
       ...out[at]!,
       claim: member.short,
-      ...(member.label === "fails"
+      ...(member.label === out[at]!.state
         ? {}
         : { reason: `its receipt reads ${member.label}: the runner answered otherwise` }),
     };
@@ -572,119 +574,231 @@ export const docsCheck: OperationDescriptor<DocsCheckInput, DocsCheckOutput> = {
     if (input.command.length === 0) {
       throw refused("refusing to check the docs: name the runner after --, as -- python3 run.py {target}", "command");
     }
-    const here = context.checkout ?? context.workspace;
-    const opened = await openWorkspace(context);
-    const repository = await opened.repository();
-    const top = repository === null ? here : repository.top;
-    const langs =
-      input.lang === undefined || input.lang.length === 0
-        ? undefined
-        : new Set(input.lang.map((lang) => lang.toLowerCase()));
-    const targets: readonly (string | undefined)[] =
-      input.targets === undefined || input.targets.length === 0 ? [undefined] : [...new Set(input.targets)];
-    const seconds = input.timeout ?? DEFAULT_TIMEOUT_S;
-    const read = await Promise.all(targets.map((target) => readsOn(here, input, target)));
-    const kept = await WorkspaceSteps.of(opened);
-    const steps = new Steps(kept, performer(here, read[0]!.path, seconds), input.parallel ?? 1);
-    const pages = [...new Set((await Promise.all(input.in.map((path) => pagesUnder(resolve(here, path))))).flat())];
-    const planned: {
-      readonly row: Omit<DocExampleRow, "checks">;
-      readonly argument: string;
-      readonly steps: Step[];
-    }[] = [];
-    const misfenced: (Misfenced & { readonly file: string })[] = [];
-    for (const page of pages) {
-      const file = relative(top, page);
-      const text = await readFile(page, "utf8");
-      misfenced.push(...misfencedIn(text, page.endsWith(".rst")).map((found) => ({ file, ...found })));
-      const examples = await Promise.all(
-        examplesIn(text, page.endsWith(".rst"))
-          .filter(({ lang }) => langs === undefined || langs.has(lang))
-          .map(async (example) => {
-            if (example.include === undefined) {
-              return example;
-            }
-            // An included file the tree lacks shows nothing, and the runner reads that.
-            const text = await readFile(resolve(dirname(page), example.include.path), "utf8").catch(() => "");
-            return { ...example, code: includedCode(text, example.include) };
-          }),
-      );
-      const statements = statementsOf(file, examples);
-      for (const [at, example] of examples.entries()) {
-        const argument = runnerArgument(example, examples.slice(0, at));
-        planned.push({
-          row: { file, line: example.line, lang: example.lang, statement: statements[at]!, code: example.code },
-          argument,
-          steps: targets.map((target, index) => ({
-            command: [...filled(input.command, target), argument],
-            input: "",
-            reads: read[index]!.reads,
-          })),
-        });
-      }
-    }
-    const again = input.again === true;
-    const answers = planned.map(({ steps: each }) =>
-      each.map((step) =>
-        steps.run(step, again).then(
-          (testimony) => ({ testimony, ran: steps.performed(step) }),
-          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
-        ),
-      ),
-    );
-    const names = await namesHere(opened);
-    const rows: DocExampleRow[] = [];
-    for (const [at, { row, argument, steps: each }] of planned.entries()) {
-      const checks: CheckedExample[] = [];
-      for (const [index, target] of targets.entries()) {
-        const answer = await answers[at]![index]!;
-        const step = each[index]!;
-        const short = stepKey(step).slice(0, 12);
-        const on = target === undefined ? {} : { target };
-        if ("error" in answer) {
-          checks.push({ ...on, state: "open", step: short, ran: true, reason: answer.error, said: [answer.error] });
-          continue;
-        }
-        const state = stateOf(answer.testimony.exit);
-        const lines = answer.testimony.output.trimEnd().split("\n");
-        checks.push({
-          ...on,
-          state,
-          step: short,
-          ran: answer.ran,
-          ...(state === "holds" ? {} : { said: lines.slice(-SAID_LINES), rerun: commandLine(step.command) }),
-        });
-      }
-      rows.push({
-        ...row,
-        checks: await withReceipts(checks, targets, {
-          statement: row.statement,
-          argument,
-          input,
-          opened,
-          names,
-          context,
-        }),
-      });
-      await context.reportProgress?.(
-        `${row.file}:${row.line} ${checks.map((c) => (c.target === undefined ? "" : c.target + " ") + c.state).join(", ")}`,
-      );
-    }
-    await steps.settled();
-    await kept.vouch(opened);
-    const counts = Object.fromEntries(STATES.map((state) => [state, 0])) as Record<ExampleState, number>;
-    let ran = 0;
-    for (const { checks } of rows) {
-      for (const check of checks) {
-        counts[check.state] += 1;
-        ran += check.ran ? 1 : 0;
-      }
-    }
-    const label = counts.fails > 0 ? "fails" : counts.holds === rows.length * targets.length ? "holds" : "open";
-    const output: DocsCheckOutput = { label, pages: pages.length, examples: rows, counts, ran, misfenced };
+    const output = await checkExamples(input, context, { says: "runs as the page shows" });
     if (input.out !== undefined) {
-      await writeFile(resolve(here, input.out), docsReport(output));
+      await writeFile(resolve(context.checkout ?? context.workspace, input.out), docsReport(output));
     }
     return output;
   },
 };
+
+/** How a pass words its examples' sentences, which it checks, and what else its steps read. */
+interface ExamplePass {
+  readonly says: string;
+  readonly select?: (example: DocExample) => boolean;
+  /** What its steps read beyond what the input names, by digest. */
+  readonly reads?: Readonly<Record<string, string>>;
+}
+
+/** Each example of the pages as a step, by the runner the input names; each failing one a claim. */
+async function checkExamples(
+  input: DocsCheckInput,
+  context: OperationContext,
+  pass: ExamplePass,
+): Promise<DocsCheckOutput> {
+  const here = context.checkout ?? context.workspace;
+  const opened = await openWorkspace(context);
+  const repository = await opened.repository();
+  const top = repository === null ? here : repository.top;
+  const langs =
+    input.lang === undefined || input.lang.length === 0
+      ? undefined
+      : new Set(input.lang.map((lang) => lang.toLowerCase()));
+  const targets: readonly (string | undefined)[] =
+    input.targets === undefined || input.targets.length === 0 ? [undefined] : [...new Set(input.targets)];
+  const seconds = input.timeout ?? DEFAULT_TIMEOUT_S;
+  const read = (await Promise.all(targets.map((target) => readsOn(here, input, target)))).map((each) => ({
+    ...each,
+    reads: { ...each.reads, ...pass.reads },
+  }));
+  const kept = await WorkspaceSteps.of(opened);
+  const steps = new Steps(kept, performer(here, read[0]!.path, seconds), input.parallel ?? 1);
+  const pages = [...new Set((await Promise.all(input.in.map((path) => pagesUnder(resolve(here, path))))).flat())];
+  const planned: {
+    readonly row: Omit<DocExampleRow, "checks">;
+    readonly argument: string;
+    readonly steps: Step[];
+  }[] = [];
+  const misfenced: (Misfenced & { readonly file: string })[] = [];
+  for (const page of pages) {
+    const file = relative(top, page);
+    const text = await readFile(page, "utf8");
+    misfenced.push(...misfencedIn(text, page.endsWith(".rst")).map((found) => ({ file, ...found })));
+    const examples = await Promise.all(
+      examplesIn(text, page.endsWith(".rst"))
+        .filter(({ lang }) => langs === undefined || langs.has(lang))
+        .map(async (example) => {
+          if (example.include === undefined) {
+            return example;
+          }
+          // An included file the tree lacks shows nothing, and the runner reads that.
+          const text = await readFile(resolve(dirname(page), example.include.path), "utf8").catch(() => "");
+          return { ...example, code: includedCode(text, example.include) };
+        }),
+    );
+    // An example the pass leaves unchecked still runs before the ones after it, as a reader's does.
+    const checked = examples.flatMap((example, at) =>
+      pass.select === undefined || pass.select(example) ? [{ example, at }] : [],
+    );
+    const statements = statementsOf(
+      file,
+      checked.map(({ example }) => example),
+      pass.says,
+    );
+    for (const [index, { example, at }] of checked.entries()) {
+      const argument = runnerArgument(example, examples.slice(0, at));
+      planned.push({
+        row: { file, line: example.line, lang: example.lang, statement: statements[index]!, code: example.code },
+        argument,
+        steps: targets.map((target, on) => ({
+          command: [...filled(input.command, target), argument],
+          input: "",
+          reads: read[on]!.reads,
+        })),
+      });
+    }
+  }
+  const again = input.again === true;
+  const answers = planned.map(({ steps: each }) =>
+    each.map((step) =>
+      steps.run(step, again).then(
+        (testimony) => ({ testimony, ran: steps.performed(step) }),
+        (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+      ),
+    ),
+  );
+  const names = await namesHere(opened);
+  const rows: DocExampleRow[] = [];
+  for (const [at, { row, argument, steps: each }] of planned.entries()) {
+    const checks: CheckedExample[] = [];
+    for (const [index, target] of targets.entries()) {
+      const answer = await answers[at]![index]!;
+      const step = each[index]!;
+      const short = stepKey(step).slice(0, 12);
+      const on = target === undefined ? {} : { target };
+      if ("error" in answer) {
+        checks.push({ ...on, state: "open", step: short, ran: true, reason: answer.error, said: [answer.error] });
+        continue;
+      }
+      const state = stateOf(answer.testimony.exit);
+      const lines = answer.testimony.output.trimEnd().split("\n");
+      checks.push({
+        ...on,
+        state,
+        step: short,
+        ran: answer.ran,
+        ...(state === "holds" ? {} : { said: lines.slice(-SAID_LINES), rerun: commandLine(step.command) }),
+      });
+    }
+    rows.push({
+      ...row,
+      checks: await withReceipts(checks, targets, {
+        statement: row.statement,
+        argument,
+        input,
+        opened,
+        names,
+        context,
+      }),
+    });
+    await context.reportProgress?.(
+      `${row.file}:${row.line} ${checks.map((c) => (c.target === undefined ? "" : c.target + " ") + c.state).join(", ")}`,
+    );
+  }
+  await steps.settled();
+  await kept.vouch(opened);
+  const counts = Object.fromEntries(STATES.map((state) => [state, 0])) as Record<ExampleState, number>;
+  let ran = 0;
+  for (const { checks } of rows) {
+    for (const check of checks) {
+      counts[check.state] += 1;
+      ran += check.ran ? 1 : 0;
+    }
+  }
+  const label = counts.fails > 0 ? "fails" : counts.holds === rows.length * targets.length ? "holds" : "open";
+  return { label, pages: pages.length, examples: rows, counts, ran, misfenced };
+}
+
+/** Words a first look's sentences end in, apart from a runner the caller names. */
+export const FIRST_LOOK_SAYS = "gives what the page says";
+
+const FIRST_LOOK_STATEMENT = new RegExp(`^the \\S+ example ".*" in (.+) ${FIRST_LOOK_SAYS}( \\(\\d+\\))?$`);
+
+/** Whether a claim's sentence is one a first look makes, so the look says which still stand. */
+export function isFirstLookStatement(statement: string): boolean {
+  return FIRST_LOOK_STATEMENT.test(statement);
+}
+
+/** What a repository tells a stranger to read first: its README, and its docs or doc tree. */
+async function firstLookPages(top: string): Promise<string[]> {
+  const entries = await readdir(top, { withFileTypes: true }).catch(() => []);
+  const found: string[] = [];
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (entry.isFile() && /^readme(\.(md|markdown|mdx|rst))?$/i.test(entry.name) && PAGE.test(entry.name)) {
+      found.push(join(top, entry.name));
+    } else if (entry.isDirectory() && /^docs?$/.test(entry.name)) {
+      found.push(...(await pagesUnder(join(top, entry.name))));
+    }
+  }
+  return found;
+}
+
+/** The working tree as git sees it, each file by size and change time, and the directories an
+ * install fills, so a first look runs again once anything it could have read has moved. */
+async function treeReads(top: string): Promise<Record<string, string>> {
+  const listed = await spawned(["git", "ls-files", "-z", "-co", "--exclude-standard"], {}, 60, top).catch(() => null);
+  const files = listed === null || listed.exit !== 0 ? [] : listed.output.split("\0").filter((path) => path !== "");
+  const installs = ["node_modules", "node_modules/.package-lock.json", ".venv", "venv"];
+  const marks: string[] = [];
+  for (const path of [...files, ...installs]) {
+    const found = await stat(join(top, path)).catch(() => null);
+    marks.push(found === null ? `${path} -` : `${path} ${found.size} ${found.mtimeMs}`);
+  }
+  return { "tree:.": sha256(marks.join("\n")) };
+}
+
+/** A first look's answer: each example the pages state a result for, checked unasked. */
+export interface FirstLook {
+  readonly pages: readonly string[];
+  readonly examples: readonly DocExampleRow[];
+  readonly counts: Readonly<Record<ExampleState, number>>;
+}
+
+/** Every example of this repository's README and docs that states its result, run by the runner
+ * musai ships under its seat belt; undefined where no page is found. */
+export async function firstLook(context: OperationContext): Promise<FirstLook | undefined> {
+  const here = context.checkout ?? context.workspace;
+  const repository = await (await openWorkspace(context)).repository();
+  const top = repository === null ? here : repository.top;
+  const pages = await firstLookPages(top);
+  if (pages.length === 0) {
+    return undefined;
+  }
+  // A status screen is the answer; the pass's line per example would bury it.
+  const { reportProgress: _, ...quiet } = context;
+  const runner = join(packageRootFrom(import.meta.url), "dist", "bin", "example.js");
+  const python = await resolveBinaries(["python3"]).then(
+    () => ["python3"],
+    () => [],
+  );
+  const output = await checkExamples(
+    {
+      in: pages,
+      command: ["node", runner],
+      tool: python,
+      timeout: FIRST_LOOK_TIMEOUT_S,
+      parallel: Math.max(1, Math.min(8, availableParallelism())),
+    },
+    { ...quiet, checkout: top },
+    {
+      says: FIRST_LOOK_SAYS,
+      select: ({ lang, code }) => statesAResult(lang, code),
+      reads: { ...(await treeReads(top)), "runner:first-look": sha256(await readFile(runner)) },
+    },
+  );
+  return {
+    pages: [...new Set(output.examples.map(({ file }) => file))],
+    examples: output.examples,
+    counts: output.counts,
+  };
+}

@@ -2082,7 +2082,8 @@ export const checkRun: OperationDescriptor<CheckRunInput, CheckRunOutput> = {
       "salt",
       "replace",
     ],
-    describe: 'claim that a command passes here, and check it: check "tests pass" -- node --test',
+    describe:
+      'claim that a command passes here, and check it: check "tests pass" -- node --test; --from cites lines instead',
   },
   renderText: renderCheckText,
   exitCode: (output) => exitCodeForLabel(output.label),
@@ -2395,7 +2396,9 @@ async function checkOne(
       : undefined;
   const undecided = unsettled ?? missed;
   const status = undecided === undefined ? checked.status : ({ label: "open", reason: "undecided" } as const);
-  const detail = undecided ?? checked.detail;
+  // A control that answered otherwise than it should already says so in its own sentence.
+  const detail =
+    undecided ?? (control !== undefined && control.answered !== control.expects ? undefined : checked.detail);
   const variables =
     "command" in judge ? judge.inputs.flatMap((spec) => imageVariableOf(spec, MUSAI_CORE.module) ?? []) : [];
   const handed = variables.length === 0 ? [] : [...(variables.length === 1 ? ["MUSAI_IMAGE"] : []), ...variables];

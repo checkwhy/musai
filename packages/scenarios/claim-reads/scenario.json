@@ -260,7 +260,7 @@
     },
     {
       "id": "script",
-      "args": ["script", "${check.short}"],
+      "args": ["why", "${check.short}", "--script", "-"],
       "in": "$WORKSPACE/folder"
     },
     {

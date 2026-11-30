@@ -19,23 +19,9 @@ const SERVER_PATH = fileURLToPath(new URL("../../dist/bin/mcp.js", import.meta.u
 /** Exits 0 while `tracked.txt` holds what the checkout committed. */
 const TRACKED_IS_HELLO = ["node", "-e", "process.exit(require('fs').readFileSync('tracked.txt','utf8')==='hello'?0:1)"];
 
-const PUBLIC_VERBS = [
-  "audit",
-  "check",
-  "cite",
-  "docs",
-  "doctor",
-  "impact",
-  "init",
-  "map",
-  "private",
-  "render",
-  "script",
-  "scribe",
-  "status",
-  "timeline",
-  "why",
-];
+const EVERYDAY_VERBS = ["check", "status", "why", "scribe"];
+
+const PUBLIC_VERBS = [...EVERYDAY_VERBS, "docs", "doctor", "drop", "init", "map", "private", "render", "timeline"];
 
 const START_LINE = MUSAI.startHere ?? "";
 
@@ -44,9 +30,10 @@ function argumentsOf(line: string): string[] {
   return [...line.replace(/, then\s*$/, "").matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]!);
 }
 
-/** The command names a help text lists under its `Commands:` heading. */
-function commandsListed(help: string): string[] {
-  const listed = help.split("Commands:")[1] ?? "";
+/** The command names a help text lists under its command headings, from the first of them. */
+function commandsListed(help: string, from = /^(Commands|Every day|More):$/m): string[] {
+  const start = from.exec(help);
+  const listed = start === null ? "" : help.slice(start.index);
   return listed
     .split("\n")
     .map((line) => /^ {2}(\S+)/.exec(line)?.[1])
@@ -65,27 +52,53 @@ describe("the surface a stranger meets first", () => {
     await rm(workspace, { recursive: true, force: true });
   });
 
-  test("the bare CLI lists the public verbs, lab, mcp and a start line", async () => {
-    const { stdout, stderr } = await execa("node", [CLI_PATH], { reject: false });
+  test("the help lists the public verbs, lab, mcp and a start line", async () => {
+    const { stdout, stderr } = await execa("node", [CLI_PATH, "--help"], { reject: false });
     const help = stdout + stderr;
 
     expect(commandsListed(help).sort()).toEqual([...PUBLIC_VERBS, "lab", "mcp"].sort());
     expect(help).toContain(START_LINE);
   });
 
-  test("the CLI names itself by the binary a stranger types, and its start line uses that name", async () => {
-    const { stdout, stderr } = await execa("node", [CLI_PATH], { reject: false });
+  test("the help lists the four everyday verbs first, under their own heading", async () => {
+    const { stdout, stderr } = await execa("node", [CLI_PATH, "--help"], { reject: false });
+    const help = stdout + stderr;
+    const everyday = help.slice(help.indexOf("Every day:"), help.indexOf("More:"));
 
-    expect(stdout + stderr).toMatch(/^Usage: musai /m);
-    expect(START_LINE).toMatch(/^Start here, in any folder, a git repository or not: musai check /);
+    expect(commandsListed(everyday, /^Every day:$/m)).toEqual(EVERYDAY_VERBS);
   });
 
-  test("the bare CLI opens by saying when to reach for it, before its verbs", async () => {
-    const { stdout, stderr } = await execa("node", [CLI_PATH], { reject: false });
+  test("a folded verb answers with the operation its flag selects and refuses another's flag", async () => {
+    const project = await mkdtemp(join(tmpdir(), "musai-folded-"));
+    onTestFinished(() => rm(project, { recursive: true, force: true }));
+    await writeFile(join(project, "draft.md"), "The parser rejects a trailing comma.\n");
+    const run = (args: string[]) =>
+      execa("node", [CLI_PATH, ...args, "--workspace", workspace], { cwd: project, reject: false });
+
+    const audited = await run(["status", "--file", "draft.md"]);
+    const mixed = await run(["status", "--file", "draft.md", "--if-changed", "draft.md"]);
+    const stray = await run(["why", "anything", "--script", "-", "--full"]);
+
+    expect(audited.stdout).toContain("no claim · L1");
+    expect(mixed.exitCode).toBe(2);
+    expect(mixed.stderr).toContain("each asks status a different question");
+    expect(stray.exitCode).toBe(2);
+    expect(stray.stderr).toContain("why --script takes no --full");
+  });
+
+  test("the CLI names itself by the binary a stranger types, and its start line uses that name", async () => {
+    const { stdout, stderr } = await execa("node", [CLI_PATH, "--help"], { reject: false });
+
+    expect(stdout + stderr).toMatch(/^Usage: musai /m);
+    expect(START_LINE).toMatch(/^Start here, in any repository: musai\n/);
+  });
+
+  test("the help opens by saying when to reach for it, before its verbs", async () => {
+    const { stdout, stderr } = await execa("node", [CLI_PATH, "--help"], { reject: false });
     const help = (stdout + stderr).replace(/\s+/g, " ");
 
-    expect(help.indexOf("Reach for musai before saying that something works")).toBeLessThan(help.indexOf("Commands:"));
-    expect(help).toContain('musai status "<sentence>"');
+    expect(help.indexOf("Reach for musai before saying that something works")).toBeLessThan(help.indexOf("Every day:"));
+    expect(help).toContain("musai status --file <draft>");
   });
 
   test("check's help says what a tool is", async () => {
@@ -94,7 +107,7 @@ describe("the surface a stranger meets first", () => {
     expect(stdout).toMatch(/--tool <value> +a program the command reaches for by name/);
   });
 
-  test("the start line holds in a fresh project whose tests pass, its check making the operator's workspace in their home", async () => {
+  test("the start line holds in a fresh project, the bare command making the operator's workspace in their home", async () => {
     const project = await mkdtemp(join(tmpdir(), "musai-start-line-"));
     const home = await mkdtemp(join(tmpdir(), "musai-start-line-home-"));
     onTestFinished(() => rm(project, { recursive: true, force: true }));
@@ -107,11 +120,12 @@ describe("the surface a stranger meets first", () => {
     const musai = (args: string[]) =>
       execa("node", [CLI_PATH, ...args], { cwd: project, env, extendEnv: false, reject: false });
 
-    const [check] = START_LINE.split("\n")[0]!.split("musai ").slice(1).map(argumentsOf);
+    const [first] = START_LINE.split("\n")[0]!.split(": musai").slice(1).map(argumentsOf);
 
-    const checked = await musai(check!);
+    const checked = await musai(first!);
 
     expect(checked.exitCode, checked.stdout + checked.stderr).toBe(0);
+    expect(checked.stdout).toMatch(/^No checked claims here yet/);
     expect(checked.stderr).toContain(`made the workspace ${join(home, ".musai")}`);
     expect(await readdir(project)).not.toContain(".musai");
   }, 120_000);
@@ -235,6 +249,7 @@ describe("the surface a stranger meets first", () => {
         "architecture_map",
         "check_run",
         "claim_cite",
+        "claim_drop",
         "claim_impact",
         "claim_script",
         "claim_status",

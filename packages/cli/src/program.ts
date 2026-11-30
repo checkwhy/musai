@@ -4,6 +4,7 @@ import {
   clockFromEnvironment,
   type Distribution,
   eventsSince,
+  flagSpelling,
   holdsWorkspace,
   type InstalledOperations,
   installedManifests,
@@ -72,7 +73,7 @@ function nextCallLine(distribution: Distribution, call: NextCall): string {
     if (value === undefined || value === false) {
       continue;
     }
-    const spelled = `--${kebabCase(flag)}`;
+    const spelled = `--${flagSpelling(descriptor.cli, flag)}`;
     if (value === true) {
       words.push(spelled);
     } else if (Array.isArray(value)) {
@@ -370,6 +371,92 @@ function refuseWordsBeforeSeparator(invoked: Command, rest: string, words: reado
   }
 }
 
+/** The key commander parses a flag back to: its own spelling where it has one, else its input. */
+function optionKey(descriptor: OperationDescriptor, flag: string): string {
+  return descriptor.cli.spelled?.[flag] ?? flag;
+}
+
+function planHelp(descriptor: OperationDescriptor): string | undefined {
+  if (descriptor.effect === "write") {
+    return "preview what this write would mint, writing nothing";
+  }
+  return descriptor.effect === "performs" && descriptor.plans
+    ? "answer from what has already run, running nothing"
+    : undefined;
+}
+
+/** A flag given on the command line: an array flag never given parses to `[]`. */
+function isGiven(value: unknown): boolean {
+  return value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0);
+}
+
+function selectingFlags(branch: OperationDescriptor): string {
+  return branch.cli.selectedBy!.map((flag) => `--${flagSpelling(branch.cli, flag)}`).join(" or ");
+}
+
+/** The operation a folded command answers with: the one whose selecting flag was given, else its
+ * own. */
+function chosenOperation(
+  primary: OperationDescriptor,
+  branches: readonly OperationDescriptor[],
+  options: Record<string, unknown>,
+): OperationDescriptor {
+  const chosen = branches.filter((branch) =>
+    branch.cli.selectedBy!.some((flag) => isGiven(options[optionKey(branch, flag)])),
+  );
+  if (chosen.length > 1) {
+    const flags = chosen.map(selectingFlags);
+    throw new OperationError({
+      reason: "invalid-input",
+      about: flags,
+      detail: `refusing ${flags.join(" with ")}: each asks ${primary.cli.verb} a different question, so give one`,
+    });
+  }
+  return chosen[0] ?? primary;
+}
+
+/** Refuses what the chosen operation takes no part of: a flag, a positional or a command. */
+function refuseUnchosen(
+  descriptor: OperationDescriptor,
+  folded: readonly OperationDescriptor[],
+  options: Record<string, unknown>,
+  positionals: readonly (string | undefined)[],
+  rest: unknown,
+): void {
+  if (folded.length === 1) {
+    return;
+  }
+  const asked = descriptor.cli.selectedBy === undefined ? "" : ` ${selectingFlags(descriptor)}`;
+  const refuse = (what: string) => {
+    throw new OperationError({
+      reason: "invalid-input",
+      about: [what],
+      detail: `refusing ${what}: ${descriptor.cli.verb}${asked} takes no ${what}; ${descriptor.cli.verb}${asked} --help lists what it takes`,
+    });
+  };
+  const taken = new Set(descriptor.cli.flags.map((flag) => optionKey(descriptor, flag)));
+  for (const other of folded) {
+    for (const flag of other.cli.flags) {
+      const key = optionKey(other, flag);
+      if (!taken.has(key) && isGiven(options[key])) {
+        refuse(`--${kebabCase(key)}`);
+      }
+    }
+  }
+  if (options["plan"] === true && planHelp(descriptor) === undefined) {
+    refuse("--plan");
+  }
+  if (isGiven(options["input"]) && descriptor.cli.input === undefined && !taken.has("input")) {
+    refuse("--input");
+  }
+  if (positionals.slice(descriptor.cli.positional.length).some((value) => value !== undefined)) {
+    refuse(`argument ${JSON.stringify(positionals.find((value) => value !== undefined))}`);
+  }
+  if (descriptor.cli.rest === undefined && Array.isArray(rest) && rest.length > 0) {
+    refuse(`command ${rest.join(" ")}`);
+  }
+}
+
 export function buildProgram(
   distribution: Distribution,
   installed: InstalledOperations = NO_INSTALLED_OPERATIONS,
@@ -408,8 +495,8 @@ export function buildProgram(
   function commandFor(key: string, descriptor: OperationDescriptor): Command {
     const lab = distribution.publicOperations !== undefined && !distribution.publicOperations.has(key);
     const path = [...(lab ? [LAB_COMMAND] : []), ...(descriptor.cli.group === undefined ? [] : [descriptor.cli.group])];
-    const parent = groupAt(path, (name) => (name === LAB_COMMAND ? "every other verb" : `${name}'s own verbs`));
-    return parent.command(descriptor.cli.verb);
+    groupAt(path, (name) => (name === LAB_COMMAND ? "every other verb" : `${name}'s own verbs`));
+    return groupAt([...path, descriptor.cli.verb], () => descriptor.cli.describe);
   }
 
   if (installed.collisions.length > 0) {
@@ -425,60 +512,90 @@ export function buildProgram(
   // Help lists the public verbs in the order the distribution names them, its entrances first.
   const named = [...(distribution.publicOperations ?? [])];
   const rank = (key: string): number => (named.includes(key) ? named.indexOf(key) : named.length);
-  const verbs: [Command, OperationDescriptor][] = [
-    ...[...distribution.registry.entries()]
-      .sort(([a], [b]) => rank(a) - rank(b))
-      .map(([key, descriptor]): [Command, OperationDescriptor] => [commandFor(key, descriptor), descriptor]),
-    ...installed.projected.map((operation): [Command, OperationDescriptor] => {
-      const descriptor = installedVerbDescriptor(operation, distribution.admitDrafts, distribution.citeDrafts);
-      const parent = groupAt([operation.moduleName], (name) => `module ${name}'s own verbs`);
-      return [parent.command(operation.verb), descriptor];
-    }),
-  ];
+  const verbs = new Map<Command, OperationDescriptor[]>();
+  const add = (command: Command, descriptor: OperationDescriptor) =>
+    verbs.set(command, [...(verbs.get(command) ?? []), descriptor]);
+  for (const [key, descriptor] of [...distribution.registry.entries()].sort(([a], [b]) => rank(a) - rank(b))) {
+    add(commandFor(key, descriptor), descriptor);
+  }
+  for (const operation of installed.projected) {
+    const descriptor = installedVerbDescriptor(operation, distribution.admitDrafts, distribution.citeDrafts);
+    const parent = groupAt([operation.moduleName], (name) => `module ${name}'s own verbs`);
+    add(parent.command(operation.verb), descriptor);
+  }
 
   if (distribution.served !== undefined) {
     program.command(distribution.served.command).description(distribution.served.describe);
   }
+  if (distribution.everyday !== undefined) {
+    const everyday = new Set(
+      [...distribution.everyday].map((key) => distribution.registry.get(key)?.cli.verb).filter(Boolean),
+    );
+    for (const command of program.commands) {
+      command.helpGroup(everyday.has(command.name()) ? "Every day:" : "More:");
+    }
+    program.commandsGroup("More:").helpCommand(true);
+  }
 
-  for (const [verb, descriptor] of verbs) {
-    const command = verb.description(descriptor.cli.describe);
-    for (const name of descriptor.cli.positional) {
-      command.argument(isRequired(descriptor, name) ? `<${name}>` : `[${name}]`);
+  for (const [verb, folded] of verbs) {
+    const primary = folded.find((descriptor) => descriptor.cli.selectedBy === undefined);
+    if (primary === undefined) {
+      throw new Error(`command ${verb.name()} has no operation it answers with when no selecting flag is given`);
     }
-    if (descriptor.cli.rest !== undefined) {
-      const rest = descriptor.cli.rest;
-      command.argument(isRequired(descriptor, rest) ? `<${rest}...>` : `[${rest}...]`);
+    const branches = folded.filter((descriptor) => descriptor !== primary);
+    const command = verb.description(primary.cli.describe);
+    for (const name of primary.cli.positional) {
+      command.argument(isRequired(primary, name) ? `<${name}>` : `[${name}]`);
     }
-    for (const flag of descriptor.cli.flags) {
-      const spelling = kebabCase(flag);
-      if (isBooleanFlag(descriptor, flag)) {
-        command.option(`--${spelling}`, flagHelp(descriptor, flag));
-      } else if (isArrayFlag(descriptor, flag)) {
-        command.option(
-          `--${spelling} <value>`,
-          `${flagHelp(descriptor, flag)} (repeatable${takesObjects(descriptor, flag) ? ", each a JSON object" : ""})`,
-          (value: string, previous: string[]) => [...previous, value],
-          [] as string[],
-        );
-      } else if (isObjectFlag(descriptor, flag)) {
-        command.option(`--${spelling} <json>`, `${flagHelp(descriptor, flag)} (a JSON object)`);
-      } else {
-        command.option(`--${spelling} <value>`, flagHelp(descriptor, flag));
+    if (primary.cli.rest !== undefined) {
+      const rest = primary.cli.rest;
+      command.argument(isRequired(primary, rest) ? `<${rest}...>` : `[${rest}...]`);
+    }
+    const spelledOnce = new Set<string>();
+    for (const descriptor of folded) {
+      for (const flag of descriptor.cli.flags) {
+        const spelling = flagSpelling(descriptor.cli, flag);
+        if (spelledOnce.has(spelling)) {
+          continue;
+        }
+        spelledOnce.add(spelling);
+        if (isBooleanFlag(descriptor, flag)) {
+          command.option(`--${spelling}`, flagHelp(descriptor, flag));
+        } else if (isArrayFlag(descriptor, flag)) {
+          command.option(
+            `--${spelling} <value>`,
+            `${flagHelp(descriptor, flag)} (repeatable${takesObjects(descriptor, flag) ? ", each a JSON object" : ""})`,
+            (value: string, previous: string[]) => [...previous, value],
+            [] as string[],
+          );
+        } else if (isObjectFlag(descriptor, flag)) {
+          command.option(`--${spelling} <json>`, `${flagHelp(descriptor, flag)} (a JSON object)`);
+        } else {
+          command.option(`--${spelling} <value>`, flagHelp(descriptor, flag));
+        }
       }
     }
-    if (descriptor.cli.input !== undefined) {
-      command.option("--input <file>", `the ${descriptor.cli.input} as a JSON file, - reading standard input`);
+    const takesInput = folded.find((descriptor) => descriptor.cli.input !== undefined);
+    if (takesInput?.cli.input !== undefined) {
+      command.option("--input <file>", `the ${takesInput.cli.input} as a JSON file, - reading standard input`);
+    }
+    if (branches.length > 0) {
+      command.addHelpText(
+        "after",
+        ["", ...branches.map((branch) => `With ${selectingFlags(branch)}: ${branch.cli.describe}`)].join("\n"),
+      );
     }
     command.option("--json", "print the operation's output as canonical JSON");
-    if (descriptor.effect === "write") {
-      command.option("--plan", "preview what this write would mint, writing nothing");
-    } else if (descriptor.effect === "performs" && descriptor.plans) {
-      command.option("--plan", "answer from what has already run, running nothing");
+    const plans = folded.find((descriptor) => planHelp(descriptor) !== undefined);
+    if (plans !== undefined) {
+      command.option("--plan", planHelp(plans));
     }
     command.action(async (...args: unknown[]) => {
       const invoked = args[args.length - 1] as Command;
-      const positionalValues = args.slice(0, descriptor.cli.positional.length) as string[];
       const cmdOptions = invoked.opts<Record<string, unknown>>();
+      const descriptor = chosenOperation(primary, branches, cmdOptions);
+      const positionalValues = args.slice(0, primary.cli.positional.length) as string[];
+      refuseUnchosen(descriptor, folded, cmdOptions, positionalValues, args[primary.cli.positional.length]);
       const globals = invoked.optsWithGlobals<Globals>();
 
       const input: Record<string, unknown> = {};
@@ -495,8 +612,8 @@ export function buildProgram(
         }
       }
       for (const flag of descriptor.cli.flags) {
-        if (cmdOptions[flag] !== undefined) {
-          input[flag] = cmdOptions[flag];
+        if (cmdOptions[optionKey(descriptor, flag)] !== undefined) {
+          input[flag] = cmdOptions[optionKey(descriptor, flag)];
         }
       }
       const json = cmdOptions["json"] === true;
@@ -542,7 +659,13 @@ export function buildProgram(
         if (descriptor.cli.input !== undefined && typeof cmdOptions["input"] === "string") {
           input[descriptor.cli.input] = await jsonInput(cmdOptions["input"]);
         }
-        started = await startWorkspaceFor(distribution, `${descriptor.id}@${descriptor.version}`, workspace, launched);
+        started = await startWorkspaceFor(
+          distribution,
+          `${descriptor.id}@${descriptor.version}`,
+          input,
+          workspace,
+          launched,
+        );
         // Under --json a refusal's stderr is its bytes alone, so the line waits for success.
         if (started !== undefined && !json) {
           process.stderr.write(`${started}\n`);
@@ -588,7 +711,8 @@ async function reportUninstalled(distribution: Distribution, args: readonly stri
 
 /** A parse failure exits 2, the caller's to fix, where commander's default 1 would report a
  * kernel defect. */
-export async function runCli(distribution: Distribution, argv: readonly string[]): Promise<void> {
+export async function runCli(distribution: Distribution, given: readonly string[]): Promise<void> {
+  const argv = given.length === 2 && distribution.bare !== undefined ? [...given, distribution.bare] : given;
   let read: ReadOperations | undefined;
   try {
     read = await installedOperationsFor(distribution, argv.slice(2));

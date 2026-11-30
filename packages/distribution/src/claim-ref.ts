@@ -1,6 +1,6 @@
-import { namesAmong, OperationError, type Workspace } from "@musai/api-core";
+import { namesAmong, OperationError, tooWide, type Workspace } from "@musai/api-core";
 import type { IndexDb } from "@musai/fold";
-import { type RecordId, RecordRefusedError, repositoryNamedBy } from "@musai/records";
+import { type ClaimRecord, type RecordId, RecordRefusedError, repositoryNamedBy } from "@musai/records";
 import { commandLine } from "@musai/run";
 import { DECLARATIVE_RULE } from "./core.js";
 
@@ -23,6 +23,43 @@ export async function namesHere(opened: Workspace): Promise<readonly string[]> {
     .recordsOfKind("claim")
     .map(({ record }) => (record.kind === "claim" ? repositoryNamedBy(record.conditions) : undefined));
   return repository === null ? [] : namesAmong(repository, named);
+}
+
+/** The names of the repository or folder the call stands in, refusing a folder too wide to be one,
+ * since the claims here are the check claims of the folder the call is run in. */
+export async function standingNames(opened: Workspace, verb: string): Promise<readonly string[]> {
+  if ((await opened.repository()) === null) {
+    throw new OperationError({
+      reason: "invalid-input",
+      about: [opened.checkout],
+      detail: `refusing to ${verb}: ${opened.checkout} is ${tooWide(opened.checkout)}, and the claims here are the check claims of the folder it is run in`,
+    });
+  }
+  return namesHere(opened);
+}
+
+/** The check claims standing where the call stands, and how many stand over other repositories. */
+export function checkClaimsHere(
+  index: ClaimLookup,
+  names: readonly string[],
+): {
+  readonly here: readonly { readonly slot: string; readonly id: RecordId; readonly record: ClaimRecord }[];
+  readonly elsewhere: number;
+} {
+  const here: { slot: string; id: RecordId; record: ClaimRecord }[] = [];
+  let elsewhere = 0;
+  for (const slot of index.claimSlotsOfType(CHECK_CLAIM_TYPE)) {
+    const claim = index.claimAtSlot(slot);
+    if (claim?.record.kind !== "claim") {
+      continue;
+    }
+    if (names.includes(repositoryNamedBy(claim.record.conditions) ?? "")) {
+      here.push({ slot, id: claim.id, record: claim.record });
+    } else {
+      elsewhere += 1;
+    }
+  }
+  return { here, elsewhere };
 }
 
 /** What naming a claim reads from the fold. */

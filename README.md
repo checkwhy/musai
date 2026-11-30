@@ -2,192 +2,303 @@
 
 **Sentences that know when they stop being true.**
 
-Your agent says the tests pass. musai makes it prove it, keeps the proof, and tells you the moment
-it stops being true.
+git tracks what you changed. musai tracks whether what you said is still true.
 
-"Tests pass." "The bug is fixed." "This example runs." "She was in Brennock by nightfall."
-Agents, colleagues and docs say these things all day, and nobody re-checks them once they leave.
-musai turns each one into a claim backed by a receipt: the command that decided it, the exact
-files it read, its exit code. Change one of those files and the claim goes stale on its own.
-Ask `why` and it walks you from the sentence down to the run. Hand the proof to a stranger and it
-runs with no musai at all.
+Your agent reports "fixed, tests pass". musai turns each sentence like that into a claim, backed by
+the run that shows it, and tells you the day that run stops answering for it.
 
-Every transcript below is real output, and musai itself replays every one of them on each push
-to `main`: [this page checks itself](#this-page-checks-itself).
+```text
+$ musai status
+✗ fails · 7331f9a865bd · a ten-kilometre crossing costs 20 marks · ran again
+◌ open · f11a5bfc517c · the fix makes parse reject a trailing comma — undecided
+✓ holds · 2727b90c0111 · tests pass
+3 claims here: 1 holds, 1 fails, 1 open; `musai why 7331f9a865bd` says why one does not hold
+```
+
+One repository on a Friday: a parser an agent fixed on Monday, a user guide, and three sentences
+said about them this week. Nobody reran anything by hand. `status` reran the one claim whose files
+had moved since it was checked, and only that one. One sentence was never shown, one went false
+when a fare changed, and musai names the run that says so. It exits 7, so a hook or a CI step stops
+there.
+
+The week that made this screen is below. Every command in it is real, and this page replays all of
+them on each push: [this page checks itself](#this-page-checks-itself).
+
+## Install
 
 ```sh
-npm install --global checkwhy    # Node 24 or later, and git; the command is musai
+git clone https://github.com/checkwhy/musai && cd musai
+pnpm install && pnpm build                  # Node 24 or later, git, and pnpm (corepack enable)
+npm install --global ./packages/musai/pack  # puts musai on your PATH
 ```
 
-## A claim, in thirty seconds
+The npm package `checkwhy` is a release behind this page and lacks some of what it shows, so until
+the next release musai installs from this repository; the command is `musai` either way.
+
+Four verbs do the everyday work: `check` makes a claim, `status` says what still holds, `why` says
+what a claim rests on and what moved under it, and `scribe` reads a text into facts a build can
+check. `musai --help` lists the rest.
+
+## Start in a repository you already have
+
+`musai` alone, in any repository, is `musai status`. With no claim made yet it still has something
+to say: every example in the README and `docs/` that states its result, a JavaScript `//=>` or a
+Python `>>>` session, is run against the code beside it.
+
+````console
+$ mkdir tiny && cd tiny && git init -q
+$ echo '{ "name": "tiny", "type": "module", "exports": "./index.js" }' > package.json
+$ echo 'export const double = (n) => n * 3;' > index.js
+$ cat > README.md <<'PAGE'
+```js
+import {double} from 'tiny';
+
+double(2);
+//=> 4
+```
+PAGE
+$ musai
+made the workspace ~/.musai, as `init` would with no key; every folder's claims go there, a git repository or not, each apart
+✗ fails · 8edefcb3ffc9 · the js example "import {double} from 'tiny';" in README.md gives what the page says
+    README.md:4 · double(2) gives 6, where the page says 4
+1 example in README.md states its result: 0 give what the page says, 1 does not
+1 claim here: 0 holds, 1 fails, 0 open; `musai why 8edefcb3ffc9` says why one does not hold
+````
+
+An example run unasked gets a seat belt, not a sandbox: writing files, starting processes, the
+network and the files around it are refused, and an example that reaches for one, or whose result
+depends on the clock or the machine, reads "could not run here" and never fails. Shell blocks are
+never run unasked.
+
+## With an agent
+
+```sh
+claude mcp add musai -- musai mcp    # every public verb as an MCP tool
+musai init --hooks                   # and Claude Code's hooks, in this repository
+```
+
+A model in a fresh session finds `check_run`, `claim_status` and `render_markdown` loaded, and
+their descriptions tell it to reach for them before it says that something works. The hooks hold it
+to that: a turn that ends on "tests pass" with no receipt since your last message is checked by the
+command the turn ran, or held back once with the `musai check` that would back it. You read
+`musai status`, not the agent's word.
+
+## Monday: the agent says it is fixed
+
+An agent fixes trailing commas in the timetable parser, writes a test, and checks it:
 
 ```console
-$ mkdir demo && cd demo
-$ echo 'export const answer = () => 42;' > answer.mjs
-$ echo 'import assert from "node:assert"; import { answer } from "./answer.mjs"; assert.equal(answer(), 42);' > answer.test.mjs
-$ musai check "the answer is 42" -- node answer.test.mjs
+$ cd && git init -q ferry && cd ferry
+$ echo 'export const parse = (text) => JSON.parse(text);' > parse.mjs
+$ echo 'export const fare = (km) => km * 2;' > fare.mjs
+$ git add . && git commit -qm "parse timetables, price crossings"
+$ echo 'export const parse = (text) => { if (/,\s*[\]}]/.test(text)) throw new SyntaxError("trailing comma"); return JSON.parse(text); };' > parse.mjs
+$ echo 'import assert from "node:assert"; import { parse } from "./parse.mjs"; assert.throws(() => parse("[1,]"));' > parse.test.mjs
+$ musai check "tests pass" -- node parse.test.mjs
 ...
-✓ holds · 67cc4259e2c3 · exit 0
+✓ holds · 2727b90c0111 · exit 0
+stands on 2 files, which a run watched by strace read: parse.mjs, parse.test.mjs; only an edit to one leaves it stale, it ran again in a copy holding only them, as its script will, and the script carries nothing else
 ...
 ```
 
-The claim stands on exactly the files the run read. Now someone touches one:
+That second line is the one to read. musai watched the run and kept the files it opened, so the
+claim goes stale when one of those two files changes and at no other time. This works where strace
+can attach, as on Linux; on macOS or Windows a claim stands on the whole folder unless you name its
+files with `--reads`.
+
+Then the agent writes its report, and you hold every sentence of it to a claim:
 
 ```console
-$ echo 'export const answer = () => 41;' > answer.mjs
-$ musai render
-- [ ] ◌ the answer is 42 (stale) · `node answer.test.mjs` — `musai why 67cc4259e2c3`
-$ musai status "the answer is 42"
-✗ fails · 67cc4259e2c3 · exit 1 · run cbe6d6c2a12f · node answer.test.mjs
-its receipt no longer matched what it reads, a file or an input such as an image tag, so its command ran again just now, and this is that run's verdict
-...
-$ musai why "the answer is 42"
-✗ fails · the answer is 42 (67cc4259e2c3)
-  run cbe6d6c2a12f · node answer.test.mjs · exit 1 · tree 20e5eb43ade6
+$ cat > report.md <<'EOF'
+Fixed trailing commas in the timetable parser.
+The fix makes parse reject a trailing comma.
+Tests pass.
+EOF
+$ musai status --file report.md --every
+· no claim · L1 · "Fixed trailing commas in the timetable parser."
+· no claim · L2 · "The fix makes parse reject a trailing comma."
+✓ holds · L3 · "Tests pass." · 2727b90c0111
+1 holds, 2 no claim
+every sentence is held to a claim, so the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it
+```
+
+It exits 7. musai never judges whether a command tests a sentence; that pairing is whoever makes
+the claim. What it does is make the pairing cost something to fake. Back the second sentence with
+the same test, and say what the fix is with `--without`:
+
+```console
+$ musai check "the fix makes parse reject a trailing comma" --without parse.mjs -- node parse.test.mjs
+◌ open · f11a5bfc517c — undecided · exit 0
+the same command with parse.mjs as at 5a8a3ac1333a answered yes (exit 0), where it should answer no, so nothing shows the command tells the change apart
 ...
 ```
 
-Nobody re-ran anything by hand, and nobody had to remember that the sentence was ever said. Staleness
-is a lookup over what each run read, not a clock or a cache. `status` exits 7 here, so a hook or a
-CI step can gate on it.
+`--without` ran the test again with the fix taken back out, and it passed again: `JSON.parse`
+already refuses trailing commas. The test passes, it just doesn't test the fix, and musai won't call
+the claim holding, whoever made it.
 
-## It hands the proof to a stranger
+## Tuesday: the guide makes a promise
 
 ```console
-$ musai script "the answer is 42" --out answer.sh
+$ mkdir docs && echo 'A ten-kilometre crossing costs 20 marks.' > docs/guide.md
+$ echo 'import assert from "node:assert"; import { fare } from "../fare.mjs"; assert.equal(fare(10), 20);' > docs/guide.test.mjs
+$ musai check "a ten-kilometre crossing costs 20 marks" -- node docs/guide.test.mjs
+✓ holds · 7331f9a865bd · exit 0
 ...
-it fails as checked; it runs with no musai, on node, and exits 0 where the sentence holds, 1 where it does not, 2 where it could not decide
-it carries 2 files: answer.mjs, answer.test.mjs
-send answer.sh; the receiver runs: sh answer.sh
-$ sh answer.sh 2>&1 | grep -e Assertion -e hold
-AssertionError [ERR_ASSERTION]: 41 == 42
+```
+
+## Thursday: a fare goes up
+
+```console
+$ echo 'export const fare = (km) => km * 2 + 5;' > fare.mjs
+```
+
+Nobody opens the guide. Nobody runs anything.
+
+## Friday: what is still true
+
+```console
+$ musai status
+✗ fails · 7331f9a865bd · a ten-kilometre crossing costs 20 marks · ran again
+◌ open · f11a5bfc517c · the fix makes parse reject a trailing comma — undecided
+✓ holds · 2727b90c0111 · tests pass
+3 claims here: 1 holds, 1 fails, 1 open; `musai why 7331f9a865bd` says why one does not hold
+```
+
+Only the guide's claim read `fare.mjs`, so only it ran again. Staleness is a lookup over what each
+run read, not a clock or a cache. `why` says what moved and how to see it for yourself:
+
+```console
+$ musai why "a ten-kilometre crossing costs 20 marks"
+✗ fails · a ten-kilometre crossing costs 20 marks (7331f9a865bd)
+  run 4f0b6a8e1d2c · node docs/guide.test.mjs · exit 1 · tree 9c1d2e3f4a5b
+...
+  last answered otherwise by run 2a3b4c5d6e7f (exit 0); since then fare.mjs changed
+  rerun: node docs/guide.test.mjs
+```
+
+The guide's owner gets a proof they can run without installing musai: one plain `sh` file carrying
+the files the run read, as it read them, which they can read before they run it.
+
+```console
+$ musai why "a ten-kilometre crossing costs 20 marks" --script fare.sh
+...
+send fare.sh; the receiver runs: sh fare.sh
+$ sh fare.sh 2>&1 | grep -e Assertion -e hold
+AssertionError [ERR_ASSERTION]: 25 == 20
 -- exit 1: does not hold
 it does not hold
 ```
 
-One POSIX `sh` file carrying the files the run read, as it read them. A maintainer runs `sh
-answer.sh` and watches the bug happen, without installing anything and without trusting you. This
-was musai's first job: a bug report the reader can rerun. Across releases, `check --targets 6.4.1
---targets 6.5.0 -- sh proof.sh {target}` gives one claim per version, and `--control` names one
-known to answer otherwise, so a proof that cannot tell them apart reads undecided.
-
-## It catches the test that tests nothing
-
-An agent "fixes" trailing commas and writes a test for the fix. The test passes:
+And the trailing-comma fix goes, with its claim. `drop` retires a claim made in error; its runs stay
+in the ledger, and checking the sentence again makes it afresh.
 
 ```console
-$ cd .. && git init -q fix && cd fix
-$ echo 'export const parse = (text) => JSON.parse(text);' > parse.mjs
-$ git add parse.mjs && git commit -qm "parse JSON"
-$ echo 'export const parse = (text) => { if (/,\s*[\]}]/.test(text)) throw new SyntaxError("trailing comma"); return JSON.parse(text); };' > parse.mjs
-$ echo 'import assert from "node:assert"; import { parse } from "./parse.mjs"; assert.throws(() => parse("[1,]"));' > parse.test.mjs
-$ musai check "parse rejects a trailing comma" --without parse.mjs -- node parse.test.mjs
-◌ open · fd8233ce9b95 — undecided · exit 0
-the same command with parse.mjs as at a97577f4282d answered yes (exit 0), where it should answer no, so nothing shows the command tells the change apart
-...
+$ git checkout -q parse.mjs
+$ musai drop "the fix makes parse reject a trailing comma"
+dropped · f11a5bfc517c · the fix makes parse reject a trailing comma
+no verb answers for it from here on; `musai check "the fix makes parse reject a trailing comma" -- <command>` makes it again
+$ musai status
+✗ fails · 7331f9a865bd · a ten-kilometre crossing costs 20 marks
+✓ holds · 2727b90c0111 · tests pass · ran again
+2 claims here: 1 holds, 1 fails, 0 open; `musai why 7331f9a865bd` says why one does not hold
 ```
 
-`--without` ran the same test with the fix taken back out, and it still passed: `JSON.parse` already
-rejects trailing commas. The fix fixes nothing and the test proves nothing, and musai refuses to
-call it holding.
+"tests pass" read `parse.mjs`, so it ran again, and it still holds without the fix.
 
-## It reads your pull request before your reviewer does
+## Any domain is a command away
 
-```console
-$ musai check "tests pass" -- node parse.test.mjs
-✓ holds · 780cef0d6be5 · exit 0
-...
-$ cat > ../PR.md <<'EOF'
-Reject trailing commas in arrays.
+A claim is a sentence and a command, and the command decides: a test runner, a guide's example, a
+query against staging, a proof checker, musai itself. A new domain is a new command, not a new
+tool, and it gets staleness, `why`, audits and portable proofs the moment it exists.
+`--targets 6.4.1 --targets 6.5.0 -- sh proof.sh {target}` makes one claim per release, and
+`--control` names one known to answer otherwise, so a proof that cannot tell them apart reads
+undecided.
 
-Tests pass. Parse rejects a trailing comma. Parsing is no slower.
-EOF
-$ musai audit --file ../PR.md
-· no claim · L1 · "Reject trailing commas in arrays."
-✓ holds · L3 · "Tests pass." · 780cef0d6be5
-◌ open · L3 · "Parse rejects a trailing comma." · fd8233ce9b95 — no-evidence
-· no claim · L3 · "Parsing is no slower."
-1 holds, 1 open, 2 no claim
-```
+Text with no command behind it goes through `scribe`. Hand it a manuscript, a log or a design note
+and a cheap model reads it a passage at a time into facts: who is where, when, and what the world
+allows. A build refuses every line that does not compile and the model tries again, so you never
+write the facts yourself. You read what breaks. Here an author sends a character home for lunch
+across a ferry that takes a day:
 
-Every sentence of the draft is either backed by a receipt, undecided, or nobody's word but the
-author's, and the report says which, running nothing. Point it at an agent's summary before you
-believe "merged, tests green".
-
-## It holds a story to arithmetic
-
-The same ledger keeps a fictional world: moments, laws, who was where and who knows what.
+<details><summary>The facts behind it, as scribe writes them</summary>
 
 ```console
-$ cat > trip.canon <<'EOF'
-law roads: travel in
+$ mkdir book && cat > book/crossing.canon <<'EOF'
+law ferry: travel in
   Askel -- Brennock 1d
 
-moment leaves   on 1721-03-02T06:00
-moment arrives  on 1721-03-02T18:00   after leaves
+moment departs  on 1721-03-02T06:00
+moment lands    on 1721-03-03T09:00   after departs
+moment home     on 1721-03-03T12:00   after lands
 
-@leaves   oda.in = Askel
-@arrives  oda.in = Brennock
+@departs  oda.in = Askel
+@lands    oda.in = Brennock
+@home     oda.in = Askel
 EOF
-$ musai timeline trip.canon
-trip.canon: 2 moment(s), 1 law(s), 2 fact(s); 1 break(s)
-trip.canon:8: law roads breaks at arrives: oda: the journey from Askel at leaves to Brennock at arrives takes at least 1d, and story time allows at least 12h and at most 12h, 12h short
-    law roads: Askel to Brennock takes at least 1d (trip.canon:1)
-    moment leaves falls on 1721-03-02T06:00 (trip.canon:4)
-    moment arrives falls on 1721-03-02T18:00 (trip.canon:5)
-    moment arrives is an instant (trip.canon:5)
-    oda in "Askel" at leaves, stated at trip.canon:7
-    oda in "Brennock" at arrives, stated at trip.canon:8
 ```
 
-Not a model's hunch: a proof, every line of it pointing at the line of canon it rests on. The
-world module adds knowledge states, causes and plot holes, what-if forks, and `musai scribe`,
-which has a cheap model turn a manuscript into canon a passage at a time while the build refuses
-every line that does not compile. A ten-minute offline tour of it, from a clone:
-`node packages/world-module/tour/tour.mjs`.
+</details>
 
-## This page checks itself
-
-`musai docs` checks that every code example of a docs tree runs as the page shows, with a runner you
-name. This page's runner, `action/docs-sample/run-console.mjs`, replays each `console` block in a
-fresh home directory, after the blocks above it, and holds every command's output to the lines
-printed under it; a line of `...` stands for lines that differ by machine. From a clone, with
-`musai` on your `PATH`:
-
-```sh
-musai docs --in README.md --lang console --reads action/docs-sample/run-console.mjs \
-  --tool musai --tool node --tool git --tool ssh-keygen --tool sh --tool awk --tool cat \
-  --tool env --tool grep --tool mkdir --tool mktemp --tool rm --tool sleep \
-  -- node action/docs-sample/run-console.mjs
+```console
+$ musai timeline book/crossing.canon
+book/crossing.canon: 3 moment(s), 1 law(s), 3 fact(s); 1 break(s)
+book/crossing.canon:10: law ferry breaks at home: oda: the journey from Brennock at lands to Askel at home takes at least 1d, and story time allows at least 3h and at most 3h, 21h short
+    law ferry: Brennock to Askel takes at least 1d (book/crossing.canon:1)
+    moment lands falls on 1721-03-03T09:00 (book/crossing.canon:5)
+    moment home falls on 1721-03-03T12:00 (book/crossing.canon:6)
+    moment home is an instant (book/crossing.canon:6)
+    oda in "Brennock" at lands, stated at book/crossing.canon:9
+    oda in "Askel" at home, stated at book/crossing.canon:10
 ```
 
-```text
-✓ holds · README.md:24 · console "$ mkdir demo && cd demo" · 90e331be885f
-✓ holds · README.md:36 · console "$ echo 'export const answer = () => 41;' > answer.mjs" · ba5997e48020
-✓ holds · README.md:56 · console "$ musai script \"the answer is 42\" --out answer.sh" · f9be1869696f
-✓ holds · README.md:78 · console "$ cd .. && git init -q fix && cd fix" · 949d767a5f34
-✓ holds · README.md:96 · console "$ musai check \"tests pass\" -- node parse.test.mjs" · 711762b25622
-✓ holds · README.md:121 · console "$ cat > trip.canon <<'EOF'" · efdbbe374497
-6 examples on 1 pages: 6 holds; 6 ran, the rest kept
+The break is a proof, not a model's hunch: every line points at the fact it rests on.
+`musai check "chapter 3 keeps to the ferry timetable" --fails-with 7 --tool node -- musai timeline book/crossing.canon`
+makes it a claim like any other, stale when the canon moves. Knowledge states (who knows what,
+when), causes, plot holes and what-if forks are built the same way. A ten-minute offline tour, from
+a clone: `node packages/world-module/tour/tour.mjs`.
+
+## In CI and on pull requests
+
+`musai status` exits 7 unless every claim here holds, so a pre-push hook or a release step is one
+line. `musai init .` gives a repository its own workspace, `.musai/`, committed beside the code so
+CI and teammates see the same claims. The action then gets one Check Run per push, in a job holding
+`checks: write`:
+
+```yaml
+- uses: checkwhy/musai/action@main
 ```
 
-Each block runs as a step, kept with what it read: the block, the runner and every program it
-declares, `musai` itself included. Run it again and only the blocks whose inputs moved run. CI runs
-that command on every push to `main` and fails when a block stops printing what this page says it
-prints. Writing this page turned up five bugs in musai, three of them caught by this check, and each
-was fixed before the page landed.
+Given `against: ${{ github.event.pull_request.base.sha }}`, it checks the base and the merge in
+turn and keeps one comment on the pull request saying what the change made false, never blaming it
+for what the base already broke ([action/truth-diff.md](action/truth-diff.md)).
+
+## How a check runs
+
+A check runs in a declared environment, never the shell's: its `PATH` holds the programs the claim
+declares and nothing else, and its receipt records each by digest. On first check, musai finds the
+programs the command runs and declares them; name more with `--tool`. A run that exits 127 reads
+open, since the sentence was never tested.
+
+Claims and receipts live in one workspace, `~/.musai` unless a repository has its own, a git
+repository the first call makes; each repository's claims stay apart by its first commit, and
+nothing lands in your folder. Records are RFC 8785 canonical JSON named by `sha256`, so `sha256sum`
+reproduces any id and `ssh-keygen -Y verify` checks any signature with no musai installed.
+
+Files that must never leave a folder, a manuscript or drafts, are marked once with
+`musai private manuscript drafts`; from then on no check reads one and no script carries one.
+Nothing leaves the machine but what a person sends.
 
 ## What it has measured
 
-Every result below but the docs check is on invented worlds, keyed by a simulation rather than by
-a model. The harness that made and scored them is not published yet.
+These are claims, not receipts yet: the harness that made and scored them is not published.
+Everything but the docs check is on invented worlds, keyed by a simulation rather than by a model.
 
 | What | Against | Result |
 | --- | --- | --- |
-| A 12,800-scene story told as 272k words of prose, 65 keyed questions | Opus with the whole story in its prompt; Haiku with the text and a shell | **Haiku answering through musai: 62 and 61 of 65.** The shell agent 56 and 57, Opus 56. The canon was written once by `musai scribe` (Haiku writing, Sonnet and Opus rereading the totals) for $21.10; a round of questions then costs about $0.03, against $10.39 for Opus uncached |
-| The same world as plain template text | the same | Haiku + musai 59/65, Opus 58/65, and the shell agent 63 and 64 of 65: on regular text, a model that writes its own parser wins |
-| A 32-turn incident drill with hidden state, an invented outage | a model facilitator holding the whole scenario in its prompt | **8, 9 and 8 material faults against 36, 47 and 53** (leaked causes, other people's actions, clocks that slid), at about a quarter of the cost; part of the gap is the drill's deterministic simulator |
 | 459 code examples of a production database's public guide | the guide as published | 13 real errors, about 1 flag in 2.4 real; a control on docs already tested in CI found 0 |
+| A 32-turn incident drill with hidden state | a model facilitator holding the whole scenario in its prompt | **8, 9 and 8 material faults against 36, 47 and 53**, at about a quarter of the cost; part of the gap is the drill's deterministic simulator |
+| A 12,800-scene story as 272k words of prose, 65 keyed questions | Opus with the whole story in its prompt; Haiku with the text and a shell | **Haiku through musai: 62 and 61 of 65**, the shell agent 56 and 57, Opus 56; on the same world as regular template text the shell agent wins, 63 and 64 |
 
 And where it loses: when the text fits a strong model's window, rereading wins. On 100 scenes with
 90 planted continuity errors, a whole-book reread caught 90%; the last ten scenes plus musai's
@@ -197,67 +308,37 @@ record caught 43%.
 
 - A better reader. It is a ledger: it keeps what was declared and proves what follows from it, and
   a model still does the reading.
-- A new kind of language. Its declarative language, Stave (`language/SPEC.md`), is in the Datalog
-  family, well made rather than new.
+- A judge of whether a command tests a sentence. That pairing is yours; `--without`, `--control`
+  and a rerunnable receipt make it expensive to fake.
 - Proven at anyone's hands but its author's. No outside person has used it yet. You could be the
   first.
 
-## Install
+## This page checks itself
 
-`npm install --global checkwhy` installs the `musai` command. It needs Node 24 or later and git;
-an older Node is named and refused with exit code 6. From a clone of this repository instead:
-
-```sh
-pnpm install && pnpm build
-alias musai="node $PWD/packages/distribution/dist/bin/cli.js"
-```
-
-Claims and receipts live in one workspace, `~/.musai`, a git repository of its own that the first
-`check` makes; each repository's claims stay apart by its first commit, and nothing lands in your
-folder. `musai init .` gives a repository a workspace of its own, which you commit beside the code
-for CI. Records are RFC 8785 canonical JSON named by `sha256`, so `sha256sum` reproduces any id
-and `ssh-keygen -Y verify` checks any signature with no musai installed.
-
-### From a model
+`musai docs` checks that every code example of a docs tree runs as the page shows, with a runner you
+name. This page's runner, `action/docs-sample/run-console.mjs`, replays each `console` block in a
+fresh home directory, after the blocks above it, and holds every command's output to the lines
+printed under it; a line of `...` stands for lines that differ by machine, and ids are compared by
+shape. CI runs it on every push and fails when a block stops printing what this page says it
+prints. From a clone, with `musai` on your `PATH`:
 
 ```sh
-claude mcp add musai -- musai mcp
+musai docs --in README.md --lang console --reads action/docs-sample/run-console.mjs \
+  --tool musai --tool node --tool git --tool ssh-keygen --tool sh --tool awk --tool cat \
+  --tool env --tool grep --tool mkdir --tool mktemp --tool rm --tool sleep \
+  -- node action/docs-sample/run-console.mjs
 ```
 
-`musai mcp` serves every public verb as an MCP tool over stdio. A model in a fresh session sees
-`check_run`, `claim_status`, `claim_why`, `render_markdown` and `claim_script`, and their
-descriptions say when to reach for them.
-
-### In CI
-
-A repository that commits `.musai/` gets one Check Run per push, in a job holding `checks: write`:
-
-```yaml
-- uses: checkwhy/musai/action@v0.1.4
-```
-
-It re-checks each claim on the pushed commit, lists each with its `why`, and fails when one does
-not hold.
-
-## How a check runs
-
-A check runs in a declared environment, never the shell's: its `PATH` holds the programs the claim
-declares and nothing else, and its receipt records each by digest. On Linux, where strace may
-attach, a check that names no reads finds them itself, runs once more in a copy holding only
-those files, and stands on exactly them. Where nothing can watch a run (macOS, Windows, a
-container that forbids ptrace), it stands on the whole folder; name reads with `--reads` and
-programs with `--tool`. A run that exits 127 reads open, since the sentence was never tested.
-
-Files that must never leave a folder, a manuscript or drafts, are marked once with `musai private
-manuscript drafts`; from then on no check reads one and no script carries one. Nothing leaves the
-machine but what a person sends.
+Each block runs as a step, kept with what it read, `musai` itself included, so a second run reruns
+only the blocks whose inputs moved.
 
 ## Further
 
 - `DESIGN.md`: the ledger, the receipts and the rules, and why.
+- `language/SPEC.md`: Stave, the declarative language the facts are written in, in the Datalog
+  family.
 - `musai map`: the kernel, its contribution points and the modules filling them.
 - `musai lab`: every other verb.
-- `plugin/README.md`: the Claude Code plugin.
 
 ## Licence
 

@@ -13,9 +13,16 @@ const drop = misreads ? listed("drop") : [];
 const first = brief.startsWith("Scribe ");
 const scenes = [...passage.matchAll(/^Scene (\d+)\. (.*)$/gm)];
 appendFileSync(join(process.cwd(), "calls.log"), model + " " + scenes.map(([, n]) => n).join(",") + "\n");
+// A call that fails, as a rate limit does, answers nothing at all.
+if (!misreads && listed("silent").length > 0) {
+  process.exit(0);
+}
 const lines = ["world coins"];
 if (first && scenes[0]?.[1] === "0") {
   lines.push("predicate purse amount ; readings majority", "law solvent: bound purse ; least 0");
+} else if (first && misreads && listed("redeclare").length > 0) {
+  // As a model may: the purse declared again in a later passage, silent on its readings.
+  lines.push("predicate purse amount");
 }
 for (const [, n, text] of scenes) {
   if (first) {

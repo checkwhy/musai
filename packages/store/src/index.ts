@@ -20,6 +20,7 @@ export {
   gitCheckoutTree,
   gitCommitTree,
   gitDiffTreePaths,
+  gitDiffTreeRaw,
   gitHashObjectBatch,
   gitInitBare,
   gitIsBareRepository,
@@ -39,6 +40,7 @@ export {
   type RefExchange,
   resolveGitDir,
   resolveWorkTree,
+  type TreeChange,
   type TreeEntry,
 } from "./git.js";
 export {

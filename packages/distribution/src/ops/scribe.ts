@@ -1982,9 +1982,11 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
           }
           tally.rechecked = [...read];
           await writeTally(tallyAt, tally);
+          const kept = readingFile(job.base, writer.model);
           landedNow.push({
             index: job.index,
-            file: readingFile(job.base, writer.model),
+            // An unused reading keeps no file, so the passage stands on its own.
+            file: (await textOf(join(here, kept))) === null ? job.file : kept,
             minted: 0,
             rechecked: job.ordered.map((block) => block.mark),
             ...(reread === undefined ? {} : { second: reread.read }),
@@ -2608,6 +2610,10 @@ async function furtherReadings(
     ...(scope === undefined ? {} : { at: scope.moments }),
   });
   const problemsOf = async (file: string, text: string): Promise<SecondBuild["problems"]> => {
+    // A reply with no canon in it, as a failed call returns, would dispute every line it read.
+    if (text.trim() === "") {
+      return [{ words: "(the reply holds no canon)" }];
+    }
     await writeFile(join(here, file), text);
     const at = await openWorkspace(readers.first);
     return (
@@ -2894,6 +2900,9 @@ async function rereadFor(
     watched,
   );
   const theirs = fencedCanon(await replyOf(run.readings, who.writer.command, blind));
+  if (theirs.trim() === "") {
+    return;
+  }
   await writeFile(join(here, file), theirs);
   const others = readers.map((each) => each.file);
   const problems = (

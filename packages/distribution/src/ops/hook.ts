@@ -823,7 +823,7 @@ async function startingContext(opened: Workspace): Promise<string | undefined> {
           ...remembered.slice(0, NOTES_AT_START),
           ...(remembered.length > NOTES_AT_START
             ? [
-                `- and ${remembered.length - NOTES_AT_START} more: ${[...new Set(notes.files.slice(NOTES_AT_START))].map((file) => `musai audit --file ${printable(file)}`).join(", ")} names each`,
+                `- and ${remembered.length - NOTES_AT_START} more: ${[...new Set(notes.files.slice(NOTES_AT_START))].map((file) => `musai status --file ${printable(file)}`).join(", ")} names each`,
               ]
             : []),
         ];

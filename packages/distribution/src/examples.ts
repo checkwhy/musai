@@ -27,8 +27,10 @@ interface Block {
 const MD_FENCE = /^(\s*)(`{3,}|~{3,})\s*(.*)$/;
 const MYST_DIRECTIVE = /^\{([\w:-]+)\}\s*(.*)$/;
 const MYST_OPTION = /^:[\w-]+:/;
-const CODE_DIRECTIVES: ReadonlySet<string> = new Set(["code-block", "code", "sourcecode"]);
-const RST_CODE = /^(\s*)\.\.\s+(?:code-block|code|sourcecode)::\s*([\w+-]*)\s*$/;
+const CODE_DIRECTIVES: ReadonlySet<string> = new Set(["code-block", "code", "sourcecode", "doctest"]);
+/** Sphinx's `doctest` directive holds an interactive session, whatever its argument names. */
+const SESSION_DIRECTIVE = "doctest";
+const RST_CODE = /^(\s*)\.\.\s+(code-block|code|sourcecode|doctest)::\s*([\w+-]*)\s*$/;
 const RST_OPTION = /^\s+:[\w-]+:/;
 const RST_HIGHLIGHT = /^\s*\.\.\s+highlight::\s*([\w+-]+)\s*$/;
 const RST_INCLUDE = /^(\s*)\.\.\s+literalinclude::\s*(\S+)\s*$/;
@@ -138,7 +140,8 @@ function markdownBlocks(lines: readonly string[], base: number, blocks: Block[])
     } else if (directive !== null && !CODE_DIRECTIVES.has(directive[1]!)) {
       markdownBlocks(body, base + at + 1, blocks);
     } else {
-      const lang = (directive === null ? info : directive[2]!).trim().split(/\s+/)[0]!.toLowerCase();
+      const named = directive === null ? info : directive[1] === SESSION_DIRECTIVE ? "pycon" : directive[2]!;
+      const lang = named.trim().split(/\s+/)[0]!.toLowerCase();
       const kept = directive === null ? body : body.slice(body.findIndex((line) => !MYST_OPTION.test(line.trim())));
       blocks.push({ line: base + at + 1, lang, code: dedent(kept, indent), gap });
     }
@@ -191,7 +194,8 @@ function rstBlocks(lines: readonly string[], blocks: Block[]): void {
     }
     if (body.length > 0) {
       const deeper = body.find(prose)?.match(/^\s*/)?.[0] ?? "";
-      const lang = directive === null ? highlighted : directive[2]!.toLowerCase();
+      const lang =
+        directive === null ? highlighted : directive[2] === SESSION_DIRECTIVE ? "pycon" : directive[3]!.toLowerCase();
       blocks.push({ line: (literal ? first : at) + 1, lang, code: dedent(body, deeper), gap: literal ? gap + 1 : gap });
     }
     gap = 0;

@@ -181,7 +181,7 @@ function smoke(scratch) {
   }
   expectOutput(stranger("musai", ["status", checked.short]), /holds/, "musai status");
   expectOutput(stranger("musai", ["why", checked.short]), /node check\.js · exit 0/, "musai why");
-  expectOutput(stranger("musai", ["script", checked.short]), /node check\.js/, "musai script");
+  expectOutput(stranger("musai", ["why", checked.short, "--script", "-"]), /node check\.js/, "musai why --script");
 
   cpSync(MODULE_SOURCE, join(project, MODULE_DIR), { recursive: true });
   const built = JSON.parse(stranger("musai", ["lab", "module", "build", MODULE_DIR, "--json"]).stdout);

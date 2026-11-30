@@ -104,7 +104,7 @@ describe("the projection contract every declared operation holds, which a lint o
   });
 
   test("every operation the distribution offers outside lab, or lets make a workspace, is one its registry holds", () => {
-    const named = [...(MUSAI.publicOperations ?? []), ...(MUSAI.startsWorkspace ?? [])];
+    const named = [...(MUSAI.publicOperations ?? []), ...(MUSAI.startsWorkspace?.keys() ?? [])];
     expect(named.filter((key) => !MUSAI.registry.has(key))).toEqual([]);
   });
 
@@ -174,6 +174,7 @@ describe("the projection contract every declared operation holds, which a lint o
       "blobs.import@1": "puts blobs only when the call is performing",
       "private.declare@1": "writes the private paths only when the call is performing",
       "fork.keep@2": "definedOperation",
+      "claim.drop@1": "definedOperation",
       "config.set@1": "validates the value, and writes the trust branch only when the call is performing",
       "config.unset@1": "removes the key only when the call is performing",
       "ruling.make@3": "definedOperation",

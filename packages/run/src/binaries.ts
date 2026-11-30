@@ -1,8 +1,9 @@
-import { access, copyFile, constants as fsConstants, mkdir, readFile, symlink } from "node:fs/promises";
+import { access, copyFile, constants as fsConstants, mkdir, symlink } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { ContributionEntry, RequirementContributionInput } from "@musai/records";
-import { hexOfRecordId, KernelError, rawId, TrustFileError } from "@musai/records";
+import { KernelError, TrustFileError } from "@musai/records";
 import { execa } from "execa";
+import { programDigest } from "./program-digest.js";
 
 /** A declared binary resolved on this process's `PATH`. The directory locates what the child's
  * `PATH` links to and never enters a record. */
@@ -49,15 +50,15 @@ async function firstDirectoryOnPath(name: string): Promise<string> {
   throw new BinaryNotFoundError(name);
 }
 
-/** Resolves each name to its first executable on `PATH` and digests it. The directory is
- * returned for the child's `PATH` and never named in a record or a refusal. */
+/** Resolves each name to its first executable on `PATH` and digests it with what it runs. The
+ * directory is returned for the child's `PATH` and never named in a record or a refusal. */
 export async function resolveBinaries(names: readonly string[]): Promise<ResolvedBinary[]> {
   const resolved: ResolvedBinary[] = [];
   for (const name of names) {
     const directory = await firstDirectoryOnPath(name);
-    let bytes: Buffer;
+    let digest: string;
     try {
-      bytes = await readFile(join(directory, name));
+      digest = await programDigest(join(directory, name));
     } catch (error) {
       throw new KernelError({
         reason: "tool-unavailable",
@@ -65,7 +66,6 @@ export async function resolveBinaries(names: readonly string[]): Promise<Resolve
         about: [name],
       });
     }
-    const digest = hexOfRecordId(rawId(bytes));
     resolved.push({ name, digest, directory });
   }
   return resolved;

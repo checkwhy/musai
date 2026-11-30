@@ -1,7 +1,8 @@
 name: musai
 description: >-
   Re-check a committed musai workspace's claims on this commit and post one Check Run, or, given
-  docs, check every code example of a docs tree and annotate each that does not run as its page shows.
+  docs, check every code example of a docs tree and annotate each that does not run as its page shows;
+  given a commit to diff against, comment on the pull request what the change made false.
 inputs:
   package:
     description: The package carrying musai, an npm spec or a tarball's path.
@@ -36,6 +37,22 @@ inputs:
   known:
     description: A file naming, one a line, the sentences of examples known to fail, which annotate nothing.
     default: ""
+  against:
+    description: >-
+      The commit a pull request's truth is diffed against, its base's tip; set, the action checks
+      both sides and keeps one comment on the pull request saying what the change made false.
+    default: ""
+  pull-request:
+    description: The pull request the truth diff comments on.
+    default: ${{ github.event.pull_request.number }}
+  setup:
+    description: A shell command run in the tree after each side is checked out, such as its build.
+    default: ""
+  musai-cli:
+    description: >-
+      A path in the tree to the musai CLI that checks it, for a repository that builds musai itself;
+      each side is then checked by its own build.
+    default: ""
 runs:
   using: composite
   steps:
@@ -43,7 +60,8 @@ runs:
       with:
         node-version: 24
 
-    - shell: bash
+    - if: inputs.musai-cli == ''
+      shell: bash
       run: npm install --global --no-audit --no-fund "$PACKAGE"
       env:
         PACKAGE: ${{ inputs.package }}
@@ -56,8 +74,19 @@ runs:
         key: musai-docs-${{ github.sha }}
         restore-keys: musai-docs-
 
+    # The runs a committed workspace's checks wrote on the last diff, so an unmoved base runs nothing.
+    - if: inputs.against != '' && inputs.docs == ''
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ${{ inputs.workspace }}/.musai/local
+          ${{ inputs.workspace }}/.musai/objects
+          ${{ inputs.workspace }}/.musai/refs/musai
+        key: musai-truth-${{ github.sha }}
+        restore-keys: musai-truth-
+
     # Exits 7 when an example breaks, after annotating each one.
-    - if: inputs.docs != ''
+    - if: inputs.docs != '' && inputs.against == ''
       shell: bash
       run: node "$GITHUB_ACTION_PATH/docs-check.mjs"
       env:
@@ -72,9 +101,29 @@ runs:
         KNOWN: ${{ inputs.known }}
 
     # Exits 7 when a claim does not hold, after the Check Run says which.
-    - if: inputs.docs == ''
+    - if: inputs.docs == '' && inputs.against == ''
       shell: bash
       run: node "$GITHUB_ACTION_PATH/check-run.mjs"
       env:
         WORKSPACE: ${{ inputs.workspace }}
         GITHUB_TOKEN: ${{ inputs.token }}
+
+    # Exits 7 when the change makes a claim worse or adds one that does not hold, after commenting.
+    - if: inputs.against != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/truth-diff.mjs"
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        AGAINST: ${{ inputs.against }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        SETUP: ${{ inputs.setup }}
+        MUSAI_CLI: ${{ inputs.musai-cli }}
+        DOCS: ${{ inputs.docs }}
+        LANGS: ${{ inputs.langs }}
+        RUNNER: ${{ inputs.runner }}
+        TARGETS: ${{ inputs.targets }}
+        INPUTS: ${{ inputs.inputs }}
+        TOOLS: ${{ inputs.tools }}
+        READS: ${{ inputs.reads }}
+        KNOWN: ${{ inputs.known }}

@@ -42,7 +42,7 @@ async function trackedWorld(): Promise<{
 }
 
 async function cite(world: Awaited<ReturnType<typeof trackedWorld>>, sentence: string, line: number): Promise<void> {
-  expect((await world.musai(["cite", sentence, "--from", `notes.txt#L${line}-L${line}`])).exitCode).toBe(0);
+  expect((await world.musai(["check", sentence, "--from", `notes.txt#L${line}-L${line}`])).exitCode).toBe(0);
 }
 
 async function commitAll(world: Awaited<ReturnType<typeof trackedWorld>>, message: string): Promise<void> {

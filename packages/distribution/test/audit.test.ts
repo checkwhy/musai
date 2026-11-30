@@ -8,6 +8,8 @@ import { MUSAI_CORE } from "../src/core.js";
 import { draftAudit } from "../src/ops/audit.js";
 import { checkRun } from "../src/ops/check.js";
 import { claimCite } from "../src/ops/cite.js";
+import { claimStatus } from "../src/ops/claim.js";
+import { claimDrop } from "../src/ops/drop.js";
 import { workspaceInit } from "../src/ops/workspace.js";
 
 const now = fixedClock("2026-11-20T00:00:00.000Z");
@@ -67,6 +69,24 @@ describe("a draft audited before it leaves", () => {
     ]);
     expect(audit.counts).toMatchObject({ holds: 2, "no claim": 1 });
     expect(audit.label).toBe("holds");
+  });
+
+  test("holding every sentence to a claim leaves a draft open while one has none", async () => {
+    const { context } = await claimedFolder();
+
+    const backed = await runHandler(draftAudit, { text: `Now ${CHECKED}.\n`, every: true }, context);
+    const unbacked = await runHandler(
+      draftAudit,
+      { text: `Merged, tests green. Now ${CHECKED}.\n`, every: true },
+      context,
+    );
+
+    expect(backed.label).toBe("holds");
+    expect(unbacked).toMatchObject({ label: "open", every: true, counts: { holds: 1, "no claim": 1 } });
+    expect(unbacked.sentences[0]).toMatchObject({
+      state: "no claim",
+      next: [{ operation: "check.run" }, { operation: "claim.cite" }],
+    });
   });
 
   test("finds a short claim only where a sentence of the draft is that claim's sentence", async () => {
@@ -186,5 +206,28 @@ describe("a draft audited before it leaves", () => {
     const { context } = await claimedFolder();
     await expect(runHandler(draftAudit, {}, context)).rejects.toThrow(/one of --file or --text/);
     await expect(runHandler(draftAudit, { file: "PR.md", text: "x" }, context)).rejects.toThrow(/one of/);
+  });
+});
+
+describe("a claim dropped", () => {
+  test("leaves no verb answering for it, and checking its sentence again makes it afresh", async () => {
+    const { context, checked, cited } = await claimedFolder();
+
+    const dropped = await runHandler(claimDrop, { claim: CHECKED }, context);
+
+    expect(dropped).toMatchObject({ statement: CHECKED, dropped: [checked] });
+    const here = await runHandler(claimStatus, {}, context);
+    expect(here.members!.map(({ short }) => short)).toEqual([cited]);
+    await expect(runHandler(claimStatus, { claim: checked }, context)).rejects.toThrow(/was dropped by sha256:/);
+    const audit = await runHandler(draftAudit, { text: `Now ${CHECKED}.\n` }, context);
+    expect(audit.sentences).toMatchObject([{ state: "no claim" }]);
+
+    const again = await runHandler(
+      checkRun,
+      { statement: CHECKED, command: ["node", "-e", "process.exit(0)"], reads: ["tracked.txt"] },
+      context,
+    );
+    expect(again).toMatchObject({ label: "holds", short: checked });
+    await expect(runHandler(claimDrop, { claim: "no such sentence" }, context)).rejects.toThrow(/names no live claim/);
   });
 });

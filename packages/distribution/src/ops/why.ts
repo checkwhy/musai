@@ -1,5 +1,6 @@
 import type { OperationContext, OperationDescriptor, Workspace } from "@musai/api-core";
 import {
+  checkReceiptsOf,
   type DerivationJson,
   type DerivationNode,
   type DerivationSource,
@@ -38,10 +39,12 @@ import {
   versionString,
 } from "@musai/records";
 import { commandLine, namesTree } from "@musai/run";
+import { gitDiffTreeRaw } from "@musai/store";
 import { allow, shownPrincipal } from "@musai/trust";
 import type { Narrowing } from "../adoptions.js";
-import { labelledClaim, type StatusMove } from "../claim.js";
+import { decidingRun, labelledClaim, type StatusMove } from "../claim.js";
 import { elsewhereAt, elsewhereText, namesHere, shortIdOf } from "../claim-ref.js";
+import { DECLARATIVE_RULE } from "../core.js";
 import {
   CONTROL_ANSWER_SCHEMA,
   type ControlAnswer,
@@ -51,6 +54,7 @@ import {
   memberControl,
 } from "../family.js";
 import { blindImageLines, newerTagLines } from "../image-notes.js";
+import { treesContext } from "../script/tree.js";
 import { markOf } from "../text.js";
 import { familyNotes, STATUS_MOVES_SCHEMA } from "./claim.js";
 
@@ -105,6 +109,20 @@ const UNCOUNTED_TEXT: Readonly<Record<Uncounted, string>> = {
   "contested-by-unvouched": "decided nothing: a ruling nothing within the matrix vouches for contests it",
 };
 
+/** A file under a claim that differs between two of its receipts' trees. */
+export interface WhyChangedFile {
+  readonly path: string;
+  readonly change: "added" | "changed" | "removed";
+}
+
+/** The receipt that last answered otherwise than the one answering now, and what moved between. */
+export interface WhyChanged {
+  readonly since: string;
+  readonly exitCode: number;
+  /** `null` where either tree is not held on this machine to compare. */
+  readonly files: readonly WhyChangedFile[] | null;
+}
+
 export interface ClaimWhyOutput {
   /** What the claim does not see: an image its command runs that it reads no input for, or a
    * newer tag the container engine holds than any it covers. */
@@ -128,6 +146,9 @@ export interface ClaimWhyOutput {
   /** Per subject, what moved, lapsed or was not read again, as `status` answers it. */
   readonly moves?: readonly StatusMove[];
   readonly runs: readonly WhyRun[];
+  readonly changed?: WhyChanged;
+  /** The command that answers the claim, as a person types it to see the answer for themselves. */
+  readonly rerun?: string;
   /** Present on an open claim that live rulings bear on. */
   readonly rulings?: readonly WhyRuling[];
   /** The whole derivation, asked for with `full`; absent on an open claim: nothing decided it. */
@@ -243,6 +264,23 @@ function tailLines(run: WhyRun): string[] {
       ];
 }
 
+const CHANGE_WORDS: Readonly<Record<WhyChangedFile["change"], string>> = {
+  added: "added",
+  changed: "changed",
+  removed: "removed",
+};
+
+function changedLine({ since, exitCode, files }: WhyChanged): string {
+  const before = `last answered otherwise by run ${shortIdOf(since)} (exit ${exitCode})`;
+  if (files === null) {
+    return `${before}; its files are not held on this machine to compare`;
+  }
+  if (files.length === 0) {
+    return `${before}, on the same files: nothing it reads moved, so the command itself answers differently`;
+  }
+  return `${before}; since then ${files.map(({ path, change }) => `${path} ${CHANGE_WORDS[change]}`).join(", ")}`;
+}
+
 function renderFamilyWhyText(output: ClaimWhyOutput): string {
   const members = output.members ?? [];
   const over = output.elsewhere === undefined ? "" : `, ${elsewhereText(output.elsewhere)}`;
@@ -271,6 +309,10 @@ function renderClaimWhyText(output: ClaimWhyOutput): string {
     ...(output.narrowing === undefined ? [] : [narrowingLine(output.narrowing)]),
     ...(output.notes ?? []).map((note) => `  ${note}`),
   ];
+  const after = [
+    ...(output.changed === undefined ? [] : [`  ${changedLine(output.changed)}`]),
+    ...(output.rerun === undefined ? [] : [`  rerun: ${output.rerun}`]),
+  ];
   const rulings = (output.rulings ?? []).map((ruling) => {
     const uncounted = ruling.uncounted === undefined ? "" : ` · ${UNCOUNTED_TEXT[ruling.uncounted]}`;
     return `  ruling ${shortIdOf(ruling.id)} · ${formatRulingVerdict(ruling.verdict, ruling.authority, ruling.names)}${uncounted}`;
@@ -281,13 +323,13 @@ function renderClaimWhyText(output: ClaimWhyOutput): string {
       const run = hop.label === "run" ? runs.get(hop.id) : undefined;
       return run === undefined ? [] : [runFacts(run), ...policyLines(run), ...tailLines(run)];
     });
-    return [...header, ...detail, tree].join("\n");
+    return [...header, ...detail, tree, ...after].join("\n");
   }
   const runs = output.runs.flatMap((run) => [
     `  run ${shortIdOf(run.id)} · ${runFacts(run)}${run.agrees ? "   (agrees)" : ""}`,
     ...[...policyLines(run), ...tailLines(run)].map((line) => `    ${line}`),
   ]);
-  return [...header, ...detail, ...rulings, ...runs].join("\n");
+  return [...header, ...detail, ...rulings, ...runs, ...after].join("\n");
 }
 
 /** A narrowing as `why` names it, with the working trees the claim's runs stand on and its
@@ -409,6 +451,30 @@ const WHY_RESULT_PROPERTIES = {
   hint: { type: "string" },
   moves: STATUS_MOVES_SCHEMA,
   runs: { type: "array", items: WHY_RUN_SCHEMA },
+  changed: {
+    type: "object",
+    additionalProperties: false,
+    required: ["since", "exitCode", "files"],
+    properties: {
+      since: { type: "string" },
+      exitCode: { type: "integer" },
+      files: {
+        oneOf: [
+          { type: "null" },
+          {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["path", "change"],
+              properties: { path: { type: "string" }, change: { enum: ["added", "changed", "removed"] } },
+            },
+          },
+        ],
+      },
+    },
+  },
+  rerun: { type: "string" },
   rulings: { type: "array", minItems: 1, items: WHY_RULING_SCHEMA },
   derivation: { $ref: "#/$defs/hop" },
   notes: { type: "array", items: { type: "string" } },
@@ -469,7 +535,8 @@ export const claimWhy: OperationDescriptor<ClaimWhyInput, ClaimWhyOutput> = {
     verb: "why",
     positional: ["claim"],
     flags: ["full"],
-    describe: "say why a claim holds, fails or is open: the runs it rests on, and with --full the whole derivation",
+    describe:
+      "say why a claim holds, fails or is open: what it rests on, what changed and how to rerun it; --script writes it as proof for a stranger",
   },
   renderText: renderClaimWhyText,
   exitCode: () => 0,
@@ -500,6 +567,61 @@ export const claimWhy: OperationDescriptor<ClaimWhyInput, ClaimWhyOutput> = {
   },
 };
 
+function treeOf(run: PerformedRunRecord): string | undefined {
+  const position = run.recipe.substrates.findIndex(namesTree);
+  return position === -1 ? undefined : run.observation.resolved[position]?.digest?.gitTree;
+}
+
+const CHANGE_OF_STATUS: Readonly<Record<string, WhyChangedFile["change"]>> = { A: "added", D: "removed" };
+
+/** Between the latest earlier receipt whose exit differs from the answering run's and that run,
+ * the files their trees hold apart; absent where every earlier receipt answered alike. */
+async function changedSince(
+  opened: Workspace,
+  claimId: RecordId,
+  claim: ClaimRecord,
+  answering: PerformedRunRecord,
+): Promise<WhyChanged | undefined> {
+  const started = answering.observation.startedAt;
+  if (started === undefined) {
+    return undefined;
+  }
+  const other = checkReceiptsOf(opened.index, DECLARATIVE_RULE, claimId, claim)
+    .filter(
+      ({ record, startedAt }) =>
+        record.runKind === "run" &&
+        startedAt !== null &&
+        startedAt < started &&
+        record.observation.exitCode !== answering.observation.exitCode,
+    )
+    .sort((a, b) => (a.startedAt! < b.startedAt! ? 1 : -1))[0];
+  if (other === undefined) {
+    return undefined;
+  }
+  const before = performedRun(other.recordId, other.record);
+  const [from, to] = [treeOf(before), treeOf(answering)];
+  let files: WhyChangedFile[] | null = null;
+  if (from !== undefined && to !== undefined) {
+    try {
+      const changes = from === to ? [] : await gitDiffTreeRaw(await treesContext(opened), from, to);
+      files = changes.map(({ status, path }) => ({ path, change: CHANGE_OF_STATUS[status] ?? "changed" }));
+    } catch {
+      files = null;
+    }
+  }
+  return { since: other.recordId, exitCode: before.observation.exitCode, files };
+}
+
+/** What a person types to see the answer themselves: a run's command from where it ran. */
+function rerunOf(run: PerformedRunRecord): string | undefined {
+  if (run.runKind !== "run") {
+    return undefined;
+  }
+  const directory = run.recipe.workingDirectory;
+  const line = commandLine(run.recipe.command);
+  return directory === "." ? line : `cd ${commandLine([directory])} && ${line}`;
+}
+
 async function claimWhyOf(
   input: ClaimWhyInput,
   context: OperationContext,
@@ -525,6 +647,14 @@ async function claimWhyOf(
   const control = memberControl(labelled);
   const elsewhere = elsewhereAt(opened.index, indexed.slot, await namesHere(opened));
 
+  const answering =
+    status.label === "open" ? (status.reason === "undecided" ? unsettledBy : undefined) : decidingRun(labelled);
+  const answeringRecord = answering?.record;
+  const changed =
+    answeringRecord === undefined
+      ? undefined
+      : await changedSince(opened, indexed.id, indexed.record as ClaimRecord, answeringRecord);
+  const rerun = answeringRecord === undefined ? undefined : rerunOf(answeringRecord);
   const agreeingRuns = new Set(status.comparison.corroborated.flatMap((id) => runIdByArgumentId.get(id) ?? []));
   const answer = async (derivation: DerivationJson | null): Promise<ClaimWhyOutput> => {
     // A run that could not decide argues nothing, so it is listed beside the arguments.
@@ -564,6 +694,8 @@ async function claimWhyOf(
       runs: await Promise.all(
         runIds.map((id) => whyRun(opened, runs, id as RecordId, agreeingRuns.has(id as RecordId))),
       ),
+      ...(changed === undefined ? {} : { changed }),
+      ...(rerun === undefined ? {} : { rerun }),
       ...(input.full === true && derivation !== null ? { derivation } : {}),
       ...(narrowing === undefined ? {} : { narrowing: whyNarrowing(narrowing, runs) }),
       ...(control === undefined ? {} : { control }),

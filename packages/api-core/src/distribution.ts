@@ -19,14 +19,19 @@ export interface Distribution {
   readonly citeDrafts?: DraftCitation;
   /** The operations, by `id@version`, a surface offers outside `lab`; absent, every one. */
   readonly publicOperations?: ReadonlySet<string>;
+  /** The public operations a newcomer meets first, listed apart in help. */
+  readonly everyday?: ReadonlySet<string>;
   /** A command the binary answers before the verbs load, listed beside them in the help. */
   readonly served?: { readonly command: string; readonly describe: string };
   /** Leads the command's help: when a person or a model would reach for it. */
   readonly reachFor?: string;
-  /** Printed after the verbs a bare invocation lists, naming where a stranger starts. */
+  /** Printed after the verbs the help lists, naming where a stranger starts. */
   readonly startHere?: string;
-  /** The operations, by `id@version`, that make the operator's workspace where none stands yet. */
-  readonly startsWorkspace?: ReadonlySet<string>;
+  /** The verb the command runs when it is typed alone, as a stranger's first try. */
+  readonly bare?: string;
+  /** The operations, by `id@version`, that make the operator's workspace where none stands yet,
+   * each for the inputs its test passes. */
+  readonly startsWorkspace?: ReadonlyMap<string, (input: Readonly<Record<string, unknown>>) => boolean>;
   /** The module whose slots and declarative rule the kernel reads, so the kernel names none;
    * absent, a read that needs one refuses. */
   readonly core?: CoreDeclaration;

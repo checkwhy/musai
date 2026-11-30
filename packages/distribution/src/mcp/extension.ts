@@ -53,6 +53,7 @@ const MUSAI_TOOL_META: Readonly<Record<string, Readonly<Record<string, unknown>>
     [ALWAYS_LOAD]: true,
     [SEARCH_HINT]: "list what was already checked here, claims checklist, mark notes",
   },
+  claim_drop: { [SEARCH_HINT]: "remove, retract or forget a wrong claim, mistyped sentence, stop checking it" },
   claim_cite: { [SEARCH_HINT]: "back a sentence with the lines or page it was read from, cite a source" },
   draft_audit: {
     [SEARCH_HINT]: "audit a PR description, note or cited essay before sending: backed sentences, misquotes",

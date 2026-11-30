@@ -126,7 +126,7 @@
     },
     {
       "id": "script-token",
-      "args": ["script", "${check.short}"],
+      "args": ["why", "${check.short}", "--script", "-"],
       "in": "$WORKSPACE/folder",
       "exit": 2
     },
@@ -144,7 +144,7 @@
     },
     {
       "id": "plain-script",
-      "args": ["script", "${check.short}"],
+      "args": ["why", "${check.short}", "--script", "-"],
       "in": "$WORKSPACE/folder"
     },
     {

@@ -226,6 +226,7 @@ export {
   type CliProjection,
   type CommandCollision,
   DuplicateOperationError,
+  flagSpelling,
   type InstalledOperation,
   type InstalledOperations,
   installedOperations,

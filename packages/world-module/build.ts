@@ -7,7 +7,7 @@ import { namesThatMayBeOne } from "./names.ts";
 import { recordLine } from "./prose.ts";
 import { ids, isFact } from "./rows.ts";
 import { type Brought, type Found, type FoundRow, staveChecks } from "./stave.ts";
-import type { Worlds } from "./worlds.ts";
+import { readingsAsked, type Worlds } from "./worlds.ts";
 
 /** Asked of the author, never counted against the world: two spellings may be two people. */
 const NAMES = "names that may be one";
@@ -18,13 +18,8 @@ const READINGS_GROUP = "readings";
 /** Each statement of the built files some reader read otherwise: how many readings wrote it, how
  * many did not, and whether its predicate's ; readings lets it count. */
 function readingsOf(compilation: Compilation, worlds: Worlds): Found {
-  const asked = new Map<string, string>();
   const mine = worlds.mine(compilation.world, null);
-  for (const row of mine) {
-    if (row.kind === "predicate" && row.name !== null) {
-      asked.set(row.name, row.readings ?? "any");
-    }
-  }
+  const asked = readingsAsked(mine);
   const counted = new Set(worlds.view(compilation.world, null).map((row) => row.record));
   const files = new Set(compilation.files);
   const rows = [

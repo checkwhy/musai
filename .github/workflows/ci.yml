@@ -126,3 +126,39 @@ jobs:
       - uses: ./action
         with:
           package: ${{ steps.pack.outputs.tarball }}
+
+  truth-diff:
+    # What a pull request makes false on the README, the base and the merge each checked by its own build.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The merge commit and its first parent, the base's tip, are all the diff reads.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: sudo apt-get update && sudo apt-get install -y strace
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: ./action
+        with:
+          against: ${{ github.event.pull_request.base.sha }}
+          setup: pnpm install --frozen-lockfile && pnpm build
+          musai-cli: packages/distribution/dist/bin/cli.js
+          docs: '["README.md"]'
+          langs: '["console"]'
+          runner: '["node", "action/docs-sample/run-console.mjs"]'
+          reads: '["action/docs-sample/run-console.mjs"]'
+          tools: >-
+            ["musai", "node", "git", "ssh-keygen", "sh", "awk", "cat", "env", "grep", "mkdir",
+            "mktemp", "rm", "sleep"]

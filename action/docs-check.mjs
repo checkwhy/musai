@@ -96,14 +96,15 @@ function listed(name) {
   return value === undefined || value.trim() === "" ? [] : /** @type {string[]} */ (JSON.parse(value));
 }
 
-/** Runs the docs tree's examples, each only where the workspace holds no step for it as it stands. */
-async function main() {
-  const cwd = resolve(process.env.WORKSPACE ?? ".");
+/** The docs tree's examples as `musai docs` answers them, each run only where the workspace holds
+ * no step for it as it stands; the action's inputs arrive as environment variables.
+ * @param {string} cwd @param {NodeJS.ProcessEnv} env @returns {Promise<Docs>} */
+export async function docsOf(cwd, env = process.env) {
   const runner = listed("RUNNER");
   if (runner.length === 0) {
     throw new Error("refusing to check the docs: RUNNER, the runner's command as a JSON array, is unset");
   }
-  await run("musai", ["init", "."], { cwd }).catch(() => undefined);
+  await run("musai", ["init", "."], { cwd, env }).catch(() => undefined);
   const flags = [
     ...listed("DOCS").flatMap((path) => ["--in", path]),
     ...listed("LANGS").flatMap((lang) => ["--lang", lang]),
@@ -112,14 +113,17 @@ async function main() {
     ...listed("TOOLS").flatMap((tool) => ["--tool", tool]),
     ...listed("READS").flatMap((read) => ["--reads", read]),
   ];
-  const docs = /** @type {Docs} */ (
-    JSON.parse(
-      await run("musai", ["docs", ...flags, "--json", "--", ...runner], { cwd, maxBuffer: 256 * 1024 * 1024 }).then(
-        ({ stdout }) => stdout,
-        (failed) => failed.stdout,
-      ),
-    )
+  return JSON.parse(
+    await run("musai", ["docs", ...flags, "--json", "--", ...runner], { cwd, env, maxBuffer: 256 * 1024 * 1024 }).then(
+      ({ stdout }) => stdout,
+      (failed) => failed.stdout,
+    ),
   );
+}
+
+async function main() {
+  const cwd = resolve(process.env.WORKSPACE ?? ".");
+  const docs = await docsOf(cwd);
   const knownFile = process.env.KNOWN;
   const known = knownOf(knownFile ? await readFile(resolve(cwd, knownFile), "utf8").catch(() => "") : "");
   const breaks = breaksOf(docs, known);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Distribution, NamedManifest } from "@musai/api-core";
+import { type Distribution, flagSpelling, type NamedManifest } from "@musai/api-core";
 import { openIndexProvider } from "@musai/fold";
 import { KERNEL_POINT_TABLE } from "@musai/modules";
 import { GIT_STORE, packageRootFrom } from "@musai/store";
@@ -159,7 +159,13 @@ export async function architectureMap(
   );
   const verbs = [...distribution.registry.entries()].map(([key, descriptor]) => ({
     key,
-    spelled: [descriptor.cli.group, descriptor.cli.verb].filter((each) => each !== undefined).join(" "),
+    spelled: [
+      descriptor.cli.group,
+      descriptor.cli.verb,
+      descriptor.cli.selectedBy?.map((flag) => `--${flagSpelling(descriptor.cli, flag)}`).join("|"),
+    ]
+      .filter((each) => each !== undefined)
+      .join(" "),
   }));
   const isPublic = (key: string) => distribution.publicOperations?.has(key) ?? true;
   return {

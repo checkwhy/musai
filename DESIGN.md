@@ -15,7 +15,7 @@ Four properties hold everywhere.
    Nothing else counts, and the three never pass for each other.
 2. **Anything that stopped being true is found before it is repeated.** Staleness is computed from
    what each run read, not from a clock or from memory.
-3. **A stranger re-derives the verdict.** `musai script` writes a check as one POSIX `sh` file
+3. **A stranger re-derives the verdict.** `musai why <claim> --script` writes a check as one POSIX `sh` file
    holding what its run read, which a stranger runs with no musai; an id is `sha256sum` of a
    record's bytes and a signature checks with `ssh-keygen -Y verify`.
 4. **A model writes, the build checks, the record says who wrote it.** The ledger is built to be
@@ -148,10 +148,10 @@ landed passage blind for the lines feeding a running sum, and `--third` a third 
 two differ. A reading is testimony, never a fact: each further reading is kept in its own file
 beside the first (`tale-007.<model>.canon`) and landed as a partial reading (`restate`, `of` the
 other readings' files): what it alone writes lands as its own, a line another reading wrote alike it
-asserts, and one another wrote and it did not it disputes, an attestation that this writer read the
+asserts (alike once its note is set aside, since a note is each reader's own label, and one for one), and one another wrote and it did not it disputes, an attestation that this writer read the
 source and did not write it so. Nothing any reader wrote is taken out, and facts stand per file, so
 two readings may state one amount slot two ways. Which statements count is a rule over that record,
-set per predicate: `; readings any` (the default) counts what any reading wrote, `majority` what
+set per predicate, by its last declaration that names one: `; readings any` (the default) counts what any reading wrote, `majority` what
 more readings wrote than read the passage and wrote otherwise, `all` what no reading disputes, and a
 person's acceptance settles any. The world's view applies it, so every reader counts the same
 statements, and `build` lists each disputed statement with its counts and whether it counts. Two
@@ -364,7 +364,9 @@ the machine that stood there, so a claim asked from the wrong folder is refused 
   are I-JSON: a duplicate member or a lone surrogate is refused by the kernel and a verifier alike.
 - **Only the kernel mints an id.** No module, surface or helper canonicalises to mint one; a
   verifier recomputes ids to check them.
-- **Immutable.** A correction, a retraction, a set-aside is a successor. Every kind carries a
+- **Immutable.** A correction, a retraction, a set-aside is a successor. A claim made in error is
+  dropped by a successor of the `dropped` type, which leaves its slot with no live claim, so no
+  verb answers for it while its runs stay in the ledger; checking the sentence again makes it afresh. Every kind carries a
   `schemaVersion`, and an older record is normalised as it is read and keeps the id its bytes
   digest to.
 - **One branch per scope**, records as content-addressed files, so two trees union without
@@ -396,8 +398,9 @@ trusted only as far as that performer is.
   claim narrowed to what it read and proved again in a scratch copy holding only that, so the
   folder and a receiver run on the same files by construction.
 - **Pinned or aged.** A receipt is pinned, with no age, when every substrate is a named commit or a
-  measured tree and every tool resolves to the digest it recorded; reuse picks the latest receipt
-  that still satisfies, so returning a tree to an earlier state reuses that state's receipt.
+  measured tree and every tool resolves to the digest it recorded, a script or a module digested
+  with every file it names so a rebuilt program never keeps an old verdict; reuse picks the latest
+  receipt that still satisfies, so returning a tree to an earlier state reuses that state's receipt.
   Anything else carries a resolution age. Nothing signs a run, so reuse takes only a receipt this
   machine minted, listed in `.musai/local/minted-runs`; a fetched one is testimony, and `status`
   runs its command again here.
@@ -497,10 +500,33 @@ anything said of Stave here.
 All surfaces are projections of one operation registry, each operation declared with an input and
 output schema, an effect class and the authority it needs. None holds logic of its own.
 
-- **CLI.** Public verbs: `init`, `map`, `check`, `cite`, `status`, `why`, `render`, `audit`,
-  `docs`, `timeline`, `impact`, `script`, `private`, `doctor` and
-  `mcp`. A stranger meets
-  claim, receipt, holds, fails, stale and why before any other word; the rest sit under `lab`.
+- **CLI.** Four everyday verbs, listed first: `check` makes a claim (`--from` cites lines in
+  place of a command), `status` answers for one claim or every one here (`--file` reads a draft's
+  sentences, `--if-changed` names what an edit would leave stale), `why` walks a claim to what it
+  rests on, names what moved since a receipt last answered otherwise and the command to rerun it
+  (`--script` writes it as a stranger's proof), and `scribe` turns a text into canon. Below them:
+  `docs`, `drop`, `render`, `timeline`, `private`, `init`, `doctor`, `map` and `mcp`; the rest sit under
+  `lab`. A
+  folded verb is still its own operation and its own MCP tool: one command answers for several,
+  chosen by the flag given, and refuses another's flag. A stranger meets claim, receipt, holds,
+  fails, stale and why before any other word.
+  `status` with no claim answers for every check claim here, re-running only what moved, and holds
+  only where each does: one screen and one exit code over code, docs and canon alike, the gate a
+  hook or the CI action runs. `musai` typed alone is `status`, and the first call makes the
+  workspace, so a stranger's first command needs no word of musai's.
+- **The first look.** `status` with no claim also checks, unasked, every example in the
+  repository's README and `docs/` tree that states its result: a JavaScript `//=>` and a Python
+  `>>>` session, the two forms a library's readers already trust. They run on the docs check's
+  steps with the runner musai ships, keyed by the working tree and what is installed, so a second
+  look runs nothing until a file moves. An example whose result is not what the code gives is a
+  claim with a receipt, its line and what it gave on the screen; one the pages no longer hold
+  leaves it. Unasked, musai runs only code the repository's own pages tell a reader to run, under a
+  seat belt rather than a sandbox: writes, child processes, workers, the network and the files
+  around the example are refused (Node's permission model; Python's audit hooks), and a result the
+  refusal or the machine, the clock or the arguments decide reads "could not run here", never
+  fails. Shell blocks and examples with no stated result are not run: a command line names no
+  answer to hold it to, and running one is the reader's choice, through `docs` with a runner they
+  name.
 - **MCP server.** The same verbs as typed tools; it lists the public ones, and each contribution a
   module marks public (a world's `overview`, `build`, `ask`, `solve`, `why`, `holes`, and the
   `brief` and `stage` a scene is written from), unless started with `--lab`, which lists every one. A model's question goes in as a Stave expression it
@@ -510,12 +536,15 @@ output schema, an effect class and the authority it needs. None holds logic of i
 - **Claude Code plugin.** A thin shell: the MCP registration, one skill, and hooks on
   `SessionStart`, `PostToolUse` and `Stop` alone. The arrival
   note tells a new session, running nothing, which of the folder's claims no longer hold; the edit
-  note names the claims a write moved; `impact` names them before a change; the stop check
+  note names the claims a write moved; `status --if-changed` names them before a change; the stop check
   refuses a turn that says tests pass with no receipt since the person last wrote.
-- **GitHub Action.** Re-runs a committed workspace's checks and posts one Check Run.
-- **The text check.** `audit --file <draft>` reads a pull request body, an issue or a memory file
+- **GitHub Action.** Re-runs a committed workspace's checks and posts one Check Run; on a pull
+  request it checks the base's tip and the merge in turn and keeps one comment naming what the
+  change made false, never blaming it for what the base already broke.
+- **The text check.** `status --file <draft>` reads a pull request body, an issue or a memory file
   sentence by sentence and reports each as holds, stale, fails, open, unchecked or no claim,
-  running nothing; `--bind` footnotes each backed sentence. A draft citing its own sources is read
+  running nothing; `--bind` footnotes each backed sentence, and `--every` holds each sentence to a
+  claim, so an agent's report with one it never backed reads open and exits 7. A draft citing its own sources is read
   against them: a quotation not in its source fails. This is the one part of verification that
   earned its keep on every use, and it is core.
 - **The reader.** A fresh reader is a harness's to run, over what `status`, `why` and the MCP

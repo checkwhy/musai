@@ -46,6 +46,8 @@ export interface DraftAuditInput {
   readonly pairs?: readonly ProposedPair[];
   /** Footnote each sentence a holding claim backs, binding it to its sentence as written. */
   readonly bind?: boolean;
+  /** Hold every sentence to a claim, so one with none leaves the draft open. */
+  readonly every?: boolean;
 }
 
 export type AuditState = "holds" | "stale" | "fails" | "open" | "unchecked" | "no claim";
@@ -89,6 +91,8 @@ export interface DraftAuditOutput {
   readonly sources: readonly CitedSource[];
   readonly counts: Readonly<Record<AuditState, number>>;
   readonly unplaced: readonly UnplacedPair[];
+  /** Set where every sentence was held to a claim. */
+  readonly every?: true;
   /** The draft with its footnotes and receipts section written, where `bind` asked for them. */
   readonly bound?: string;
 }
@@ -278,7 +282,13 @@ function renderAuditText(output: DraftAuditOutput): string {
   const tally = STATES.filter((state) => output.counts[state] > 0)
     .map((state) => `${output.counts[state]} ${state}`)
     .join(", ");
-  return [...lines, ...unplaced, ...sources, tally === "" ? "no sentences" : tally].join("\n");
+  const unbacked =
+    output.every === true && output.counts["no claim"] > 0
+      ? [
+          `every sentence is held to a claim, so the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it`,
+        ]
+      : [];
+  return [...lines, ...unplaced, ...sources, tally === "" ? "no sentences" : tally, ...unbacked].join("\n");
 }
 
 /** `draft.audit`: each sentence of a draft beside the claim backing it, matched and reported, never
@@ -292,6 +302,11 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     properties: {
       file: { type: "string", minLength: 1, description: "a file holding the draft, such as PR.md or a memory file" },
       text: { type: "string", minLength: 1, description: "the draft itself, where it is in no file" },
+      every: {
+        type: "boolean",
+        description:
+          "hold every sentence to a claim, so one with none leaves the draft open: for an agent's report, where each sentence asserts something",
+      },
       pairs: {
         type: "array",
         items: {
@@ -323,6 +338,7 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     required: ["label", "sentences", "sources", "counts", "unplaced"],
     properties: {
       label: { enum: ["holds", "fails", "open"] },
+      every: { const: true },
       sentences: {
         type: "array",
         items: {
@@ -399,13 +415,14 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
   plans: false,
   reasons: ["invalid-input", "no-such-record"],
   documentation:
-    "For a draft about to leave: a pull request body, an issue, a reply, a memory file. Hand the draft, as a file or as text, and pair each sentence that asserts something with the claim you take to back it, by short id or sentence, or with null where none does. musai places each pair in the draft and reports every sentence: holds, stale, fails, open, unchecked where a footnote's sentence was reworded, or no claim, each backed one naming its claim and whether a run or a read backs it, and each unbacked or no longer holding one with the call that would back or re-check it. It runs nothing and never judges whether a claim backs its sentence: that pairing is yours. A sentence holding a claim's exact sentence, or carrying a footnote to one, is matched without a pair. A draft citing its own sources, by footnotes whose definitions link them or by links in the sentence, is read against them: a sentence holds where every quotation it makes stands verbatim in a source it cites, fails where none does, naming the source that does read it or the nearest wording, and stays open where it paraphrases, since whether a source says what a sentence says is a reading; a footnote defined by other footnotes (Follows from [^a] and [^b]) rests on them, and each source is listed with every sentence that falls without it. With bind, each sentence a holding claim backs is footnoted and bound to its words, so a later audit reads it unchecked once reworded.",
+    "For a draft about to leave: a pull request body, an issue, a reply, a memory file. Hand the draft, as a file or as text, and pair each sentence that asserts something with the claim you take to back it, by short id or sentence, or with null where none does. musai places each pair in the draft and reports every sentence: holds, stale, fails, open, unchecked where a footnote's sentence was reworded, or no claim, each backed one naming its claim and whether a run or a read backs it, and each unbacked or no longer holding one with the call that would back or re-check it. It runs nothing and never judges whether a claim backs its sentence: that pairing is yours. A sentence holding a claim's exact sentence, or carrying a footnote to one, is matched without a pair. A draft citing its own sources, by footnotes whose definitions link them or by links in the sentence, is read against them: a sentence holds where every quotation it makes stands verbatim in a source it cites, fails where none does, naming the source that does read it or the nearest wording, and stays open where it paraphrases, since whether a source says what a sentence says is a reading; a footnote defined by other footnotes (Follows from [^a] and [^b]) rests on them, and each source is listed with every sentence that falls without it. With every, each sentence must have a claim, so an agent's report with one it never backed reads open. With bind, each sentence a holding claim backs is footnoted and bound to its words, so a later audit reads it unchecked once reworded.",
   paths: ["file"],
   cli: {
-    verb: "audit",
+    verb: "status",
     positional: [],
-    flags: ["file", "text", "pairs", "bind"],
-    describe: "report each sentence of a draft as holds, stale or no claim, running nothing: audit --file PR.md",
+    flags: ["file", "text", "pairs", "bind", "every"],
+    selectedBy: ["file", "text"],
+    describe: "report each sentence of a draft as holds, stale or no claim, running nothing: status --file PR.md",
   },
   renderText: renderAuditText,
   exitCode: (output) => exitCodeForLabel(output.label),
@@ -490,7 +507,7 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
         draftSources(draft, cited),
       );
     }
-    const everyUnbacked = input.pairs === undefined;
+    const everyUnbacked = input.pairs === undefined || input.every === true;
     const rows: AuditedSentence[] = [];
     const bindable: { readonly at: number; readonly slot: string }[] = [];
     for (const [at, sentence] of sentences.entries()) {
@@ -538,7 +555,10 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     for (const { state } of rows) {
       counts[state] += 1;
     }
-    const unbackedListed = rows.some(({ state, next }) => state === "no claim" && next !== undefined && !everyUnbacked);
+    const unbackedListed =
+      input.every === true
+        ? counts["no claim"] > 0
+        : rows.some(({ state, next }) => state === "no claim" && next !== undefined && input.pairs !== undefined);
     const label =
       counts.fails > 0
         ? "fails"
@@ -563,7 +583,15 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
         };
       })
       .sort((left, right) => right.falls.length - left.falls.length);
-    return { label, sentences: rows, sources, counts, unplaced, ...(bound === undefined ? {} : { bound }) };
+    return {
+      label,
+      sentences: rows,
+      sources,
+      counts,
+      unplaced,
+      ...(input.every === true ? { every: true as const } : {}),
+      ...(bound === undefined ? {} : { bound }),
+    };
   },
 };
 

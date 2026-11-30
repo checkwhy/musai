@@ -51,6 +51,9 @@ import {
 } from "../script/render.js";
 import { screenedTree, treesContext } from "../script/tree.js";
 
+/** Names standard output where a path would stand, so the output carries the script. */
+const STANDARD_OUTPUT = "-";
+
 export interface ClaimScriptInput {
   /** A claim's sentence or short id, or a family's sentence for every target it was checked on. */
   readonly claim: string;
@@ -404,7 +407,7 @@ export const claimScript: OperationDescriptor<ClaimScriptInput, ClaimScriptOutpu
         type: "string",
         description: "a claim's sentence or short id, or the sentence a check over targets was made with",
       },
-      out: { type: "string", description: "the path to write the script to; absent, the result carries it" },
+      out: { type: "string", description: "the path to write the script to; absent or -, the result carries it" },
       unnamed: {
         type: "boolean",
         description: "leave out the header line naming musai, for a text that may not say how it was made",
@@ -454,10 +457,13 @@ export const claimScript: OperationDescriptor<ClaimScriptInput, ClaimScriptOutpu
     "For when the user wants to hand a bug, a check or a proof to a maintainer or anyone without musai: writes the claim's check as one plain POSIX sh script with pinned versions, holding the files the check read as it read them, each image pinned to the digest it read, its timeout, its control and every target of a check made over targets. The receiver runs sh check.sh, or names targets, and it exits 0 where the sentence holds, 1 where it does not, 2 where it could not decide. Nothing is released or signed: it carries no record, no run's output and no file the claim did not read, and refuses a private or secret-looking file. Give unnamed to leave out the header line naming musai. Give out to write it, which a model's call writes only under the directory it stands in or the workspace; absent, the result carries the script. Refuses a claim that reads open: check it again first.",
   paths: ["out"],
   cli: {
-    verb: "script",
+    verb: "why",
     positional: ["claim"],
     flags: ["out", "unnamed"],
-    describe: "write a claim's check as a plain sh script with pinned versions, which runs with no musai",
+    selectedBy: ["out"],
+    spelled: { out: "script" },
+    describe:
+      "write a claim's check as a plain sh script with pinned versions, which runs with no musai: why <claim> --script proof.sh",
   },
   renderText: renderScriptText,
   exitCode: () => 0,
@@ -465,7 +471,8 @@ export const claimScript: OperationDescriptor<ClaimScriptInput, ClaimScriptOutpu
     using opened = await openWorkspace(context);
     const members = await membersNamed(opened, context, input.claim);
     const plan = await planned(opened, members, input.claim, input.unnamed === true ? null : "musai");
-    const path = input.out === undefined ? undefined : resolve(context.checkout ?? "", input.out);
+    const path =
+      input.out === undefined || input.out === STANDARD_OUTPUT ? undefined : resolve(context.checkout ?? "", input.out);
     const script = scriptText(plan, path === undefined ? FILE_NAME : basename(path));
     if (path !== undefined) {
       if (context.via === "model") {
@@ -473,7 +480,7 @@ export const claimScript: OperationDescriptor<ClaimScriptInput, ClaimScriptOutpu
           path,
           [context.checkout, context.workspace],
           "a claim_script call",
-          "musai script --out",
+          "musai why <claim> --script",
         );
       }
       await writeFile(join(await realpath(dirname(path)), basename(path)), script, { flag: "wx", mode: 0o755 }).catch(
@@ -481,7 +488,7 @@ export const claimScript: OperationDescriptor<ClaimScriptInput, ClaimScriptOutpu
           throw error.code === "EEXIST"
             ? refused(
                 path,
-                `${path} already exists, and a script is never written over a file: name another with --out`,
+                `${path} already exists, and a script is never written over a file: name another with --script`,
               )
             : error;
         },

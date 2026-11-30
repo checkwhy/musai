@@ -336,18 +336,25 @@ export function settles(row: Row, readings: Readings): boolean {
   return readings === "any" ? writers > 0 : readings === "majority" ? writers > disputers : false;
 }
 
+/** Each predicate's ; readings as its last declaration stating one says: a reading that declares
+ * the predicate again and is silent on it leaves it as it was. */
+export function readingsAsked(rows: readonly Row[]): Map<string, Readings> {
+  const asked = new Map<string, Readings>();
+  for (const row of rows) {
+    if (row.kind === "predicate" && row.name !== null && row.readings !== null) {
+      asked.set(row.name, row.readings as Readings);
+    }
+  }
+  return asked;
+}
+
 /** The rows their readings settle: where readings state one slot two ways, the one more wrote,
  * if its predicate's ; readings lets it count, so every reader of the view counts only that. */
 function settledBy(rows: readonly ViewRow[]): ViewRow[] {
   if (!rows.some((row) => (row.disputes ?? 0) > 0)) {
     return rows as ViewRow[];
   }
-  const asked = new Map<string, Readings>();
-  for (const row of rows) {
-    if (row.kind === "predicate" && row.name !== null) {
-      asked.set(row.name, (row.readings ?? "any") as Readings);
-    }
-  }
+  const asked = readingsAsked(rows);
   const readingsOf = (row: Row): Readings => asked.get(row.predicate as string) ?? "any";
   const slots = new Map<string, ViewRow[]>();
   for (const row of rows.filter(isFact)) {

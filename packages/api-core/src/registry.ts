@@ -27,6 +27,16 @@ export interface CliProjection {
   readonly rest?: string;
   /** The object input `--input <file>` fills with the file's JSON, `-` reading standard input. */
   readonly input?: string;
+  /** The inputs any one of which, given, chooses this operation over the one whose `verb` it
+   * shares, so one command answers for both. */
+  readonly selectedBy?: readonly string[];
+  /** A flag's name on the command line where it is not its input's. */
+  readonly spelled?: Readonly<Record<string, string>>;
+}
+
+/** A flag as a command line spells it: its own spelling where it has one, else its input's. */
+export function flagSpelling(cli: CliProjection, flag: string): string {
+  return (cli.spelled?.[flag] ?? flag).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
 /** One kernel verb, declared once and projected onto every transport. */
