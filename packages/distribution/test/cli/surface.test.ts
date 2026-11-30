@@ -21,7 +21,18 @@ const TRACKED_IS_HELLO = ["node", "-e", "process.exit(require('fs').readFileSync
 
 const EVERYDAY_VERBS = ["check", "status", "why", "scribe"];
 
-const PUBLIC_VERBS = [...EVERYDAY_VERBS, "docs", "doctor", "drop", "init", "map", "private", "render", "timeline"];
+const PUBLIC_VERBS = [
+  ...EVERYDAY_VERBS,
+  "docs",
+  "doctor",
+  "drop",
+  "init",
+  "map",
+  "private",
+  "render",
+  "timeline",
+  "view",
+];
 
 const START_LINE = MUSAI.startHere ?? "";
 
@@ -261,6 +272,7 @@ describe("the surface a stranger meets first", () => {
         "render_markdown",
         "scribe_run",
         "timeline_check",
+        "view",
         "workspace_init",
       ].sort(),
     );

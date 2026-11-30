@@ -63,6 +63,16 @@ describe("an example that states its result is run as the page shows it", () => 
     expect(exit).toBe(0);
   });
 
+  test("leaves out an earlier example's import of a name the example declares itself", async () => {
+    const dir = await tiny();
+
+    const { exit } = await run(dir, "js", "const double = (n) => n + n;\ndouble(5);\n//=> 10\n", [
+      { lang: "js", code: "import double from 'tiny';" },
+    ]);
+
+    expect(exit).toBe(0);
+  });
+
   test("a result that changes with the arguments or the clock is no claim the page makes", async () => {
     const dir = await tiny();
 

@@ -102,6 +102,28 @@ describe("workspace.init@1", () => {
     expect([...(await installedModules(opened)).byName.keys()].sort()).toEqual(["musai.core", "musai.harness-claude"]);
   });
 
+  test("init with hooks for the user adds them to the person's own settings, and a folder there is already answered", async () => {
+    const home = await mkdtemp(join(tmpdir(), "musai-workspace-init-home-"));
+    const folder = await mkdtemp(join(tmpdir(), "musai-workspace-init-folder-"));
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    vi.stubEnv("HOME", home);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const context = { core: MUSAI_CORE, workspace, checkout: folder, scope, now };
+
+    const output = await runHandler(workspaceInit, { workspace, hooks: true, user: true }, context);
+    const again = await runHandler(workspaceInit, { workspace, hooks: true }, context);
+
+    expect(output.hooks).toStrictEqual({
+      file: join(home, ".claude", "settings.json"),
+      added: ["SessionStart", "PostToolUse", "Stop"],
+    });
+    expect(again.hooks?.added).toEqual([]);
+    await expect(runHandler(workspaceInit, { workspace, user: true }, context)).rejects.toThrow(/given with --hooks/);
+  });
+
   test("init without harness installs the core module alone", async () => {
     await runHandler(workspaceInit, { workspace }, { core: MUSAI_CORE, workspace, scope, now });
 

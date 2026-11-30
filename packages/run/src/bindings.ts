@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { DeclaredName } from "@musai/records";
 import { isPlainObject, KernelError, TrustFileError } from "@musai/records";
@@ -104,6 +104,21 @@ export async function readBindings(localDir: string): Promise<BindingsFile> {
     throw new BindingError(`refusing ${BINDINGS_FILE_NAME}: it is not valid JSON`);
   }
   return parseBindingsFile(parsed);
+}
+
+/** Binds a name the file leaves unbound to a credential helper, so the file still never holds a
+ * value; true when it wrote the entry. */
+export async function bindUnbound(localDir: string, name: string, command: readonly string[]): Promise<boolean> {
+  const bindings = await readBindings(localDir);
+  if (bindings[name] !== undefined) {
+    return false;
+  }
+  const path = bindingsFilePath(localDir);
+  await mkdir(localDir, { recursive: true });
+  const written = { ...bindings, [name]: { secret: true, command: [...command] } };
+  await writeFile(path, `${JSON.stringify(written, null, 2)}\n`, { mode: BINDINGS_FILE_MODE });
+  await chmod(path, BINDINGS_FILE_MODE);
+  return true;
 }
 
 const CHECKOUTS_FILE_NAME = "checkouts.json";

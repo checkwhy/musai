@@ -2,7 +2,7 @@
   "mcpServers": {
     "musai": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js", "mcp", "--lab"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/musai.mjs", "mcp", "--lab"]
     }
   }
 }

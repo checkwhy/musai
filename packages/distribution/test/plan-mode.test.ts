@@ -145,6 +145,7 @@ describe("a verb that drives a kernel primitive, in plan mode", () => {
     "scribe.run@1",
     "template.apply@1",
     "template.check@1",
+    "view@1",
     "workspace.init@1",
   ];
   let workspace: string;

@@ -66,7 +66,6 @@ import {
   printable,
   probeSubstrate,
   RUNNER_PERFORMER,
-  readingsOfResolved,
   readMachineTools,
   readsWithoutFiles,
   resolveBinaries,
@@ -90,6 +89,7 @@ import {
   familyHeading,
   memberControl,
 } from "../family.js";
+import { installShippedBuilds } from "../hook/session.js";
 import { missedProgramsDetail, missingProgramOf, programHere } from "../missing-program.js";
 import {
   filledScript,
@@ -104,6 +104,7 @@ import {
 import { type Observation, observeCheck, observerFor, type Watched, type Watcher, watchedFrom } from "../observed.js";
 import { CHECK_RUN_OPERATION, CLAIM_STATUS_OPERATION } from "../operation-ids.js";
 import { refusePrivateReads } from "../private-paths.js";
+import { readingsCited } from "../readings.js";
 import { refuseRetiringAnothers } from "../retiring.js";
 import { markOf } from "../text.js";
 
@@ -184,6 +185,8 @@ type Judge =
       readonly command: readonly string[];
       readonly tool: readonly string[];
       readonly inputs: readonly string[];
+      /** The names a run is handed from the workspace's bindings, never recorded by value. */
+      readonly secrets?: readonly string[];
       readonly reads: readonly string[] | undefined;
       readonly answer: Answer;
       readonly member?: Member;
@@ -602,15 +605,27 @@ function refuseMaskedExit(command: readonly string[], expect: string | undefined
   }
 }
 
+const SECRET_INPUT = "secret:";
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 function judgeOf(input: CheckRunInput): Judge {
-  const { command, rule, parameters, tool = [], input: inputs = [], reads, timeout, failsWith, expect, within } = input;
+  const { command, rule, parameters, tool = [], reads, timeout, failsWith, expect, within } = input;
+  const named = input.input ?? [];
+  const inputs = named.filter((spec) => !spec.startsWith(SECRET_INPUT));
+  const secrets = named.flatMap((spec) => (spec.startsWith(SECRET_INPUT) ? [spec.slice(SECRET_INPUT.length)] : []));
+  for (const name of secrets) {
+    if (!VARIABLE_NAME.test(name)) {
+      throw refused(`refusing to check: ${SECRET_INPUT}${name} names no environment variable`, name);
+    }
+  }
   if (command !== undefined && rule !== undefined) {
     throw refused("refusing to check: name a command after -- or a rule with --rule, not both", rule);
   }
   if (rule !== undefined) {
     if (
       tool.length > 0 ||
-      inputs.length > 0 ||
+      named.length > 0 ||
       (reads ?? []).length > 0 ||
       timeout !== undefined ||
       (failsWith ?? []).length > 0 ||
@@ -660,6 +675,7 @@ function judgeOf(input: CheckRunInput): Judge {
     command,
     tool,
     inputs: [...new Set(inputs)],
+    ...(secrets.length === 0 ? {} : { secrets: [...new Set(secrets)].sort() }),
     reads: reads === undefined ? undefined : readPaths(reads),
     answer: answerOf(timeout, failsWith, expect, within),
   };
@@ -882,19 +898,6 @@ async function movedDuringRun(opened: Workspace, top: string, run: PerformedRunR
   return `the tree moved while the command ran, so the claim reads stale from now on: ${named}${rest}; ignore ${them} in git, or have the command write ${them} outside the tree`;
 }
 
-/** The readings a run's read-set cites, in its order. */
-function readingsCited(run: PerformedRunRecord): { readonly subject: string; readonly value: string }[] {
-  const byId = new Map(
-    readingsOfResolved(run.recipe.substrates, run.observation.resolved).map(({ id, reading }) => [id, reading]),
-  );
-  return run.observation.reads.flatMap(({ key }) => {
-    const reading = byId.get(key as RecordId);
-    return reading === undefined
-      ? []
-      : [{ subject: reading.subject, value: new TextDecoder().decode(canonicalBytes(reading.value)) }];
-  });
-}
-
 /** How many files the tree a run stood on holds, or `undefined` for a run on none. */
 async function filesStoodOn(opened: Workspace, top: string, run: PerformedRunRecord): Promise<number | undefined> {
   const at = run.recipe.substrates.findIndex(namesTree);
@@ -991,7 +994,7 @@ async function unreadFound(
         opened,
         await checkoutGit(opened, top),
         top,
-        checkRecipe(judge.command, judge.tool, judge.inputs, undefined, judge.answer),
+        checkRecipe(judge.command, judge.tool, judge.inputs, undefined, judge.answer, undefined, judge.secrets),
         runTimeoutMs,
       )
     : undefined;
@@ -1065,6 +1068,7 @@ function checkRecipe(
   reads: readonly string[] | undefined,
   answer: Answer,
   reverted?: Reverted,
+  secrets: readonly string[] = [],
 ): RunRecipe {
   const annotations = {
     ...(reads === undefined ? {} : { [READS_ANNOTATION]: readsText(reads) }),
@@ -1075,7 +1079,7 @@ function checkRecipe(
     command: [...command],
     workingDirectory: ".",
     environment: {},
-    declared: [],
+    declared: secrets.map((name) => ({ name, secret: true })),
     substrates: [
       { name: CALLER_TREE_NAME, uri: TREE_SUBSTRATE_URI, ...narrowed },
       ...inputs.map((spec) => probeSubstrate(spec, CALLER_TREE_NAME, MUSAI_CORE.module)),
@@ -1095,18 +1099,19 @@ function checkConditions(
   answer: Answer,
   member: Member | undefined,
   control: Control | undefined,
+  secrets: readonly string[] | undefined,
 ): Record<string, string> {
   const failsWith = answer.failsWith === undefined ? {} : { failsWith: [...answer.failsWith] };
   const parameters = {
     recipes: [
-      { name: "check", kind: "run", recipe: checkRecipe(command, tooling, inputs, reads, answer) },
+      { name: "check", kind: "run", recipe: checkRecipe(command, tooling, inputs, reads, answer, undefined, secrets) },
       ...(control === undefined
         ? []
         : [
             {
               name: "control",
               kind: "run",
-              recipe: checkRecipe(control.command, tooling, control.inputs, reads, answer, control.reverted),
+              recipe: checkRecipe(control.command, tooling, control.inputs, reads, answer, control.reverted, secrets),
             },
           ]),
     ],
@@ -1193,6 +1198,7 @@ async function claimFor(
       judge.answer,
       judge.member,
       judge.control ?? judge.member?.control,
+      judge.secrets,
     );
   }
   const conditions = standingIn(judging, repository);
@@ -1519,7 +1525,7 @@ function subjectOfImage(spec: string): string | undefined {
 function judgeRecipe(judge: CommandJudge, repository: string): RunRecipe {
   const program = judge.command[0]!;
   const tooling = [...new Set(judge.tool)].filter((tool) => tool !== program).sort();
-  const recipe = checkRecipe(judge.command, tooling, judge.inputs, judge.reads, judge.answer);
+  const recipe = checkRecipe(judge.command, tooling, judge.inputs, judge.reads, judge.answer, undefined, judge.secrets);
   const parameters = new TextDecoder().decode(canonicalBytes({ recipes: [{ name: "check", kind: "run", recipe }] }));
   const standing = standingIn({ [DECLARATIVE_RULE]: parameters }, repository)[DECLARATIVE_RULE]!;
   return (JSON.parse(standing) as { recipes: { recipe: RunRecipe }[] }).recipes[0]!.recipe;
@@ -2248,6 +2254,9 @@ async function checkOne(
 ): Promise<CheckRunOutput> {
   const plain = withMember(judgeOf(input), member);
   let opened = await openWorkspace(context);
+  if (context.mode !== "plan" && (await installShippedBuilds(opened, (await context.core?.shipped?.()) ?? [], false))) {
+    opened = await openWorkspace(context);
+  }
   if ("rule" in plain) {
     await assertInstalledRule(opened, plain.rule);
   }

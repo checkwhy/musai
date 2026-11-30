@@ -589,6 +589,10 @@ export function compileWorld(
     for (const row of holding) {
       taken.delete(row?.record ?? "");
     }
+    // Answering a later reading, a reading landed already: what it wrote lands nothing again.
+    if (testifies === "disputes") {
+      continue;
+    }
     const corrects =
       each.verb === "fact" &&
       keys.some((key) => heldKeys.has(each.from.path + "\u0000" + key)) &&

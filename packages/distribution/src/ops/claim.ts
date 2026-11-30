@@ -1,5 +1,5 @@
 import type { OperationContext, OperationDescriptor, Workspace } from "@musai/api-core";
-import { checkReceiptsOf, floorAction, openWorkspace } from "@musai/api-core";
+import { checkReceiptsOf, floorAction, openWorkspace, storageOf } from "@musai/api-core";
 import {
   type ClaimRecord,
   exitCodeForLabel,
@@ -24,6 +24,7 @@ import {
   familyNamed,
   memberControl,
 } from "../family.js";
+import { gatesFromConfig, loosenedGates } from "../gates.js";
 import { blindImageLines, newerTagLines } from "../image-notes.js";
 import { CLAIM_STATUS_OPERATION } from "../operation-ids.js";
 import { markOf } from "../text.js";
@@ -104,6 +105,8 @@ export interface ClaimStatusOutput {
   readonly readFrom?: readonly string[];
   /** Each other session's latest receipt of the check over other bytes than this tree holds. */
   readonly diverged?: readonly DivergedReceipt[];
+  /** Each gate the workspace's configuration loosens, as `name mode`, so no reader misses one. */
+  readonly loosened?: readonly string[];
 }
 
 /** One subject's move as `status` and `why` answer it. */
@@ -365,6 +368,7 @@ export const claimStatus: OperationDescriptor<ClaimStatusInput, ClaimStatusOutpu
     properties: {
       ...STATUS_RESULT_PROPERTIES,
       here: { const: true },
+      loosened: { type: "array", items: { type: "string" } },
       examples: {
         type: "object",
         additionalProperties: false,
@@ -402,38 +406,47 @@ export const claimStatus: OperationDescriptor<ClaimStatusInput, ClaimStatusOutpu
     describe:
       "print a claim's computed status, or every claim's here; --file reads a draft's sentences, --if-changed weighs an edit",
   },
-  renderText: renderClaimStatusText,
-  exitCode: (output) => exitCodeForLabel(output.label),
+  renderText: (output) => {
+    const loosened = output.loosened === undefined ? [] : [`Loosened gates here: ${output.loosened.join(", ")}.`];
+    return [renderClaimStatusText(output), ...loosened].join("\n");
+  },
+  exitCode: (output) => (output.loosened?.includes("status warn") ? 0 : exitCodeForLabel(output.label)),
   async handler(input, context) {
-    if (input.claim === undefined) {
-      return statusHere(input, context);
-    }
-    const family = await familyNamed(context, input.claim);
-    if (family === null) {
-      return claimStatusOf({ ...input, claim: input.claim }, context);
-    }
-    const members: ClaimStatusOutput[] = [];
-    for (const { slot, target } of family.members) {
-      const { elsewhere: _, ...member } = await claimStatusOf({ ...input, claim: slot, withinFamily: true }, context);
-      members.push({ ...member, target });
-    }
-    const output: Omit<ClaimStatusOutput, "short"> = {
-      label: familyLabel(members.map(({ label }) => label)),
-      reason: members.find(({ label }) => label === "open")?.reason ?? null,
-      statement: familyHeading(
-        input.claim,
-        family.members.map(({ target }) => target),
-      ),
-      decidedBy: null,
-      exitCode: null,
-      comparison: { winner: "(family)", rival: null, via: `a family of ${members.length} targets`, corroborated: [] },
-      members,
-      ...(await familyNotes(context, family.members)),
-      ...(family.elsewhere === undefined ? {} : { elsewhere: family.elsewhere }),
-    };
-    return output as ClaimStatusOutput;
+    const answered = await statusAnswer(input, context);
+    const loosened = loosenedGates(gatesFromConfig(await storageOf(context).config()));
+    return loosened.length === 0 ? answered : { ...answered, loosened };
   },
 };
+
+async function statusAnswer(input: ClaimStatusInput, context: OperationContext): Promise<ClaimStatusOutput> {
+  if (input.claim === undefined) {
+    return statusHere(input, context);
+  }
+  const family = await familyNamed(context, input.claim);
+  if (family === null) {
+    return claimStatusOf({ ...input, claim: input.claim }, context);
+  }
+  const members: ClaimStatusOutput[] = [];
+  for (const { slot, target } of family.members) {
+    const { elsewhere: _, ...member } = await claimStatusOf({ ...input, claim: slot, withinFamily: true }, context);
+    members.push({ ...member, target });
+  }
+  const output: Omit<ClaimStatusOutput, "short"> = {
+    label: familyLabel(members.map(({ label }) => label)),
+    reason: members.find(({ label }) => label === "open")?.reason ?? null,
+    statement: familyHeading(
+      input.claim,
+      family.members.map(({ target }) => target),
+    ),
+    decidedBy: null,
+    exitCode: null,
+    comparison: { winner: "(family)", rival: null, via: `a family of ${members.length} targets`, corroborated: [] },
+    members,
+    ...(await familyNotes(context, family.members)),
+    ...(family.elsewhere === undefined ? {} : { elsewhere: family.elsewhere }),
+  };
+  return output as ClaimStatusOutput;
+}
 
 /** What does not hold leads, so the screen reads as a gate, each label's claims by sentence. */
 const HERE_ORDER = ["fails", "open", "holds"] as const;

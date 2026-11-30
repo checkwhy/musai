@@ -340,23 +340,20 @@ export async function missingClaimRefusal(opened: Workspace, named: string): Pro
     );
   }
   return refusal(
-    `no claim here answers to ${JSON.stringify(named)}: no check in this workspace was made with that sentence or id, among the claims over every folder it serves, so nothing is known about it yet; check_run makes the first claim for it (check "<sentence>" -- <command> on the CLI), and render_markdown with a directory lists the claims there are`,
+    `no claim here answers to ${JSON.stringify(named)}: no check in this workspace was made with that sentence or id, among the claims over every folder it serves, so nothing is known about it yet; checking that sentence with the command that shows it makes the first claim for it, and the step below lists the claims there are`,
     [{ operation: RENDER_MARKDOWN_OPERATION, input: {} }],
   );
 }
 
-/** Whether a secret the runs read no longer resolves to its value. Only literal bindings resolve,
- * since a passive read must not spawn a helper; an unreadable workspace reads as moved. */
+/** Whether a secret the runs read no longer resolves to its value. A passive read spawns no
+ * helper, so a name a helper binds is a credential it does not weigh; unreadable reads as moved. */
 async function boundSecretsMoved(opened: Workspace, runs: readonly PerformedRunRecord[]): Promise<boolean> {
-  const reads = new Set<string>();
-  for (const run of runs) {
-    for (const binding of run.observation.bindings) {
-      if (binding.secret && binding.keyId !== null && binding.keyedHash !== null) {
-        reads.add(secretReadId(binding.name, binding.keyId, binding.keyedHash));
-      }
-    }
-  }
-  if (reads.size === 0) {
+  const secret = runs.flatMap((run) =>
+    run.observation.bindings.filter(
+      (binding) => binding.secret && binding.keyId !== null && binding.keyedHash !== null,
+    ),
+  );
+  if (secret.length === 0) {
     return false;
   }
   try {
@@ -364,6 +361,14 @@ async function boundSecretsMoved(opened: Workspace, runs: readonly PerformedRunR
       return false;
     }
     const bindings = await readBindings(opened.localDir);
+    const reads = new Set(
+      secret
+        .filter((binding) => bindings[binding.name]?.command === undefined)
+        .map((binding) => secretReadId(binding.name, binding.keyId!, binding.keyedHash!)),
+    );
+    if (reads.size === 0) {
+      return false;
+    }
     const literal = new Map(
       Object.entries(bindings)
         .filter(([, source]) => source.value !== undefined)

@@ -52,6 +52,8 @@ export interface WorkspaceInitInput {
   /** Adds musai's Claude Code hooks to the local settings of the folder the call stands in, and
    * installs the harness module they read a turn by. */
   readonly hooks?: boolean;
+  /** With hooks, writes them to the person's own Claude Code settings, for every project. */
+  readonly user?: boolean;
   /** Modules this build ships to install as well, by name. */
   readonly modules?: readonly string[];
 }
@@ -262,6 +264,11 @@ export const workspaceInit: OperationDescriptor<WorkspaceInitInput, WorkspaceIni
         description:
           "also add musai's Claude Code hooks to settings.local.json in the .claude directory of the folder you stand in, which point a check run by hand at its claim and keep it as the session's testimony, and install the transcript reader they use",
       },
+      user: {
+        type: "boolean",
+        description:
+          "with hooks, add them to your own Claude Code settings (settings.json in ~/.claude) so a session in any project runs them",
+      },
       modules: {
         type: "array",
         items: { type: "string", minLength: 1 },
@@ -326,7 +333,7 @@ export const workspaceInit: OperationDescriptor<WorkspaceInitInput, WorkspaceIni
   cli: {
     verb: "init",
     positional: ["workspace"],
-    flags: ["key", "harness", "hooks", "modules"],
+    flags: ["key", "harness", "hooks", "user", "modules"],
     describe:
       "create the workspace every verb here finds, your home directory's unless one is named or nearer (init . gives a repository its own), registering the operator's signing key when one is named, and with --harness the Claude Code harness",
   },
@@ -407,7 +414,15 @@ export const workspaceInit: OperationDescriptor<WorkspaceInitInput, WorkspaceIni
     if (vouching.length > 0) {
       await vouchFor(vouching, { ...context, workspace }, input.key);
     }
-    const hooks = input.hooks === true ? await installClaudeHooks(context.checkout ?? workspace) : undefined;
+    if (input.user === true && input.hooks !== true) {
+      throw new OperationError({
+        reason: "invalid-input",
+        about: ["user"],
+        detail: "--user says where the hooks go, so it is given with --hooks",
+      });
+    }
+    const hooks =
+      input.hooks === true ? await installClaudeHooks(context.checkout ?? workspace, input.user === true) : undefined;
     return {
       gitDir: result.gitDir,
       created: result.created,

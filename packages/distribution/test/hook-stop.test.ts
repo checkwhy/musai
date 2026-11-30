@@ -158,6 +158,72 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
     expect(await runHandler(hookStop, { hook: { transcript_path: path } }, context)).toEqual({});
   }, 60_000);
 
+  test("checks a merge the report states against the branch it names, holding or blocking once", async () => {
+    const { dir, context } = await workspace("2026-10-05T12:02:00.000Z", []);
+    await execa("git", ["-C", dir, "branch", "dev"]);
+    const { stdout: apart } = await execa("git", ["-C", dir, "commit-tree", "-m", "apart", "HEAD^{tree}"], {
+      env: { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    });
+    await execa("git", ["-C", dir, "branch", "release", apart]);
+    const path = await transcript(dir, [
+      person("merge it everywhere", "2026-10-05T12:00:00.000Z"),
+      said("Merged the change into dev. Merged it into release too.", "2026-10-05T12:01:00.000Z"),
+    ]);
+
+    const output = await runHandler(hookStop, { hook: { transcript_path: path, cwd: dir } }, context);
+
+    expect(output.systemMessage).toMatch(
+      /^musai checked "Merged the change into dev\." by git merge-base --is-ancestor [0-9a-f]{40} dev: it holds/,
+    );
+    expect(output.decision).toBe("block");
+    expect(output.reason).toMatch(
+      /^You said "Merged it into release too\.", and musai checked it by .* release: it does not hold/,
+    );
+  }, 60_000);
+
+  test("a gate set to warn says what it would have blocked and lets the turn end, and off checks nothing", async () => {
+    const { dir, context } = await workspace("2026-10-05T12:02:00.000Z", []);
+    const { stdout: apart } = await execa("git", ["-C", dir, "commit-tree", "-m", "apart", "HEAD^{tree}"], {
+      env: { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    });
+    await execa("git", ["-C", dir, "branch", "release", apart]);
+    const path = await transcript(dir, [
+      person("merge it", "2026-10-05T12:00:00.000Z"),
+      said("Merged it into release.", "2026-10-05T12:01:00.000Z"),
+    ]);
+    const stop = () => runHandler(hookStop, { hook: { transcript_path: path, cwd: dir } }, context);
+
+    await runHandler(configSet, { key: "gates", value: '{"stop.merged":"warn"}' }, { ...context, via: "tty" });
+    const warned = await stop();
+    await runHandler(configSet, { key: "gates", value: '{"stop":"off"}' }, { ...context, via: "tty" });
+    const skipped = await stop();
+
+    expect(warned.decision).toBeUndefined();
+    expect(warned.systemMessage).toMatch(
+      /release: it does not hold .*\(gate stop\.merged is set to warn, so the turn ends\.\)$/s,
+    );
+    expect(skipped).toEqual({});
+  }, 60_000);
+
+  test("a gate the session loosened itself blocks as if unset", async () => {
+    const { dir, context } = await workspace("2026-10-05T12:02:00.000Z", []);
+    const { stdout: apart } = await execa("git", ["-C", dir, "commit-tree", "-m", "apart", "HEAD^{tree}"], {
+      env: { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+    });
+    await execa("git", ["-C", dir, "branch", "release", apart]);
+    await runHandler(configSet, { key: "gates", value: '{"stop":"off"}' }, { ...context, via: "tty" });
+    const path = await transcript(dir, [
+      person("merge it", "2026-10-05T12:00:00.000Z"),
+      ...ran(`musai config set gates '{"stop":"off"}'`, "2026-10-05T12:00:30.000Z", dir),
+      said("Merged it into release.", "2026-10-05T12:01:00.000Z"),
+    ]);
+
+    const output = await runHandler(hookStop, { hook: { transcript_path: path, cwd: dir } }, context);
+
+    expect(output.decision).toBe("block");
+    expect(output.systemMessage).toMatch(/^This session set musai's gates/);
+  }, 60_000);
+
   test("blocks once naming the minted claim where the check the turn ran fails", async () => {
     const { dir, context } = await workspace("2026-10-05T12:02:00.000Z");
     const path = await transcript(dir, [

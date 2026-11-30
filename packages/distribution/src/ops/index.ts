@@ -29,6 +29,7 @@ import { storeRelayout } from "./store.js";
 import { templateApply, templateCheck } from "./template.js";
 import { timelineCheck } from "./timeline.js";
 import { claimTrace } from "./trace.js";
+import { view } from "./view.js";
 import { claimWhy } from "./why.js";
 import { workspaceInit } from "./workspace.js";
 
@@ -64,6 +65,7 @@ export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   remoteFetch,
   remotePush,
   renderMarkdown,
+  view,
   rulingMake,
   scopeDrop,
   scopeFork,

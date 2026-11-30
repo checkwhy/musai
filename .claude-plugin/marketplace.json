@@ -1,0 +1,11 @@
+{
+  "name": "checkwhy",
+  "owner": { "name": "Flo" },
+  "plugins": [
+    {
+      "name": "musai",
+      "source": "./plugin",
+      "description": "Back what an agent says with receipts: its hooks check each turn's report as claims that go stale when what they read moves."
+    }
+  ]
+}

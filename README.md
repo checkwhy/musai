@@ -39,6 +39,27 @@ Four verbs do the everyday work: `check` makes a claim, `status` says what still
 what a claim rests on and what moved under it, and `scribe` reads a text into facts a build can
 check. `musai --help` lists the rest.
 
+## With an agent
+
+```sh
+musai init --hooks --user            # Claude Code's hooks, for every project you open
+```
+
+Or, as a Claude Code plugin: `claude plugin marketplace add checkwhy/musai`, then
+`claude plugin install musai@checkwhy`. Either way the hooks run the musai on your PATH.
+
+Offered tools, models don't reach for a ledger, so musai reads what the agent says instead. At the
+end of each turn, every sentence of its report that musai can back becomes a claim checked by its
+own command: "tests pass" by the command the turn ran, "merged into dev" by git, "pushed" by the
+remote branch, "opened PR #12" by the pull request's head, "CI is green" by the checks on that
+commit. One that does not hold holds the turn back once, saying what musai ran and what it said.
+You read `musai status`, not the agent's word.
+
+Which sentences count and what backs each is a project's `sentences` setting; how hard each gate
+holds (`block`, `warn`, `off`) is its `gates` setting, and a session that loosens a gate itself
+finds it holding as before.
+`claude mcp add musai -- musai mcp` adds every public verb as an MCP tool too.
+
 ## Start in a repository you already have
 
 `musai` alone, in any repository, is `musai status`. With no claim made yet it still has something
@@ -69,19 +90,6 @@ An example run unasked gets a seat belt, not a sandbox: writing files, starting 
 network and the files around it are refused, and an example that reaches for one, or whose result
 depends on the clock or the machine, reads "could not run here" and never fails. Shell blocks are
 never run unasked.
-
-## With an agent
-
-```sh
-claude mcp add musai -- musai mcp    # every public verb as an MCP tool
-musai init --hooks                   # and Claude Code's hooks, in this repository
-```
-
-A model in a fresh session finds `check_run`, `claim_status` and `render_markdown` loaded, and
-their descriptions tell it to reach for them before it says that something works. The hooks hold it
-to that: a turn that ends on "tests pass" with no receipt since your last message is checked by the
-command the turn ran, or held back once with the `musai check` that would back it. You read
-`musai status`, not the agent's word.
 
 ## Monday: the agent says it is fixed
 
@@ -119,7 +127,7 @@ $ musai status --file report.md --every
 · no claim · L2 · "The fix makes parse reject a trailing comma."
 ✓ holds · L3 · "Tests pass." · 2727b90c0111
 1 holds, 2 no claim
-every sentence is held to a claim, so the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it
+2 sentences have no claim, so under --every the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it
 ```
 
 It exits 7. musai never judges whether a command tests a sentence; that pairing is whoever makes

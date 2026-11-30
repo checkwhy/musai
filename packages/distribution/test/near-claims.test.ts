@@ -84,7 +84,7 @@ describe("a claim asked for by a sentence that is not its own", () => {
     const { context } = await workspaceWithClaim("node exits cleanly");
 
     await expect(runHandler(claimStatus, { claim: "the moon is cheese" }, context)).rejects.toThrow(
-      /no claim here answers to .*check_run makes the first claim/,
+      /no claim here answers to .*makes the first claim for it/,
     );
   }, 120_000);
 });

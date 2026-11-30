@@ -285,7 +285,7 @@ function renderAuditText(output: DraftAuditOutput): string {
   const unbacked =
     output.every === true && output.counts["no claim"] > 0
       ? [
-          `every sentence is held to a claim, so the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it`,
+          `${output.counts["no claim"]} ${output.counts["no claim"] === 1 ? "sentence has" : "sentences have"} no claim, so under --every the draft is open: back each with musai check "<sentence>" -- <command>, or musai check "<sentence>" --from <file>#L<first>-L<last> where no command shows it`,
         ]
       : [];
   return [...lines, ...unplaced, ...sources, tally === "" ? "no sentences" : tally, ...unbacked].join("\n");

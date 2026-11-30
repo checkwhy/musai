@@ -21,6 +21,7 @@ export {
   type BindingSource,
   type BindingsFile,
   bindDeclaredNames,
+  bindUnbound,
   CALLER_TREE_NAME,
   type CheckoutBindings,
   DECLARED_NAMES_CONFIG_KEY,

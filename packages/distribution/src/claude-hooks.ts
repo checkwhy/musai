@@ -1,6 +1,6 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { OperationError } from "@musai/api-core";
 import { packageRootFrom } from "@musai/store";
 import type { LocalCheck } from "./doctor/local-checks.js";
@@ -20,13 +20,13 @@ export function hookSettingsFile(folder: string): string {
   return join(folder, ".claude", "settings.local.json");
 }
 
+function userSettingsFile(): string {
+  return join(homedir(), ".claude", "settings.json");
+}
+
 /** Every settings file Claude Code reads hooks from for a session standing in `folder`. */
 function settingsFiles(folder: string): string[] {
-  return [
-    join(homedir(), ".claude", "settings.json"),
-    join(folder, ".claude", "settings.json"),
-    hookSettingsFile(folder),
-  ];
+  return [userSettingsFile(), join(folder, ".claude", "settings.json"), hookSettingsFile(folder)];
 }
 
 /** This build's own CLI, run by this process's node, since a hook's shell may find another. */
@@ -93,11 +93,14 @@ async function unanswered(folder: string): Promise<HookEvent[]> {
   );
 }
 
-/** Adds musai's hooks to `folder`'s local Claude Code settings where no settings file Claude
- * Code reads there runs them already, keeping every other setting. */
-export async function installClaudeHooks(folder: string): Promise<{ readonly file: string; readonly added: string[] }> {
+/** Adds musai's hooks to `folder`'s local Claude Code settings, or the person's own, where no
+ * settings file Claude Code reads there runs them already, keeping every other setting. */
+export async function installClaudeHooks(
+  folder: string,
+  user = false,
+): Promise<{ readonly file: string; readonly added: string[] }> {
   const missing = await unanswered(folder);
-  const file = hookSettingsFile(folder);
+  const file = user ? userSettingsFile() : hookSettingsFile(folder);
   if (missing.length === 0) {
     return { file, added: [] };
   }
@@ -109,7 +112,7 @@ export async function installClaudeHooks(folder: string): Promise<{ readonly fil
       { matcher, hooks: [{ type: "command", command: hookCommand(verb), timeout }] },
     ];
   }
-  await mkdir(join(folder, ".claude"), { recursive: true });
+  await mkdir(dirname(file), { recursive: true });
   await writeFile(file, `${JSON.stringify({ ...settings, hooks }, null, 2)}\n`);
   return { file, added: missing };
 }
@@ -126,7 +129,7 @@ export async function claudeHooksCheck(folder: string): Promise<LocalCheck> {
     : {
         name: "claude-code-hooks",
         ok: false,
-        detail: `no Claude Code settings here run musai on ${missing.join(" or ")}, so a session is not told which claims here no longer hold, and a check it runs by hand is never pointed at its claim nor kept as testimony; \`musai init --hooks\` (init with hooks over MCP) adds them to ${hookSettingsFile(folder)}`,
+        detail: `no Claude Code settings here run musai on ${missing.join(" or ")}, so a session is not told which claims here no longer hold, and a check it runs by hand is never pointed at its claim nor kept as testimony; \`musai init --hooks --user\` adds them for every project, \`musai init --hooks\` to ${hookSettingsFile(folder)} alone`,
       };
 }
 

@@ -68,7 +68,7 @@ import {
   suspectsOf,
 } from "../scribe/recheck.js";
 import { type Dropped, type Hit, hitsOf, momentsIn, routed, searchCanon } from "../scribe/search.js";
-import { sumLines } from "../scribe/sums.js";
+import { linesAt, stalemates, sumLines } from "../scribe/sums.js";
 import {
   coveredSpans,
   kindOf,
@@ -268,6 +268,28 @@ async function builderOf(opened: Workspace, context: OperationContext): Promise<
     });
   }
   return [installed, reopened];
+}
+
+/** A world as a person reviews it: its overview, and how many of its live statements no person
+ * has accepted; `null` where no world module is installed here. */
+export async function worldReview(
+  opened: Workspace,
+  world: string,
+): Promise<{ readonly overview: string; readonly statements: number; readonly unreviewed: number } | null> {
+  const manifests = await installedManifests(opened);
+  const builder = builderIn(manifests);
+  const overview = manifests
+    .find(({ moduleName }) => moduleName === builder?.moduleName)
+    ?.manifest.contributions.find((entry) => entry.kind === "reader" && entry.id.endsWith("/overview"));
+  if (builder === null || overview === undefined) {
+    return null;
+  }
+  const live = [...liveByFile(await rowsOf(opened, builder, world)).values()].flat();
+  return {
+    overview: (await answerReader(opened, builder.moduleName, overview, { world })).text,
+    statements: live.length,
+    unreviewed: await unreviewedOf(opened, live),
+  };
 }
 
 function refused(about: string, detail: string): OperationError {
@@ -1959,6 +1981,10 @@ export const scribeRun: OperationDescriptor<ScribeInput, ScribeOutput> = {
             file: job.base,
             brief: (sums) =>
               recheckBrief({ ...job.briefing, file: readingFile(job.base, writer.model) }, sums, job.ordered),
+            again: (sums, moment, file) => {
+              const block = job.ordered.find((each) => each.mark === markOf.get(moment));
+              return block === undefined ? undefined : recheckBrief({ ...job.briefing, file }, sums, [block]);
+            },
           };
           const reread = await furtherReadings(
             await openWorkspace(call),
@@ -2565,6 +2591,8 @@ interface Scope {
   /** The file each reader's reading of them is kept in, named for its model beside it. */
   readonly file: string;
   readonly brief: (sums: readonly string[]) => string;
+  /** The brief for one of the scenes alone, answered as `file`. */
+  readonly again: (sums: readonly string[], moment: string, file: string) => string | undefined;
 }
 
 /** Further models' blind readings of a landed passage, each in its own file and landing as its
@@ -2662,6 +2690,32 @@ async function furtherReadings(
   const reply = (read[1] as (typeof read)[number]).text;
   if (third !== null && readers.third !== null && disagree(first, reply, summed)) {
     await take(third, readers.third);
+  }
+  // A scene two readers state two ways and another left out is asked of that reader alone.
+  for (const [moment, silent] of scope === undefined
+    ? []
+    : stalemates(
+        read.map((each) => each.text),
+        summed,
+      )) {
+    for (const index of silent.filter((one) => one > 0)) {
+      const each = read[index] as (typeof read)[number];
+      const asked = scope?.again(sums, moment, each.file);
+      const writer = index === 1 ? second : third;
+      if (asked === undefined || writer === null) {
+        continue;
+      }
+      const lines = linesAt(fencedCanon(await replyOf(readings, writer.command, asked)), summed, moment);
+      if (lines.length === 0) {
+        continue;
+      }
+      const text = `${each.text.trimEnd()}\n@${moment}\n${lines.map((line) => `  ${line}`).join("\n")}\n`;
+      if ((await problemsOf(each.file, text)).length === 0) {
+        read[index] = { ...each, text };
+      } else {
+        await writeFile(join(here, each.file), each.text);
+      }
+    }
   }
   const restate = async (at: number, others: readonly string[], landsOwn: boolean): Promise<void> => {
     const { file, text, as } = read[at] as (typeof read)[number];

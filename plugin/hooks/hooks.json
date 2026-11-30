@@ -1,5 +1,5 @@
 {
-  "description": "The hooks whose handlers call an operation this repository's own kernel already runs: doctor at session start, and which claims checked in the folder no longer hold; after a Bash call, a pointer from a check or proof run by hand to the claim that checks it, or the check that would, and after an edit, the claims that read the edited file; and at stop the check that mints a receipt for a turn claiming tests pass, or proposes one, keeping the turn's hand runs as its testimony.",
+  "description": "musai's hooks, run by whichever musai this machine has: at session start, what no longer holds here; after a Bash call or an edit, the claims it touches; at a turn's end, each sentence of the report that says tests pass, a merge, a push, a pull request or green CI, checked as its own claim.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,12 +7,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" doctor --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/musai.mjs\" doctor --json",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook session-start --input - --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/musai.mjs\" lab hook session-start --input - --json",
             "timeout": 30
           }
         ]
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook post-tool --input - --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/musai.mjs\" lab hook post-tool --input - --json",
             "timeout": 30
           }
         ]
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../packages/distribution/dist/bin/cli.js\" lab hook stop --input - --json",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/musai.mjs\" lab hook stop --input - --json",
             "timeout": 600
           }
         ]

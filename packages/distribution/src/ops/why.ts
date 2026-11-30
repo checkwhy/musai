@@ -38,7 +38,7 @@ import {
   renderedTextOf,
   versionString,
 } from "@musai/records";
-import { commandLine, namesTree } from "@musai/run";
+import { commandLine, namesTree, subjectText } from "@musai/run";
 import { gitDiffTreeRaw } from "@musai/store";
 import { allow, shownPrincipal } from "@musai/trust";
 import type { Narrowing } from "../adoptions.js";
@@ -54,6 +54,7 @@ import {
   memberControl,
 } from "../family.js";
 import { blindImageLines, newerTagLines } from "../image-notes.js";
+import { readingsCited } from "../readings.js";
 import { treesContext } from "../script/tree.js";
 import { markOf } from "../text.js";
 import { familyNotes, STATUS_MOVES_SCHEMA } from "./claim.js";
@@ -121,6 +122,15 @@ export interface WhyChanged {
   readonly exitCode: number;
   /** `null` where either tree is not held on this machine to compare. */
   readonly files: readonly WhyChangedFile[] | null;
+  /** The values read from outside the tree, as a ref's commit, that the two runs read apart. */
+  readonly readings: readonly WhyMovedReading[];
+}
+
+/** A value outside the tree, as a ref's commit, that two of a claim's receipts read apart. */
+export interface WhyMovedReading {
+  readonly subject: string;
+  readonly from: string;
+  readonly to: string;
 }
 
 export interface ClaimWhyOutput {
@@ -270,15 +280,17 @@ const CHANGE_WORDS: Readonly<Record<WhyChangedFile["change"], string>> = {
   removed: "removed",
 };
 
-function changedLine({ since, exitCode, files }: WhyChanged): string {
+function changedLine({ since, exitCode, files, readings }: WhyChanged): string {
   const before = `last answered otherwise by run ${shortIdOf(since)} (exit ${exitCode})`;
+  const moved = readings.map(({ subject, from, to }) => `${subjectText(subject)} moved from ${from} to ${to}`);
   if (files === null) {
-    return `${before}; its files are not held on this machine to compare`;
+    return [`${before}; its files are not held on this machine to compare`, ...moved].join("; ");
   }
-  if (files.length === 0) {
+  const edited = files.map(({ path, change }) => `${path} ${CHANGE_WORDS[change]}`);
+  if (edited.length === 0 && moved.length === 0) {
     return `${before}, on the same files: nothing it reads moved, so the command itself answers differently`;
   }
-  return `${before}; since then ${files.map(({ path, change }) => `${path} ${CHANGE_WORDS[change]}`).join(", ")}`;
+  return `${before}; since then ${[...moved, ...edited].join(", ")}`;
 }
 
 function renderFamilyWhyText(output: ClaimWhyOutput): string {
@@ -454,10 +466,19 @@ const WHY_RESULT_PROPERTIES = {
   changed: {
     type: "object",
     additionalProperties: false,
-    required: ["since", "exitCode", "files"],
+    required: ["since", "exitCode", "files", "readings"],
     properties: {
       since: { type: "string" },
       exitCode: { type: "integer" },
+      readings: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["subject", "from", "to"],
+          properties: { subject: { type: "string" }, from: { type: "string" }, to: { type: "string" } },
+        },
+      },
       files: {
         oneOf: [
           { type: "null" },
@@ -609,7 +630,12 @@ async function changedSince(
       files = null;
     }
   }
-  return { since: other.recordId, exitCode: before.observation.exitCode, files };
+  const earlier = new Map(readingsCited(before).map(({ subject, value }) => [subject, value]));
+  const readings = readingsCited(answering).flatMap(({ subject, value }) => {
+    const from = earlier.get(subject);
+    return from === undefined || from === value ? [] : [{ subject, from, to: value }];
+  });
+  return { since: other.recordId, exitCode: before.observation.exitCode, files, readings };
 }
 
 /** What a person types to see the answer themselves: a run's command from where it ran. */

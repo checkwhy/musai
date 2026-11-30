@@ -1,7 +1,7 @@
 {
   "name": "musai",
   "version": "0.1.4",
-  "description": "Conversational entry into Musai: read where a case stands and answer its pending gates through the tools this repository's own MCP server exposes.",
+  "description": "Back what an agent says with receipts: its hooks check each turn's report (tests pass, merged, pushed, a pull request, green CI) as claims that go stale when what they read moves.",
   "author": {
     "name": "Flo",
     "email": "157955+florinutz@users.noreply.github.com"

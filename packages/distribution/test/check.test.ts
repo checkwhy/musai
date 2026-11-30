@@ -45,6 +45,7 @@ import { DECLARATIVE_RULE, MUSAI_CORE } from "../src/core.js";
 import { checkEvaluation, recordedEvaluation } from "../src/evaluation.js";
 import { type CheckRunOutput, checkRun } from "../src/ops/check.js";
 import { claimStatus } from "../src/ops/claim.js";
+import { configSet } from "../src/ops/config.js";
 import { moduleBuild } from "../src/ops/module.js";
 import { claimWhy } from "../src/ops/why.js";
 import { workspaceInit } from "../src/ops/workspace.js";
@@ -527,6 +528,61 @@ describe("check: a sentence and a command become a claim and a receipt", () => {
     expect(claimStatus.exitCode(holds)).toBe(0);
     expect(stale.label).toBe("open");
     expect(claimStatus.exitCode(stale)).toBe(7);
+  }, 120_000);
+
+  test("a secret handed to the run by a credential helper reaches it, is never recorded, and leaves the claim holding", async () => {
+    const { dir, context } = await repositoryWithWorkspace();
+    const bindings = join(dir, MUSAI_DIR, LOCAL_DIR, "bindings.json");
+    await writeFile(
+      bindings,
+      JSON.stringify({ TOKEN: { secret: true, command: ["node", "-e", "console.log('s3cret')"] } }),
+      {
+        mode: 0o600,
+      },
+    );
+    const checked = await runHandler(
+      checkRun,
+      {
+        statement: "the run is handed the token",
+        input: ["secret:TOKEN"],
+        command: ["node", "-e", "process.exit(process.env.TOKEN?.startsWith('s3c') ? 0 : 1)"],
+      },
+      context,
+    );
+    const status = await runHandler(claimStatus, { claim: checked.short }, { ...context, mode: "plan" });
+    const written = await readdir(join(dir, MUSAI_DIR), { recursive: true });
+
+    expect(checked.label).toBe("holds");
+    expect(status.label).toBe("holds");
+    expect(written.length).toBeGreaterThan(0);
+    await expect(
+      execa("grep", ["-r", "-l", "s3cret", join(dir, MUSAI_DIR, "objects"), join(dir, ".git")], { reject: false }),
+    ).resolves.toMatchObject({ exitCode: 1 });
+  }, 120_000);
+
+  test("a secret input names an environment variable, or the check is refused", async () => {
+    const { context } = await repositoryWithWorkspace();
+
+    await expect(
+      runHandler(checkRun, { statement: "bad", input: ["secret:not a name"], command: ["true"] }, context),
+    ).rejects.toThrow(/names no environment variable/);
+  }, 120_000);
+
+  test("status under a status gate set to warn exits 0 for a claim that does not hold, and says the gate is loosened", async () => {
+    const { dir, context } = await repositoryWithWorkspace();
+    const checked = await runHandler(
+      checkRun,
+      { statement: "the tracked file says hello", command: TRACKED_IS_HELLO },
+      context,
+    );
+    await writeFile(join(dir, "tracked.txt"), "goodbye");
+    await runHandler(configSet, { key: "gates", value: '{"status":"warn"}' }, { ...context, via: "tty" });
+    const stale = await runHandler(claimStatus, { claim: checked.short }, { ...context, mode: "plan" });
+
+    expect(stale.label).toBe("open");
+    expect(stale.loosened).toEqual(["status warn"]);
+    expect(claimStatus.exitCode(stale)).toBe(0);
+    expect(claimStatus.renderText(stale)).toMatch(/\nLoosened gates here: status warn\.$/);
   }, 120_000);
 
   test("status reads as check's line, naming the run that decided by the short id why prints", async () => {

@@ -34,3 +34,33 @@ function sumKey(at: string, words: string, sums: ReadonlySet<string>): string | 
     "\u0000",
   );
 }
+
+/** The moments where two readings state the sums two ways and another states nothing there, each
+ * with the readings silent at it: the scene alone is worth asking those readers again. */
+export function stalemates(texts: readonly string[], sums: ReadonlySet<string>): Map<string, number[]> {
+  const byMoment = texts.map((text) => {
+    const said = new Map<string, string[]>();
+    for (const [key, lines] of sumLines(text, sums)) {
+      const at = (lines[0] as SumLine).at;
+      said.set(at, [...(said.get(at) ?? []), ...lines.map(() => key)]);
+    }
+    return new Map([...said].map(([at, keys]) => [at, keys.sort().join("\n")]));
+  });
+  const out = new Map<string, number[]>();
+  for (const at of new Set(byMoment.flatMap((each) => [...each.keys()]))) {
+    const ways = new Set(byMoment.flatMap((each) => (each.has(at) ? [each.get(at)] : [])));
+    const silent = byMoment.flatMap((each, index) => (each.has(at) ? [] : [index]));
+    if (ways.size > 1 && silent.length > 0) {
+      out.set(at, silent);
+    }
+  }
+  return out;
+}
+
+/** A reading's statements on the sums at one moment, as lines to add under it. */
+export function linesAt(text: string, sums: ReadonlySet<string>, at: string): string[] {
+  return [...sumLines(text, sums).values()]
+    .flat()
+    .filter((line) => line.at === at)
+    .map((line) => line.words);
+}

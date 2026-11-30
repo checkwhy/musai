@@ -59,6 +59,7 @@ const MUSAI_TOOL_META: Readonly<Record<string, Readonly<Record<string, unknown>>
     [SEARCH_HINT]: "audit a PR description, note or cited essay before sending: backed sentences, misquotes",
   },
   claim_why: { [SEARCH_HINT]: "how do you know, evidence and receipts behind a claim" },
+  view: { [SEARCH_HINT]: "show a person what agents claimed here as a page, ledger, review what was said" },
   docs_check: {
     [SEARCH_HINT]: "test documentation examples against the real product, per version, find docs that lie",
   },

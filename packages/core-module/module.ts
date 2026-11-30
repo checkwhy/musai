@@ -622,10 +622,10 @@ function undecidedBy(
     " exited " +
     String(entry.exitCode) +
     ", which decides neither way: " +
-    String(value) +
-    " says it holds and " +
-    failsWith.join(" or ") +
-    " that it does not, so anything else is a run that could not decide" +
+    (failsWith.length === 0
+      ? "only an exit of " + String(value) + " answers, by the line it prints last,"
+      : String(value) + " says it holds and " + failsWith.join(" or ") + " that it does not,") +
+    " so anything else is a run that could not decide" +
     tail
   );
 }

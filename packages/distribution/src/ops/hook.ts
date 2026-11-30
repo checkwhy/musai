@@ -1,7 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import {
   holdsWorkspace,
   locateWorkspace,
@@ -28,7 +29,7 @@ import {
   TREE_SUBSTRATE_URI,
   versionString,
 } from "@musai/records";
-import { commandLine, printable, subjectText } from "@musai/run";
+import { bindUnbound, commandLine, printable, subjectText } from "@musai/run";
 import { resolveWorkTree } from "@musai/store";
 import { notesBoundIn } from "../bound-notes.js";
 import { isReadClaim, parseSource, readSourcesOf } from "../cite.js";
@@ -36,8 +37,9 @@ import { labelledClaims, type StatusMove } from "../claim.js";
 import { CHECK_CLAIM_TYPE, namesHere, shortIdOf } from "../claim-ref.js";
 import { DECLARATIVE_RULE } from "../core.js";
 import { withoutReferences } from "../draft.js";
+import { type GateMode, type Gates, gateMode, gatesFromConfig } from "../gates.js";
 import {
-  installShippedHarness,
+  installShippedBuilds,
   type MintedSession,
   mintSessionRun,
   readSession,
@@ -47,8 +49,19 @@ import {
 import { toolsetOf } from "../hook/toolset.js";
 import { watchable } from "../observed.js";
 import { inside, located } from "../paths.js";
+import {
+  commandOf,
+  DEFAULT_HELPERS,
+  familyOf,
+  githubRepository,
+  type RefLookup,
+  type SaidSentence,
+  saidSentences,
+  sentencesFromConfig,
+} from "../sentences.js";
 import { footnotedNotHolding } from "./audit.js";
 import { checkRun, programsToAdmit, SentenceClaimedError } from "./check.js";
+import { claimWhy } from "./why.js";
 
 export interface HookStopInput {
   /** The JSON Claude Code hands a `Stop` hook on standard input. */
@@ -69,6 +82,9 @@ const SUBJECT =
 const PASSING = /\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|clean)\b/i;
 
 const NEGATED = /\b(?:not|never)\b|n't\b/i;
+
+/** A pass CI reports, which the ledger's kinds check on the forge rather than here. */
+const REMOTE_CHECKS = /\b(?:CI|GitHub Actions)\b/;
 
 /** A pass the sentence aims at or hands a value to, so it reports no result: "changes to get the
  * suite green", "the tests passed bar_width=10 to the meter". */
@@ -106,14 +122,23 @@ function plain(sentence: string): string {
     .trim();
 }
 
-function passSentence(text: string): string | undefined {
+/** A reply's sentences, each as a claim's statement reads. */
+function reportSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?])\s+|\n+/)
     .map(plain)
-    .find(
-      (sentence) =>
-        SUBJECT.test(sentence) && PASSING.test(sentence) && !NEGATED.test(sentence) && !NO_RESULT.test(sentence),
-    );
+    .filter((sentence) => sentence !== "");
+}
+
+function passSentence(sentences: readonly string[]): string | undefined {
+  return sentences.find(
+    (sentence) =>
+      SUBJECT.test(sentence) &&
+      PASSING.test(sentence) &&
+      !NEGATED.test(sentence) &&
+      !NO_RESULT.test(sentence) &&
+      !REMOTE_CHECKS.test(sentence),
+  );
 }
 
 async function readable(path: string): Promise<string | undefined> {
@@ -434,9 +459,10 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
       return {};
     }
     const hosting = { ...context, workspace: host };
+    const shipped = (await context.core?.shipped?.()) ?? [];
     const first = await openWorkspace(hosting);
     const parsed = await readSession(
-      (await installShippedHarness(first)) ? await openWorkspace(hosting) : first,
+      (await installShippedBuilds(first, shipped)) ? await openWorkspace(hosting) : first,
       transcript,
     );
     if ("refusal" in parsed) {
@@ -446,34 +472,221 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
     if (session === null || !isTimestamp(session.startedAt)) {
       return {};
     }
-    const sentence = passSentence(session.reply);
-    const handRun = session.commands.findLast(
-      ({ command, exitCode }) => exitCode !== null && handRunWords(command) !== undefined,
-    );
-    if (sentence === undefined && handRun === undefined) {
+    const where = input.hook.cwd ?? context.checkout ?? host;
+    const reading = { ...context, workspace: (await workspaceAt(where)) ?? host, checkout: where };
+    const held = await openWorkspace(reading);
+    const opened = (await installShippedBuilds(held, shipped)) ? await openWorkspace(reading) : held;
+    const { config } = await opened.storage.trust();
+    const loosenedHere = session.commands.some(({ command }) => LOOSENING.test(command));
+    const gates = loosenedHere ? {} : gatesFromConfig(config);
+    if (gateMode(gates, "stop") === "off") {
       return {};
     }
-    const chosen = sentence === undefined ? handRun : chosenCommand(session);
-    const ran = chosen?.cwd ?? input.hook.cwd ?? context.checkout ?? host;
-    const judging = { ...context, workspace: (await workspaceAt(ran)) ?? host, checkout: ran };
-    const opened = await openWorkspace(judging);
-    if (receiptedSince(opened, instantOf(session.startedAt), await namesHere(opened))) {
-      return {};
-    }
-    const sessionRun = await mintSessionRun(
-      opened,
-      parsed,
-      session,
-      await sessionRoot(ran),
-      context.principalName,
-      (command) => handRunWords(command) !== undefined,
-    );
-    if (sentence === undefined) {
-      return {};
-    }
-    return checkedOrProposed(sentence, chosen, sessionRun, opened, judging);
+    const sentences = reportSentences(session.reply);
+    const sentence = passSentence(sentences);
+    const said = saidSentences(
+      sentences.filter((each) => each !== sentence),
+      sentencesFromConfig(config),
+    ).filter(({ kind }) => gateMode(gates, "stop", familyOf(kind)) !== "off");
+    const ledger = await ledgerChecked(said, gates, opened.localDir, reading);
+    const testsMode = gateMode(gates, "stop", "tests");
+    const tests = await testsOutcome(testsMode === "off" ? undefined : sentence, session, parsed, input, context, host);
+    return joinedOutcomes([
+      ...(loosenedHere ? [{ systemMessage: LOOSENED_HERE }] : []),
+      ...ledger,
+      gated(tests, testsMode, "stop.tests"),
+    ]);
   },
 };
+
+/** Git, in the folder a report was made in, for what a sentence's command names. */
+function refLookup(cwd: string): RefLookup {
+  const git = async (args: readonly string[]) => {
+    try {
+      return (await promisify(execFile)("git", [...args], { cwd })).stdout.trim();
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    head: () => git(["rev-parse", "HEAD"]),
+    branch: () => git(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+    upstream: () => git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+    exists: async (ref) => (await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== undefined,
+    github: async () => {
+      const url = await git(["remote", "get-url", "origin"]);
+      return url === undefined ? undefined : githubRepository(url);
+    },
+  };
+}
+
+/** Checks one said sentence by its kind's command, as its own claim or, where the sentence is
+ * already one checked by another command, as the sentence at this commit. */
+async function ledgerOutcome(
+  said: SaidSentence,
+  lookup: RefLookup,
+  context: OperationContext,
+): Promise<HookStopOutput> {
+  const quoted = printable(JSON.stringify(said.sentence));
+  const filled = await commandOf(said, lookup);
+  if ("unfilled" in filled) {
+    return {
+      decision: "block",
+      reason: `You said ${quoted}, and musai could not check it: ${filled.unfilled}. Say what was not done, or check it: ${proposalOf(said.sentence, "<command>", [])}`,
+    };
+  }
+  const by = printable(commandLine(filled.command.map(shortWord)));
+  const inputs = said.kind.inputs ?? [];
+  const check = (statement: string) =>
+    runHandler(
+      checkRun,
+      {
+        statement,
+        command: filled.command,
+        ...(inputs.length === 0 ? {} : { input: [...inputs] }),
+        ...(said.kind.expect === undefined ? {} : { expect: said.kind.expect }),
+      },
+      { ...context, runTimeoutMs: HOOK_RUN_TIMEOUT_MS },
+    );
+  try {
+    let checked: Awaited<ReturnType<typeof check>>;
+    try {
+      checked = await check(said.sentence);
+    } catch (error) {
+      if (!(error instanceof SentenceClaimedError)) {
+        throw error;
+      }
+      checked = await check(`${said.sentence} (at ${((await lookup.head()) ?? "").slice(0, 12)})`);
+    }
+    if (checked.label === "holds") {
+      return { systemMessage: `musai checked ${quoted} by ${by}: it holds · ${checked.short}` };
+    }
+    if (checked.label === "open") {
+      return {
+        systemMessage: `musai could not check ${quoted} by ${by}, so it neither holds nor fails: ${checked.detail ?? checked.reason} · ${checked.short}`,
+      };
+    }
+    const answered = await lastSaid(checked.short, context);
+    return {
+      decision: "block",
+      reason: `You said ${quoted}, and musai checked it by ${by}: it does not hold${answered === undefined ? "" : `: ${answered}`} · ${checked.short}. Say what was not done, or do it.`,
+    };
+  } catch (error) {
+    if (!isKernelError(error)) {
+      throw error;
+    }
+    return { decision: "block", reason: `You said ${quoted}, and musai could not check it by ${by}: ${error.detail}` };
+  }
+}
+
+const WORD_SHOWN = 48;
+
+/** A long word, a jq program say, cut where a person reading the reason would stop. */
+function shortWord(word: string): string {
+  return word.length <= WORD_SHOWN ? word : `${word.slice(0, WORD_SHOWN - 1)}…`;
+}
+
+/** The deciding run's last line of output, which says why it does not hold. */
+async function lastSaid(short: string, context: OperationContext): Promise<string | undefined> {
+  const why = await runHandler(claimWhy, { claim: short }, { ...context, mode: "plan" });
+  return why.runs[0]?.outputTail?.findLast((line) => line.trim() !== "")?.trim();
+}
+
+/** The sentences of a report a configured or default kind backs, each checked where it was said. */
+async function ledgerChecked(
+  said: readonly SaidSentence[],
+  gates: Gates,
+  localDir: string,
+  context: OperationContext,
+): Promise<HookStopOutput[]> {
+  const lookup = refLookup(context.checkout!);
+  const outcomes: HookStopOutput[] = [];
+  for (const each of said) {
+    const family = familyOf(each.kind);
+    const bound = await boundByDefault(each.kind.inputs ?? [], localDir);
+    outcomes.push(
+      ...bound.map((systemMessage) => ({ systemMessage })),
+      gated(await ledgerOutcome(each, lookup, context), gateMode(gates, "stop", family), `stop.${family}`),
+    );
+  }
+  return outcomes;
+}
+
+/** `musai config set gates`, which a session may not use to wave its own turn through. */
+const LOOSENING = /\bconfig\s+set\s+gates\b/;
+
+const LOOSENED_HERE =
+  "This session set musai's gates, so they block as if unset until a session that did not set them.";
+
+/** Under a gate set to warn, a blocking outcome says what it would block and lets the turn end. */
+function gated(outcome: HookStopOutput, mode: GateMode, gate: string): HookStopOutput {
+  if (mode === "block" || outcome.decision !== "block") {
+    return outcome;
+  }
+  const said = [outcome.systemMessage, `${outcome.reason} (gate ${gate} is set to warn, so the turn ends.)`];
+  return { systemMessage: said.filter((line) => line !== undefined).join("\n") };
+}
+
+/** Binds each secret a kind hands its run to its stock credential helper where nothing binds it,
+ * and says so once. */
+async function boundByDefault(inputs: readonly string[], localDir: string): Promise<string[]> {
+  const told: string[] = [];
+  for (const spec of inputs) {
+    const name = spec.startsWith("secret:") ? spec.slice("secret:".length) : undefined;
+    const helper = name === undefined ? undefined : DEFAULT_HELPERS[name];
+    if (helper !== undefined && (await bindUnbound(localDir, name!, helper))) {
+      told.push(`musai bound ${name} to \`${commandLine(helper)}\` in .musai/local/bindings.json.`);
+    }
+  }
+  return told;
+}
+
+/** One Stop decision: blocked where any outcome blocks, every message and reason kept. */
+function joinedOutcomes(outcomes: readonly HookStopOutput[]): HookStopOutput {
+  const reasons = outcomes.flatMap(({ reason }) => (reason === undefined ? [] : [reason]));
+  const messages = outcomes.flatMap(({ systemMessage }) => (systemMessage === undefined ? [] : [systemMessage]));
+  return {
+    ...(outcomes.some(({ decision }) => decision === "block") ? { decision: "block" as const } : {}),
+    ...(reasons.length === 0 ? {} : { reason: reasons.join("\n") }),
+    ...(messages.length === 0 ? {} : { systemMessage: messages.join("\n") }),
+  };
+}
+
+/** The outcome of the turn's sentence saying tests, a build or lint pass, and of its hand runs. */
+async function testsOutcome(
+  sentence: string | undefined,
+  session: Session,
+  parsed: Extract<Awaited<ReturnType<typeof readSession>>, { session: unknown }>,
+  input: HookStopInput,
+  context: OperationContext,
+  host: string,
+): Promise<HookStopOutput> {
+  const handRun = session.commands.findLast(
+    ({ command, exitCode }) => exitCode !== null && handRunWords(command) !== undefined,
+  );
+  if (sentence === undefined && handRun === undefined) {
+    return {};
+  }
+  const chosen = sentence === undefined ? handRun : chosenCommand(session);
+  const ran = chosen?.cwd ?? input.hook.cwd ?? context.checkout ?? host;
+  const judging = { ...context, workspace: (await workspaceAt(ran)) ?? host, checkout: ran };
+  const opened = await openWorkspace(judging);
+  if (receiptedSince(opened, instantOf(session.startedAt as Timestamp), await namesHere(opened))) {
+    return {};
+  }
+  const sessionRun = await mintSessionRun(
+    opened,
+    parsed,
+    session,
+    await sessionRoot(ran),
+    context.principalName,
+    (command) => handRunWords(command) !== undefined,
+  );
+  if (sentence === undefined) {
+    return {};
+  }
+  return checkedOrProposed(sentence, chosen, sessionRun, opened, judging);
+}
 
 export interface HookPostToolInput {
   /** The JSON Claude Code hands a `PostToolUse` hook on standard input. */

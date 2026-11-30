@@ -144,7 +144,7 @@ function renderImpactText(output: ClaimImpactOutput): string {
           `${already.length === 1 ? "1 claim the change also reaches already does" : `${already.length} claims the change also reaches already do`} not hold:`,
           ...already.flatMap(claimLines),
         ]),
-    `${held} and no change reaches ${output.untouched === 1 ? "it" : "them"}. After the change, claim_status checks each again.`,
+    `${held} and no change reaches ${output.untouched === 1 ? "it" : "them"}. After the change, \`musai status\` checks each again.`,
   ].join("\n");
 }
 

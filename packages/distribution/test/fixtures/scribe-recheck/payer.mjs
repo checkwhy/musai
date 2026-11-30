@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Model `misreads` swaps payer and payee in scenes the file `swap` lists, drops those in `drop`.
+// `misreads` swaps `swap` scenes, drops `drop` ones; `reader` drops `skip`, `skim` in a batch.
 const brief = readFileSync(0, "utf8");
 const model = process.argv[2];
 const passage = /<passage>\n([\s\S]*?)<\/passage>/.exec(brief)?.[1] ?? "";
@@ -9,7 +9,9 @@ const listed = (name) =>
   existsSync(join(process.cwd(), name)) ? readFileSync(join(process.cwd(), name), "utf8").trim().split(/\s+/) : [];
 const misreads = model === "misreads";
 const swap = misreads ? listed("swap") : [];
-const drop = misreads ? listed("drop") : [];
+const scenesAsked = [...passage.matchAll(/^Scene (\d+)\./gm)].length;
+const skipped = model === "reader" ? [...listed("skip"), ...(scenesAsked > 1 ? listed("skim") : [])] : [];
+const drop = misreads ? listed("drop") : skipped;
 const first = brief.startsWith("Scribe ");
 const scenes = [...passage.matchAll(/^Scene (\d+)\. (.*)$/gm)];
 appendFileSync(join(process.cwd(), "calls.log"), model + " " + scenes.map(([, n]) => n).join(",") + "\n");

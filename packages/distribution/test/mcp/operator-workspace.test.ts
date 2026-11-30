@@ -98,6 +98,7 @@ describe("an MCP server started naming no workspace, so it serves the operator's
       "render_markdown",
       "scribe_run",
       "timeline_check",
+      "view",
       "workspace_init",
     ]);
     const read = (await client.callTool({

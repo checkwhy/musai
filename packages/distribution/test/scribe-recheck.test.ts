@@ -239,6 +239,24 @@ describe("a scribe that rechecks where a bound breaks", () => {
     expect(await purse(context, "Bob")).toBe("8");
   }, 240_000);
 
+  test("lands nothing more where an earlier reader answers a later one's lines", async () => {
+    const context = await coins({ drop: "5", skip: "5 6", words: "yes" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    const { text } = (await verb(context, "musai.world/at", { world: "coins", at: "s6" })) as { text: string };
+    expect(text).toMatch(/^Ann purse -?\d+ .*\(sum of 4 statement\(s\)/m);
+    expect(text).toMatch(/^Cy purse -?\d+ .*\(sum of 3 statement\(s\)/m);
+  }, 240_000);
+
+  test("asks a reader that left out a scene two others read two ways for that scene alone", async () => {
+    const context = await coins({ swap: "5", skim: "5" });
+    const done = await runHandler(scribeRun, args, context);
+    expect(done.step).toBe("done");
+    expect(await purse(context, "Ann")).toBe("0");
+    expect(await purse(context, "Cy")).toBe("7");
+    expect((await calls(context)).filter((call) => call === "reader 5")).toEqual(["reader 5"]);
+  }, 240_000);
+
   test("refuses a recheck with no second model to read the scenes again", async () => {
     const context = await coins({});
     const { second: _second, third: _third, ...alone } = args;

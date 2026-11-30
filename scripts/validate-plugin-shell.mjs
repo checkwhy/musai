@@ -56,16 +56,20 @@ async function checkMcpRegistration() {
     const args = Array.isArray(server.args) ? server.args : [];
     const entryArg = args.find(
       /** @param {unknown} arg */
-      (arg) => typeof arg === "string" && arg.includes("packages/distribution/dist/bin/cli.js"),
+      (arg) => typeof arg === "string" && arg.endsWith("/bin/musai.mjs"),
     );
     if (entryArg === undefined) {
-      fail(`.mcp.json's own "${name}" server does not name packages/distribution/dist/bin/cli.js`);
+      fail(`.mcp.json's own "${name}" server does not run the plugin's bin/musai.mjs launcher`);
       continue;
     }
     const resolvedPath = resolve(resolveTemplatedPath(entryArg));
     if (!(await exists(resolvedPath))) {
-      fail(`.mcp.json's own "${name}" server names ${resolvedPath}, which does not exist after a build`);
+      fail(`.mcp.json's own "${name}" server names ${resolvedPath}, which does not exist`);
     }
+  }
+  const clone = join(repoRoot, "packages", "distribution", "dist", "bin", "cli.js");
+  if (!(await exists(clone))) {
+    fail(`the launcher finds this clone's musai at ${clone}, which does not exist after a build`);
   }
 }
 

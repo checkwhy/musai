@@ -537,7 +537,13 @@ output schema, an effect class and the authority it needs. None holds logic of i
   `SessionStart`, `PostToolUse` and `Stop` alone. The arrival
   note tells a new session, running nothing, which of the folder's claims no longer hold; the edit
   note names the claims a write moved; `status --if-changed` names them before a change; the stop check
-  refuses a turn that says tests pass with no receipt since the person last wrote.
+  refuses a turn that says tests pass with no receipt since the person last wrote. It reads the
+  report's other sentences too: merged into a branch, pushed, a pull request opened, CI green, each
+  checked as its own claim by git or the forge, the stock kinds behind a project's own `sentences`.
+  Agents do not reach for a ledger they are offered; the hook is how one is kept.
+- **Gates.** Every place musai stops work (the stop check, each sentence family, `status`'s exit)
+  is a person's setting under `gates`: block, warn or off. A loosened gate is named wherever it
+  bites, and a session that loosened one itself finds it blocking.
 - **GitHub Action.** Re-runs a committed workspace's checks and posts one Check Run; on a pull
   request it checks the base's tip and the merge in turn and keeps one comment naming what the
   change made false, never blaming it for what the base already broke.

@@ -78,6 +78,16 @@ function bound(line: string): string[] {
   return names.match(/[A-Za-z_$][\w$]*/g) ?? [];
 }
 
+/** The names a top-level declaration binds, which an import carried in would clash with. */
+function declared(line: string): string[] {
+  const named = /^(?:const|let|var|function\*?|class|async\s+function\*?)\s+([A-Za-z_$][\w$]*)/.exec(line);
+  if (named !== null) {
+    return [named[1]!];
+  }
+  const destructured = /^(?:const|let|var)\s*[{[]([^=]*)[}\]]\s*=/.exec(line);
+  return destructured === null ? [] : bound(`const ${destructured[1]!} = require("")`);
+}
+
 /** Each `//=>` of a JavaScript example made a check of the expression it follows. */
 function checkedSource(example: Example): { readonly source: string; readonly asserted: number } {
   // A page repeats a declaration from block to block, which one module refuses.
@@ -158,12 +168,7 @@ function checkedSource(example: Example): { readonly source: string; readonly as
     }
     asserted++;
   }
-  const own = new Set(
-    example.code
-      .split("\n")
-      .filter((line) => IMPORT.test(line))
-      .flatMap(bound),
-  );
+  const own = new Set(example.code.split("\n").flatMap((line) => (IMPORT.test(line) ? bound(line) : declared(line))));
   const carried: string[] = [];
   for (const { lang, code } of [...(example.before ?? [])].reverse()) {
     if (!JS.test(lang.toLowerCase())) {

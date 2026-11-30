@@ -8,31 +8,24 @@ verdict, or an answer.
 
 ## Installing it
 
-From a checkout of this repository, add the plugin from its own path:
-
 ```
-claude plugin marketplace add <this repository's path>
-claude plugin install musai@<marketplace name>
+claude plugin marketplace add checkwhy/musai
+claude plugin install musai@checkwhy
 ```
 
-Installing it starts the MCP server (`packages/distribution/dist/bin/cli.js mcp`) this
-repository's own build already produces — build the workspace first
-(`pnpm -r build`) so that entry point exists before a session starts.
+The plugin holds no musai of its own. `bin/musai.mjs` runs the one this machine has: the CLI
+`MUSAI_CLI` names, else the clone the plugin sits in once built, else `musai` on `PATH`
+(`npm install -g checkwhy`). With none, a session starts with one line saying so and the hooks
+check nothing. `musai init --hooks --user` installs the same hooks without the plugin.
 
 ## What ships today
 
-- **The manifest and the MCP registration** (`.claude-plugin/plugin.json`, `.mcp.json`):
-  installing the plugin is what starts the server the previous phases
-  built.
-- **`skills/musai-status`** — reads whether a claim holds, through the
-  `claim_status` tool or the equivalent CLI verb.
-- **Two hooks**, in `hooks/hooks.json`: a `SessionStart` hook reporting
-  what this machine has and needs (`doctor --json`), and a `Stop` hook
-  for a turn ending on "the tests pass" with no receipt minted since the
-  person's last message (`lab hook stop`): where the turn ran a test,
-  lint or build command at the repository's root and it succeeded, it
-  checks the claim by that command; otherwise it blocks once with the
-  `musai check` that would.
+- **The manifest and the MCP registration** (`.claude-plugin/plugin.json`, `.mcp.json`).
+- **`skills/musai-status`**, which reads whether a claim holds through `claim_status`.
+- **The hooks**, in `hooks/hooks.json`: at `SessionStart`, `doctor --json` and which claims here
+  no longer hold; after a Bash call or an edit, the claims it touches; at `Stop`, every sentence of
+  the turn's report musai can back (tests pass, merged, pushed, a pull request opened, CI green)
+  checked as its own claim, holding the turn back once where one does not hold.
 
 ## What does not ship yet, and why
 
@@ -42,8 +35,6 @@ repository's own build already produces — build the workspace first
   capability nobody built.
 - **`commands/`** — no slash command reaches anything a skill does not
   already reach; nothing here needs one yet.
-- **A marketplace file** — distribution is a later concern; this phase
-  installs the plugin from the repository's own path.
 
 Each of these is a decision, not an oversight.
 
@@ -51,9 +42,9 @@ Each of these is a decision, not an oversight.
 
 Claude Code's own hook configuration runs a `command` field as a single
 shell command string — there is no argument-array form in the schema
-the installed client actually validates against. Both hooks here are
+the installed client actually validates against. Every hook here is
 written as one portable command line with no shell operators (no pipe,
-no `&&`, no chaining, no interposed script file): `node`, an absolute
+no `&&`, no chaining): `node`, the launcher by an absolute
 path built from `$CLAUDE_PLUGIN_ROOT`, and a fixed argument list. That
 is the closest a single required shell-command string can come to exec
 form — never a second `.sh` file, which this project's platform
