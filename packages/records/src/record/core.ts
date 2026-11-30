@@ -2,6 +2,7 @@ import type { VersionString } from "../canonical/numbers.js";
 import type { SlotCore } from "../conditions/slot-contribution.js";
 import type { ClaimTypeDeclaration } from "./claim-types.js";
 import type { ModuleManifest } from "./kinds/module.js";
+import type { RunRecord } from "./kinds/run.js";
 
 /** A module the distribution ships: its own build is trusted by the binary, not by the log. */
 export interface ShippedModule {
@@ -9,6 +10,8 @@ export interface ShippedModule {
   readonly version: VersionString;
   readonly manifest: ModuleManifest;
   readonly bundleBytes: Uint8Array;
+  /** Carried, a workspace holding only another build of it installs this one as it opens. */
+  readonly buildReceipt?: RunRecord;
 }
 
 /** What a distribution names as its core, so the kernel reads its slots, its declarative rule and

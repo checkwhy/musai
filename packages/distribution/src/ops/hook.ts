@@ -39,7 +39,7 @@ import { DECLARATIVE_RULE } from "../core.js";
 import { withoutReferences } from "../draft.js";
 import { type GateMode, type Gates, gateMode, gatesFromConfig } from "../gates.js";
 import {
-  installShippedBuilds,
+  installHarness,
   type MintedSession,
   mintSessionRun,
   readSession,
@@ -459,12 +459,8 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
       return {};
     }
     const hosting = { ...context, workspace: host };
-    const shipped = (await context.core?.shipped?.()) ?? [];
     const first = await openWorkspace(hosting);
-    const parsed = await readSession(
-      (await installShippedBuilds(first, shipped)) ? await openWorkspace(hosting) : first,
-      transcript,
-    );
+    const parsed = await readSession((await installHarness(first)) ? await openWorkspace(hosting) : first, transcript);
     if ("refusal" in parsed) {
       return { systemMessage: `musai read no session from this transcript: ${parsed.refusal}` };
     }
@@ -475,7 +471,7 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
     const where = input.hook.cwd ?? context.checkout ?? host;
     const reading = { ...context, workspace: (await workspaceAt(where)) ?? host, checkout: where };
     const held = await openWorkspace(reading);
-    const opened = (await installShippedBuilds(held, shipped)) ? await openWorkspace(reading) : held;
+    const opened = (await installHarness(held)) ? await openWorkspace(reading) : held;
     const { config } = await opened.storage.trust();
     const loosenedHere = session.commands.some(({ command }) => LOOSENING.test(command));
     const gates = loosenedHere ? {} : gatesFromConfig(config);

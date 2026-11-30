@@ -89,7 +89,6 @@ import {
   familyHeading,
   memberControl,
 } from "../family.js";
-import { installShippedBuilds } from "../hook/session.js";
 import { missedProgramsDetail, missingProgramOf, programHere } from "../missing-program.js";
 import {
   filledScript,
@@ -2254,9 +2253,6 @@ async function checkOne(
 ): Promise<CheckRunOutput> {
   const plain = withMember(judgeOf(input), member);
   let opened = await openWorkspace(context);
-  if (context.mode !== "plan" && (await installShippedBuilds(opened, (await context.core?.shipped?.()) ?? [], false))) {
-    opened = await openWorkspace(context);
-  }
   if ("rule" in plain) {
     await assertInstalledRule(opened, plain.rule);
   }

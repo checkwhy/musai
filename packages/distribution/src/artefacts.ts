@@ -63,7 +63,9 @@ export function shippedModules(): Promise<readonly ShippedModule[]> {
   shipped ??= Promise.all(
     ARTEFACTED.map((module) =>
       readDistributionArtefacts(module).then(
-        ({ name, version, manifest, bundleBytes }): ShippedModule[] => [{ name, version, manifest, bundleBytes }],
+        ({ name, version, manifest, bundleBytes, buildReceipt }): ShippedModule[] => [
+          { name, version, manifest, bundleBytes, buildReceipt },
+        ],
         () => [],
       ),
     ),

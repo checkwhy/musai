@@ -533,7 +533,8 @@ output schema, an effect class and the authority it needs. None holds logic of i
   writes, and the answer echoes it with the lines each row rests on: the proof covers the
   expression, so the seam between the person's words and the ledger stays in view. Its instructions tell a model at connection when to reach for `check_run` and where the
   claims go.
-- **Claude Code plugin.** A thin shell: the MCP registration, one skill, and hooks on
+- **Claude Code plugin.** A thin shell: the MCP registration (public verbs only, since the
+  plugin reaches every model its user runs), one skill, and hooks on
   `SessionStart`, `PostToolUse` and `Stop` alone. The arrival
   note tells a new session, running nothing, which of the folder's claims no longer hold; the edit
   note names the claims a write moved; `status --if-changed` names them before a change; the stop check

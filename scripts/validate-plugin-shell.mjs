@@ -62,6 +62,10 @@ async function checkMcpRegistration() {
       fail(`.mcp.json's own "${name}" server does not run the plugin's bin/musai.mjs launcher`);
       continue;
     }
+    // Every user of the plugin gets these tools; the lab ones push to any remote and drop scopes.
+    if (args.includes("--lab")) {
+      fail(`.mcp.json's own "${name}" server serves the lab verbs to every model the plugin reaches`);
+    }
     const resolvedPath = resolve(resolveTemplatedPath(entryArg));
     if (!(await exists(resolvedPath))) {
       fail(`.mcp.json's own "${name}" server names ${resolvedPath}, which does not exist`);

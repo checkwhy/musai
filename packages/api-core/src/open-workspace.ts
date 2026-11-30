@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IndexRebuilt } from "@musai/fold";
-import type { RuleOutput } from "@musai/modules";
-import type { AttestationRecord, RecordId } from "@musai/records";
+import { installModule, type RuleOutput } from "@musai/modules";
+import type { AttestationRecord, RecordId, ShippedModule } from "@musai/records";
 import type { Store, WorkspaceStore } from "@musai/store";
 import type { Attestation, RoleMatrix } from "@musai/trust";
 import type { OperationContext } from "./context.js";
 import { invokeContribution } from "./contribution.js";
+import { otherBuilds } from "./module-admission.js";
 import { givesPrincipalClass, makerFirst, signatureCheck } from "./signature-check.js";
 import { initStoreOf, Workspace, writerFor } from "./workspace.js";
 import { ownSigningKey } from "./workspace-signer.js";
@@ -112,8 +113,40 @@ export async function openWorkspace(context: OperationContext): Promise<Workspac
       return response.ok ? (response.output as RuleOutput) : { kind: "error", error: response.error };
     },
   });
+  if (await installedOverOtherBuilds(opened, context)) {
+    opened.close();
+    return openWorkspace(context);
+  }
   openedInCall.getStore()?.opened.push(opened);
   return opened;
+}
+
+/** Installs this build of each shipped module held here only as another build no install vouches
+ * for, as `init` would, so an upgraded musai reads by its own rules; a plan only says so. */
+async function installedOverOtherBuilds(opened: Workspace, context: OperationContext): Promise<boolean> {
+  const shipped = (await context.core?.shipped?.()) ?? [];
+  const running = new Set(opened.index.installedModuleRecords().map(({ name }) => name));
+  const names = otherBuilds(opened.index, (id) => opened.read(id), shipped).filter((name) => !running.has(name));
+  if (context.mode === "plan") {
+    for (const name of names) {
+      await context.reportNotice?.(`${name} here is another build than this musai ships; musai init installs this one`);
+    }
+    return false;
+  }
+  const installing = shipped.filter(
+    (module): module is ShippedModule & Required<Pick<ShippedModule, "buildReceipt">> =>
+      names.includes(module.name) && module.buildReceipt !== undefined,
+  );
+  for (const module of installing) {
+    const receipt = await opened.store.put("run", module.buildReceipt);
+    const { name, version, manifest, bundleBytes } = module;
+    await installModule(name, version, manifest, bundleBytes, receipt, opened.store, opened.blobs, opened.index);
+  }
+  if (installing.length > 0) {
+    const named = installing.map(({ name }) => name).join(", ");
+    await context.reportNotice?.(`installed this musai's build of ${named} over the other build held here`);
+  }
+  return installing.length > 0;
 }
 
 function attestationsFor(opened: Workspace, subject: RecordId, principal?: string): readonly Attestation[] {

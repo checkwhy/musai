@@ -262,7 +262,7 @@ describe("workspace.init@1", () => {
     expect(made("musai.core")).toBe(0);
   });
 
-  test("doctor names a shipped module held here as another build until init installs this build's", async () => {
+  test("a plan's doctor names a shipped module held here as another build; a performing one installs this build's", async () => {
     const world = await readDistributionArtefacts("world");
     await runHandler(workspaceInit, { workspace }, { core: MUSAI_CORE, workspace, scope, now });
     {
@@ -274,16 +274,16 @@ describe("workspace.init@1", () => {
         opened.index,
       );
     }
-    const row = async () =>
-      (await runHandler(doctorRun, {}, { core: MUSAI_CORE, workspace, scope, now })).local.find(
+    const row = async (mode: "plan" | "perform") =>
+      (await runHandler(doctorRun, {}, { core: MUSAI_CORE, workspace, scope, now, mode })).local.find(
         ({ name }) => name === "shipped modules",
       );
-    expect(await row()).toMatchObject({
+    expect(await row("plan")).toMatchObject({
       ok: false,
       detail: expect.stringMatching(/^musai\.world here is another build/),
     });
-    await runHandler(workspaceInit, { workspace }, { core: MUSAI_CORE, workspace, scope, now });
-    expect((await row())?.ok).toBe(true);
+    expect((await row("perform"))?.ok).toBe(true);
+    expect((await row("plan"))?.ok).toBe(true);
   });
 
   test("a shipped module installed, replaced by another build, then installed again resolves to the last install, no earlier one beside it", async () => {

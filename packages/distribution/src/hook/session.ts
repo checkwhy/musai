@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { actingPrincipal, invokeContribution, otherBuilds, type Workspace } from "@musai/api-core";
+import { actingPrincipal, invokeContribution, type Workspace } from "@musai/api-core";
 import {
   BRIEF_MEDIA_TYPE,
   CREW_MEDIA_TYPE,
@@ -19,7 +19,6 @@ import {
   type RunRecipe,
   rawId,
   readEntryFor,
-  type ShippedModule,
   type Timestamp,
   timestampFrom,
   versionString,
@@ -95,24 +94,14 @@ function transcriptParsers(opened: Workspace) {
     .filter((contribution) => contribution.entry.id.endsWith(TRANSCRIPT_PARSER));
 }
 
-/** Installs the Claude Code harness where no transcript parser is, and this musai's build of each
- * module the workspace holds another build of, so a hook's workspace runs without `init`. */
-export async function installShippedBuilds(
-  opened: Workspace,
-  shipped: readonly ShippedModule[],
-  withHarness = true,
-): Promise<boolean> {
-  const stale = new Set(otherBuilds(opened.index, (id) => opened.read(id), shipped));
-  const harness = withHarness && transcriptParsers(opened).length === 0;
-  if (!harness && stale.size === 0) {
+/** Installs the Claude Code harness where no transcript parser is, so a hook's workspace runs
+ * without `init`. */
+export async function installHarness(opened: Workspace): Promise<boolean> {
+  if (transcriptParsers(opened).length > 0) {
     return false;
   }
-  const artefacts = Object.entries(await everyDistributionArtefact()).filter(
-    ([key, module]) => stale.has(module.name) || (harness && key === "harness"),
-  );
-  for (const [, module] of artefacts) {
-    await installDistributionModule(module, opened.store, opened.blobs, opened.index);
-  }
+  const { harness } = await everyDistributionArtefact();
+  await installDistributionModule(harness, opened.store, opened.blobs, opened.index);
   return true;
 }
 
