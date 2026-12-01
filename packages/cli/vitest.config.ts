@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [staveText()],
   resolve: { alias: workspaceSourceAliases() },
   test: {
+    // A suite reads reports by the kinds' patterns; a model reader is asked only by a live test.
+    env: { MUSAI_READER: "regex" },
     include: ["test/**/*.test.ts"],
     setupFiles: [
       "@musai/test-support/index-guard",

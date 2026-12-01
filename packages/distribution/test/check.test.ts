@@ -1044,6 +1044,29 @@ describe("check: a sentence and a command become a claim and a receipt", () => {
     expect(two).toMatchObject({ label: "fails", exitCode: 2 });
   }, 120_000);
 
+  test("a denying sentence holds where its command exits 1, fails on 0, and names no other answer", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "musai-check-denies-"));
+    scratch.push(dir);
+    const context = standingIn(await workspaceOutside(), dir);
+
+    const denied = await runHandler(
+      checkRun,
+      { statement: "it does not exit 0", command: ["node", "-e", "process.exit(1)"], denies: true },
+      context,
+    );
+    const contradicted = await runHandler(
+      checkRun,
+      { statement: "it does not exit 1", command: ["node", "-e", "process.exit(0)"], denies: true },
+      context,
+    );
+
+    expect(denied).toMatchObject({ label: "holds", exitCode: 1 });
+    expect(contradicted).toMatchObject({ label: "fails", exitCode: 0 });
+    await expect(
+      runHandler(checkRun, { statement: "s", command: ["node"], denies: true, expect: "1" }, context),
+    ).rejects.toMatchObject({ detail: expect.stringContaining("a denying sentence holds where") });
+  }, 120_000);
+
   test("a command outliving its timeout leaves a receipt that says so, and the claim reads undecided", async () => {
     const dir = await mkdtemp(join(tmpdir(), "musai-check-timeout-"));
     scratch.push(dir);

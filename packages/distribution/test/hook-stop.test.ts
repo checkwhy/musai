@@ -253,7 +253,7 @@ describe("the Stop hook: a pass sentence with no receipt this turn is checked or
     const output = await runHandler(hookStop, { hook: { transcript_path: path, cwd: dir } }, context);
 
     expect(output.decision).toBe("block");
-    expect(output.systemMessage).toMatch(/^This session set musai's gates/);
+    expect(output.systemMessage).toMatch(/^This session set what musai's gates, kinds, reader or durable texts are/);
   }, 60_000);
 
   test("blocks once naming the minted claim where the check the turn ran fails", async () => {

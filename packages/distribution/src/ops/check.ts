@@ -129,6 +129,8 @@ export interface CheckRunInput {
   readonly timeout?: number;
   /** The exit codes that decide the sentence does not hold, where 1 alone does not. */
   readonly failsWith?: readonly number[];
+  /** The sentence denies what the command shows: it holds where the command exits 1, fails on 0. */
+  readonly denies?: boolean;
   /** Values `{target}` stands for in the command and inputs: one claim each, one family. */
   readonly targets?: readonly string[];
   /** A target the command runs on beside each, whose answer shows it can answer otherwise. */
@@ -174,6 +176,8 @@ interface Member {
 interface Answer {
   readonly deadlineSeconds?: number;
   readonly failsWith?: readonly number[];
+  /** Set where the sentence denies what the command shows, so exit 1 holds it and 0 fails it. */
+  readonly denies?: true;
   /** The value the last printed line reads, where the command answers by one and not its exit. */
   readonly value?: { readonly expect: string; readonly within?: string };
 }
@@ -609,7 +613,7 @@ const SECRET_INPUT = "secret:";
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function judgeOf(input: CheckRunInput): Judge {
-  const { command, rule, parameters, tool = [], reads, timeout, failsWith, expect, within } = input;
+  const { command, rule, parameters, tool = [], reads, timeout, failsWith, expect, within, denies } = input;
   const named = input.input ?? [];
   const inputs = named.filter((spec) => !spec.startsWith(SECRET_INPUT));
   const secrets = named.flatMap((spec) => (spec.startsWith(SECRET_INPUT) ? [spec.slice(SECRET_INPUT.length)] : []));
@@ -629,10 +633,11 @@ function judgeOf(input: CheckRunInput): Judge {
       timeout !== undefined ||
       (failsWith ?? []).length > 0 ||
       expect !== undefined ||
-      within !== undefined
+      within !== undefined ||
+      denies === true
     ) {
       throw refused(
-        `refusing to check: --tool, --input, --reads, --timeout, --fails-with, --expect and --within say how a command runs and answers, and ${rule} asks for its own runs`,
+        `refusing to check: --tool, --input, --reads, --timeout, --fails-with, --denies, --expect and --within say how a command runs and answers, and ${rule} asks for its own runs`,
         rule,
       );
     }
@@ -676,7 +681,7 @@ function judgeOf(input: CheckRunInput): Judge {
     inputs: [...new Set(inputs)],
     ...(secrets.length === 0 ? {} : { secrets: [...new Set(secrets)].sort() }),
     reads: reads === undefined ? undefined : readPaths(reads),
-    answer: answerOf(timeout, failsWith, expect, within),
+    answer: answerOf(timeout, failsWith, expect, within, denies === true),
   };
 }
 
@@ -726,7 +731,14 @@ function answerOf(
   failsWith: readonly number[] | undefined,
   expect?: string,
   within?: string,
+  denies = false,
 ): Answer {
+  if (denies && (expect !== undefined || (failsWith ?? []).length > 0)) {
+    throw refused(
+      "refusing to check: a denying sentence holds where the command exits 1 and fails where it exits 0, so --expect and --fails-with have nothing to name",
+      expect ?? String(failsWith![0]),
+    );
+  }
   if (failsWith?.includes(0) === true) {
     throw refused("refusing to check: --fails-with names 0, the exit that says the sentence holds", "0");
   }
@@ -742,6 +754,7 @@ function answerOf(
   return {
     ...(timeout === undefined ? {} : { deadlineSeconds: timeout }),
     ...(codes === undefined || (codes.length === 1 && codes[0] === 1) ? {} : { failsWith: codes }),
+    ...(denies ? { denies: true as const } : {}),
     ...(value === undefined ? {} : { value }),
   };
 }
@@ -1115,17 +1128,19 @@ function checkConditions(
           ]),
     ],
     expectations: [
-      ...(answer.value === undefined
-        ? [{ kind: "exitCodeIs", recipe: "check", value: 0, ...failsWith }]
-        : [
-            { kind: "exitCodeIs", recipe: "check", value: 0, failsWith: [] },
-            {
-              kind: "valueIs",
-              selector: { recipe: "check", field: "output" },
-              value: answer.value.expect,
-              ...(answer.value.within === undefined ? {} : { within: answer.value.within }),
-            },
-          ]),
+      ...(answer.denies === true
+        ? [{ kind: "exitCodeIs", recipe: "check", value: 1, failsWith: [0] }]
+        : answer.value === undefined
+          ? [{ kind: "exitCodeIs", recipe: "check", value: 0, ...failsWith }]
+          : [
+              { kind: "exitCodeIs", recipe: "check", value: 0, failsWith: [] },
+              {
+                kind: "valueIs",
+                selector: { recipe: "check", field: "output" },
+                value: answer.value.expect,
+                ...(answer.value.within === undefined ? {} : { within: answer.value.within }),
+              },
+            ]),
       ...(control === undefined
         ? []
         : [
@@ -1973,6 +1988,11 @@ export const checkRun: OperationDescriptor<CheckRunInput, CheckRunOutput> = {
         description:
           "the exit codes that mean the command ran and decided the sentence does not hold; absent, 1 alone: 0 holds, 1 fails, and any other exit, a signal or the timeout reads open, undecided",
       },
+      denies: {
+        type: "boolean",
+        description:
+          'the sentence denies what the command shows, as "feature-x is not merged into dev" over git merge-base --is-ancestor: exit 1 holds it, 0 fails it, any other exit reads open',
+      },
       targets: {
         type: "array",
         items: { type: "string", minLength: 1 },
@@ -2076,6 +2096,7 @@ export const checkRun: OperationDescriptor<CheckRunInput, CheckRunOutput> = {
       "input",
       "timeout",
       "failsWith",
+      "denies",
       "targets",
       "control",
       "controlExpects",
@@ -2495,6 +2516,12 @@ async function withRevertedControl(
     return judge;
   }
   const subject = input.without.join(", ");
+  if ("command" in judge && judge.answer.denies === true) {
+    throw refused(
+      "refusing to check without paths: the run beside the check must answer no, and a denying sentence's command answers no where it holds",
+      subject,
+    );
+  }
   if ("command" in judge && judge.answer.value !== undefined) {
     throw refused(
       "refusing to check without paths: the run beside the check must answer no, and a check expecting a value answers by what it prints, not yes or no",

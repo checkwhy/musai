@@ -82,9 +82,10 @@ describe("a draft audited before it leaves", () => {
     );
 
     expect(backed.label).toBe("holds");
-    expect(unbacked).toMatchObject({ label: "open", every: true, counts: { holds: 1, "no claim": 1 } });
+    expect(unbacked).toMatchObject({ label: "open", every: true, counts: { holds: 1, unbacked: 1 } });
     expect(unbacked.sentences[0]).toMatchObject({
-      state: "no claim",
+      state: "unbacked",
+      via: "read",
       next: [{ operation: "check.run" }, { operation: "claim.cite" }],
     });
   });
@@ -165,7 +166,10 @@ describe("a draft audited before it leaves", () => {
         state: "stale",
         claim: cited,
         reason: "stale",
-        next: [{ operation: "claim.cite", input: { statement: CITED, from: ["lib.js#L1-L3"] } }],
+        next: [
+          { operation: "claim.cite", input: { statement: CITED, from: ["lib.js#L1-L3"] } },
+          { operation: "claim.drop", input: { claim: cited } },
+        ],
       },
     ]);
     expect(audit.label).toBe("open");

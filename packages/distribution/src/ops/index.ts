@@ -19,6 +19,7 @@ import { keyList, keyRotate } from "./key.js";
 import { moduleBuild, moduleTest } from "./module.js";
 import { narrowAdopt } from "./narrow.js";
 import { privateDeclare } from "./private.js";
+import { claimRead } from "./read.js";
 import { remoteFetch, remotePush } from "./remote.js";
 import { renderMarkdown } from "./render.js";
 import { rulingMake } from "./ruling.js";
@@ -38,9 +39,10 @@ export const ALL_OPERATIONS: readonly OperationDescriptor[] = [
   blobImport,
   checkRun,
   claimCite,
-  claimDrop,
   claimImpact,
   claimList,
+  claimDrop,
+  claimRead,
   claimScript,
   claimStatus,
   claimTrace,

@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [staveText()],
   resolve: { alias: workspaceSourceAliases() },
   test: {
+    // A suite reads reports by the kinds' patterns; a model reader is asked only by a live test.
+    env: { MUSAI_READER: "regex" },
     // Tests and hooks initialise workspaces through git and install modules, starting processes.
     testTimeout: 30_000,
     hookTimeout: 30_000,

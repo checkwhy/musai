@@ -7,16 +7,8 @@ import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import {
-  claimsOfDocs,
-  claimsOfStatus,
-  commentOf,
-  harms,
-  headlineOf,
-  MARKER,
-  truthDiff,
-  upsertComment,
-} from "./truth-diff.mjs";
+import { upsertComment } from "./comment.mjs";
+import { claimsOfDocs, claimsOfStatus, commentOf, harms, headlineOf, MARKER, truthDiff } from "./truth-diff.mjs";
 
 const run = promisify(execFile);
 const CLI = fileURLToPath(new URL("../packages/distribution/dist/bin/cli.js", import.meta.url));
@@ -121,7 +113,7 @@ test("a docs example is one claim per target, placed on its line, with what it p
 function commentsApi(/** @type {{ id: number, body: string }[]} */ comments) {
   /** @type {{ url: string, method: string, body?: string }[]} */
   const sent = [];
-  /** @type {import("./truth-diff.mjs").Fetcher} */
+  /** @type {import("./comment.mjs").Fetcher} */
   const fetcher = async (url, init) => {
     sent.push({ url, method: init.method, body: init.body });
     if (init.method === "GET") {
@@ -149,7 +141,7 @@ test("edits the comment it posted before, found past the first page, instead of 
       "PATCH https://api.github.test/repos/owner/repo/issues/comments/555",
     ],
   );
-  assert.equal(JSON.parse(/** @type {string} */ (sent[2].body)).body, `${MARKER}\nnew`);
+  assert.equal(JSON.parse(/** @type {string} */ (sent[2].body)).body, `${MARKER}\nnew\n`);
 });
 
 test("posts the comment where the pull request holds none", async () => {
@@ -160,7 +152,7 @@ test("posts the comment where the pull request holds none", async () => {
 });
 
 test("a refused comment names the status alone, never the token", async () => {
-  /** @type {import("./truth-diff.mjs").Fetcher} */
+  /** @type {import("./comment.mjs").Fetcher} */
   const fetcher = async () => new Response(`Resource not accessible by integration ${API.token}`, { status: 403 });
 
   const refusal = await upsertComment("body", API, fetcher).then(
@@ -168,7 +160,7 @@ test("a refused comment names the status alone, never the token", async () => {
     (error) => error,
   );
 
-  assert.equal(refusal.message, "finding the truth-diff comment was refused with 403");
+  assert.equal(refusal.message, "finding the musai comment was refused with 403");
 });
 
 test("checks the base and the head in turn, its workspace's own writes aside, and comments what the change made false", async (t) => {

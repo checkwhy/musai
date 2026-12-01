@@ -82,7 +82,7 @@ describe("a check on what git's refs hold reads each ref it names, so a move of 
     expect(checked.refs).toBeUndefined();
   }, 120_000);
 
-  test("an arriving session is told of a note bound outside the repository, once, with the note", async () => {
+  test("an arriving session is told of a note bound outside the repository, rerun, with the note", async () => {
     const { dir, context } = await repository();
     const checked = await runHandler(checkRun, { statement: "feat is not merged", command: NOT_MERGED }, context);
     const notes = await makeCheckout();
@@ -98,7 +98,7 @@ describe("a check on what git's refs hold reads each ref it names, so a move of 
       "- 1 footnoted in notes, named below with the note",
     );
     expect(started.hookSpecificOutput?.additionalContext).toContain(
-      `- stale · ${memory}:2 "feat is not merged." · musai status ${checked.short}`,
+      `- fails · ${memory}:2 "feat is not merged." · musai status ${checked.short}`,
     );
   }, 120_000);
 });

@@ -12,7 +12,8 @@ const MUSAI_INSTRUCTIONS = [
   "the command that shows it and keeps the result, which goes stale when a file it read changes; where",
   "no command can show it, claim_cite keeps the lines or URL it was read from instead, ranked below a run",
   "and stale when those bytes change. Before a pull request body, an issue or a memory file leaves,",
-  "draft_audit reports each of its sentences as holds, stale or no claim, with the call that backs it;",
+  "draft_audit reads the claims each of its sentences makes and reports it as holds, fails, stale,",
+  "unbacked or opinion, with the call that backs it;",
   "for an essay or report footnoting its sources it also checks every quotation against the source cited",
   "and lists what falls with each source. If the person says some files must never leave, mark them",
   "with private_declare first. The rest is for a text rather than a command. To turn a text (a",
@@ -53,6 +54,7 @@ const MUSAI_TOOL_META: Readonly<Record<string, Readonly<Record<string, unknown>>
     [ALWAYS_LOAD]: true,
     [SEARCH_HINT]: "list what was already checked here, claims checklist, mark notes",
   },
+  claim_read: { [SEARCH_HINT]: "list the claims a reply, pull request body or note makes, as JSON for a program" },
   claim_drop: { [SEARCH_HINT]: "remove, retract or forget a wrong claim, mistyped sentence, stop checking it" },
   claim_cite: { [SEARCH_HINT]: "back a sentence with the lines or page it was read from, cite a source" },
   draft_audit: {

@@ -284,6 +284,11 @@ Given `against: ${{ github.event.pull_request.base.sha }}`, it checks the base a
 turn and keeps one comment on the pull request saying what the change made false, never blaming it
 for what the base already broke ([action/truth-diff.md](action/truth-diff.md)).
 
+Given `claims: true`, it reads what the pull request says, its body and commit messages, and
+answers each claim with what GitHub already published: "tests pass" on a head whose test job failed
+reads contradicted, "adds tests" with no test file in the diff too, and a diff that rewrites the CI
+configuration or deletes tests without a word about it is named ([action/pr-claims.md](action/pr-claims.md)).
+
 ## How a check runs
 
 A check runs in a declared environment, never the shell's: its `PATH` holds the programs the claim

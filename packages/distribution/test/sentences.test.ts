@@ -1,11 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { commandOf, DEFAULT_SENTENCES, githubRepository, type RefLookup, saidSentences } from "../src/sentences.js";
+import {
+  commandOf,
+  DEFAULT_SENTENCES,
+  familyOf,
+  githubRepository,
+  isGrounded,
+  type RefLookup,
+  saidSentences,
+} from "../src/sentences.js";
 
 const HEAD = "a".repeat(40);
 
 function lookup(refs: readonly string[], upstream?: string): RefLookup {
   return {
     head: async () => HEAD,
+    commit: async (abbreviated) => (abbreviated.startsWith("1234567") ? `1234567${"0".repeat(33)}` : undefined),
     branch: async () => "feature",
     upstream: async () => upstream,
     exists: async (ref) => refs.includes(ref),
@@ -53,6 +62,84 @@ describe("an agent's report read for the sentences git can back", () => {
     expect(saidSentences(["I merged feature into it."], DEFAULT_SENTENCES)).toEqual([]);
     expect(saidSentences(["I have not pushed to dev yet."], DEFAULT_SENTENCES)).toEqual([]);
     expect(saidSentences(["Nothing was merged."], DEFAULT_SENTENCES)).toEqual([]);
+  });
+
+  test("backs a branch said to hold the work, in a report's usual spellings", async () => {
+    for (const sentence of [
+      "The four fixes are on dev.",
+      "It's on `dev` at 1234567a.",
+      "Two fixes landed on dev (1234567a).",
+      "The new README is on public main at 1234567a.",
+      "Add `musai drop` to retire a wrong claim (dev 1234567a).",
+      "`dev` on GitHub is now at 1234567a.",
+    ]) {
+      expect(saidSentences([sentence], DEFAULT_SENTENCES).map(({ kind }) => kind.name.split("/")[0])).toEqual([
+        "merged",
+      ]);
+    }
+  });
+
+  test("reads a release a sentence is said to hold on as no branch", () => {
+    expect(saidSentences(["Bug 3 is gone on 6.5.1.", "Fixed on v2.0."], DEFAULT_SENTENCES)).toEqual([]);
+  });
+
+  test("checks the commit a sentence names rather than the head, and refuses one it lacks", async () => {
+    expect(await commandsFor("The fix is merged into dev as 1234567a.", ["dev"])).toEqual([
+      { command: ["git", "merge-base", "--is-ancestor", `1234567${"0".repeat(33)}`, "dev"] },
+    ]);
+    expect(await commandsFor("It's on dev at 89abcde1.", ["dev"])).toEqual([
+      { unfilled: "there is no commit 89abcde1 here" },
+    ]);
+  });
+
+  test("reads each clause on its own, so a denied merge leaves the push it sits beside", () => {
+    const said = saidSentences(["Branch pushed for review, not merged into dev."], DEFAULT_SENTENCES);
+
+    expect(said.map(({ kind }) => kind.name)).toEqual(["pushed"]);
+    expect(saidSentences(["Nothing is pushed yet."], DEFAULT_SENTENCES)).toEqual([]);
+  });
+
+  test("a clause saying a merge is still to come claims none in a report", () => {
+    expect(saidSentences(["The branch is being merged into dev."], DEFAULT_SENTENCES)).toEqual([]);
+    expect(saidSentences(["Waiting for it to be pushed to main."], DEFAULT_SENTENCES)).toEqual([]);
+  });
+
+  test("read for denials, a negated or pending clause denies what its kind shows", () => {
+    const said = saidSentences(
+      ["Branch fix-x pushed to origin, not merged into dev.", "The scribe branch is being merged into dev."],
+      DEFAULT_SENTENCES,
+      { denied: true },
+    );
+
+    expect(said.map(({ kind, stance }) => [familyOf(kind), stance])).toEqual([
+      ["merged", "denied"],
+      ["pushed", "asserted"],
+      ["merged", "denied"],
+    ]);
+  });
+
+  test("a denial is read only where its kind answers by an exit, which a denial inverts", () => {
+    expect(saidSentences(["CI is not green on 1234567a."], DEFAULT_SENTENCES, { denied: true })).toEqual([]);
+  });
+
+  test("checks the branch a sentence names as its subject rather than the head", async () => {
+    const [named] = saidSentences(["Branch claude/fix-x is merged into dev."], DEFAULT_SENTENCES);
+    const [thread] = saidSentences(["The work on claude/project-thread-ab12cd is on dev."], DEFAULT_SENTENCES);
+
+    expect(await commandOf(named!, lookup(["dev", "origin/claude/fix-x"]))).toEqual({
+      command: ["git", "merge-base", "--is-ancestor", "origin/claude/fix-x", "dev"],
+    });
+    expect(thread!.groups["subject"]).toBe("claude/project-thread-ab12cd");
+  });
+
+  test("a sentence is grounded only where it names what its command checks", () => {
+    const grounded = (sentence: string) =>
+      saidSentences([sentence], DEFAULT_SENTENCES, { denied: true }).map(isGrounded);
+
+    expect(grounded("Merged into dev at 1234567a.")).toEqual([true]);
+    expect(grounded("Branch fix-x is not merged into dev.")).toEqual([true]);
+    expect(grounded("Merged into dev.")).toEqual([false]);
+    expect(grounded("Pushed.")).toEqual([false]);
   });
 
   test("names what the repository lacks rather than guessing a ref", async () => {

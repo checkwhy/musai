@@ -2,7 +2,8 @@ name: musai
 description: >-
   Re-check a committed musai workspace's claims on this commit and post one Check Run, or, given
   docs, check every code example of a docs tree and annotate each that does not run as its page shows;
-  given a commit to diff against, comment on the pull request what the change made false.
+  given a commit to diff against, comment on the pull request what the change made false; given
+  claims, comment how each claim a pull request's text makes stands against what GitHub published.
 inputs:
   package:
     description: The package carrying musai, an npm spec or a tarball's path.
@@ -53,6 +54,27 @@ inputs:
       A path in the tree to the musai CLI that checks it, for a repository that builds musai itself;
       each side is then checked by its own build.
     default: ""
+  claims:
+    description: >-
+      Set to true to read the pull request's body and commit messages for claims and comment how
+      each stands against the CI results GitHub published and the diff.
+    default: ""
+  reader:
+    description: The reader of the pull request's text, model or regex; unset, model where a key is given.
+    default: ""
+  model-key:
+    description: An Anthropic API key for the model reader; without one the regex reader reads.
+    default: ""
+  fail-on:
+    description: Set to contradicted to fail the check on a claim the evidence contradicts; unset, it warns.
+    default: ""
+  quiet:
+    description: The omission rules to turn off, as a JSON array, such as ["dependencies"].
+    default: ""
+outputs:
+  observation:
+    description: A file holding the CI results and diff the claims were judged against, with each verdict.
+    value: ${{ steps.claims.outputs.observation }}
 runs:
   using: composite
   steps:
@@ -65,6 +87,10 @@ runs:
       run: npm install --global --no-audit --no-fund "$PACKAGE"
       env:
         PACKAGE: ${{ inputs.package }}
+
+    - if: inputs.claims == 'true' && inputs.model-key != ''
+      shell: bash
+      run: npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.333
 
     # The workspace from the last run, so only examples whose page or target moved run again.
     - if: inputs.docs != ''
@@ -101,7 +127,7 @@ runs:
         KNOWN: ${{ inputs.known }}
 
     # Exits 7 when a claim does not hold, after the Check Run says which.
-    - if: inputs.docs == '' && inputs.against == ''
+    - if: inputs.docs == '' && inputs.against == '' && inputs.claims != 'true'
       shell: bash
       run: node "$GITHUB_ACTION_PATH/check-run.mjs"
       env:
@@ -127,3 +153,16 @@ runs:
         TOOLS: ${{ inputs.tools }}
         READS: ${{ inputs.reads }}
         KNOWN: ${{ inputs.known }}
+
+    # Warns on each contradicted claim; exits 7 on one only where fail-on asks for it.
+    - if: inputs.claims == 'true'
+      id: claims
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/pr-claims.mjs"
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        READER: ${{ inputs.model-key == '' && inputs.reader == '' && 'regex' || inputs.reader }}
+        ANTHROPIC_API_KEY: ${{ inputs.model-key }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        QUIET: ${{ inputs.quiet }}

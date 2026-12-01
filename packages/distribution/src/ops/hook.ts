@@ -29,14 +29,15 @@ import {
   TREE_SUBSTRATE_URI,
   versionString,
 } from "@musai/records";
-import { bindUnbound, commandLine, printable, subjectText } from "@musai/run";
+import { commandLine, printable, subjectText } from "@musai/run";
 import { LOCAL_DIR, MUSAI_DIR, resolveWorkTree } from "@musai/store";
 import { notesBoundIn } from "../bound-notes.js";
 import { isReadClaim, parseSource, readSourcesOf } from "../cite.js";
 import { labelledClaims, type StatusMove } from "../claim.js";
-import { CHECK_CLAIM_TYPE, namesHere, shortIdOf } from "../claim-ref.js";
+import { CHECK_CLAIM_TYPE, claimSlotNamed, namesHere, shortIdOf } from "../claim-ref.js";
 import { DECLARATIVE_RULE } from "../core.js";
-import { withoutReferences } from "../draft.js";
+import { draftSentences, labelsIn, withoutReferences } from "../draft.js";
+import { durableFiles, durableFromConfig, isDurable } from "../durable.js";
 import { type GateMode, type Gates, gateMode, gatesFromConfig } from "../gates.js";
 import {
   installHarness,
@@ -49,17 +50,19 @@ import {
 import { toolsetOf } from "../hook/toolset.js";
 import { watchable } from "../observed.js";
 import { inside, located } from "../paths.js";
+import { checkableOf, READING_ENVIRONMENT, readerHere, readText, TESTS } from "../reader.js";
+import { boundByDefault, branchesAt, checkedSaid, isPrivateFile, refLookup } from "../said-check.js";
 import {
   commandOf,
-  DEFAULT_HELPERS,
   familyOf,
-  githubRepository,
+  isGrounded,
   type RefLookup,
+  reportSentences,
   type SaidSentence,
-  saidSentences,
   sentencesFromConfig,
 } from "../sentences.js";
-import { footnotedNotHolding } from "./audit.js";
+import { admittedActions, backingOf, type WitnessedAction } from "../witness-log.js";
+import { draftAudit, footnotedNotHolding } from "./audit.js";
 import { checkRun, programsToAdmit, SentenceClaimedError } from "./check.js";
 import { claimWhy } from "./why.js";
 
@@ -80,21 +83,6 @@ export interface HookStopOutput {
   /** Shown to the person: the claim minted for the turn's sentence, which holds. */
   readonly systemMessage?: string;
 }
-
-const SUBJECT =
-  /\b(?:tests?|test suite|suites?|specs?|builds?|lint(?:er|ing)?|type ?checks?|typecheck(?:ing)?|checks)\b/i;
-
-const PASSING = /\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|clean)\b/i;
-
-const NEGATED = /\b(?:not|never)\b|n't\b/i;
-
-/** A pass CI reports, which the ledger's kinds check on the forge rather than here. */
-const REMOTE_CHECKS = /\b(?:CI|GitHub Actions)\b/;
-
-/** A pass the sentence aims at or hands a value to, so it reports no result: "changes to get the
- * suite green", "the tests passed bar_width=10 to the meter". */
-const NO_RESULT =
-  /\b(?:to (?:get|make|keep|see)|in order to|so that|until|unless)\b.*\b(?:pass\w*|green|succeed\w*|clean)\b|\b(?:pass(?:es|ed)?|passing)\s+[`'"]?[\w.]+=/i;
 
 const CHECKING_COMMAND =
   /\b(?:test|tests|vitest|jest|pytest|mocha|build|lint|eslint|biome|ruff|mypy|typecheck|tsc|check)\b/;
@@ -117,34 +105,6 @@ export const HOOK_RUN_TIMEOUT_MS = 540_000;
 /** Words a check runs as they stand: nothing a shell would quote, expand, redirect or chain, and
  * a first word naming a program rather than a path or a variable. */
 const PLAIN_COMMAND = /^[\w@%+:,.-]+(?:[ \t]+[\w@%+=:,./-]+)*$/;
-
-/** Markdown emphasis and list markers dropped, so the sentence reads as a claim's statement. */
-function plain(sentence: string): string {
-  return sentence
-    .replace(/[*`]/g, "")
-    .replace(/(?<!\w)_+|_+(?!\w)/g, "")
-    .replace(/^\s*(?:[-+>]|\d+[.)])\s+/, "")
-    .trim();
-}
-
-/** A reply's sentences, each as a claim's statement reads. */
-function reportSentences(text: string): string[] {
-  return text
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map(plain)
-    .filter((sentence) => sentence !== "");
-}
-
-function passSentence(sentences: readonly string[]): string | undefined {
-  return sentences.find(
-    (sentence) =>
-      SUBJECT.test(sentence) &&
-      PASSING.test(sentence) &&
-      !NEGATED.test(sentence) &&
-      !NO_RESULT.test(sentence) &&
-      !REMOTE_CHECKS.test(sentence),
-  );
-}
 
 async function readable(path: string): Promise<string | undefined> {
   try {
@@ -456,7 +416,7 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
   renderText: renderHookStopText,
   exitCode: () => 0,
   async handler(input, context) {
-    if (input.hook.stop_hook_active === true) {
+    if (input.hook.stop_hook_active === true || process.env[READING_ENVIRONMENT] !== undefined) {
       return {};
     }
     const transcript = await readable(input.hook.transcript_path);
@@ -484,14 +444,23 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
     if (gateMode(gates, "stop") === "off") {
       return {};
     }
-    const sentences = reportSentences(session.reply);
-    const sentence = passSentence(sentences);
-    const said = saidSentences(
-      sentences.filter((each) => each !== sentence),
-      sentencesFromConfig(config),
-    ).filter(({ kind }) => gateMode(gates, "stop", familyOf(kind)) !== "off");
+    const kinds = sentencesFromConfig(config);
+    const read = await readText(session.reply, {
+      kinds,
+      reader: readerHere(config),
+      closed: await branchesAt(where),
+      ...(session.brief.trim() === "" ? {} : { request: session.brief }),
+    });
+    const sentence = read.claims.find(
+      ({ predicate, stance }) => predicate === TESTS && stance === "asserted",
+    )?.sentence;
+    const said = checkableOf(
+      read.claims.filter((claim) => claim.sentence !== sentence),
+      kinds,
+    ).said.filter(({ kind, stance }) => stance === "asserted" && gateMode(gates, "stop", familyOf(kind)) !== "off");
     const warned: string[] = [];
-    const ledger = await ledgerChecked(said, gates, opened.localDir, reading, warned);
+    const actions = admittedActions(TURN_LOG, session.commands);
+    const ledger = await ledgerChecked(said, actions, gates, opened.localDir, reading, warned);
     const testsMode = gateMode(gates, "stop", "tests");
     const tests = await testsOutcome(testsMode === "off" ? undefined : sentence, session, parsed, input, context, host);
     const outcome = joinedOutcomes([
@@ -506,29 +475,7 @@ export const hookStop: OperationDescriptor<HookStopInput, HookStopOutput> = {
   },
 };
 
-/** Git, in the folder a report was made in, for what a sentence's command names. */
-function refLookup(cwd: string): RefLookup {
-  const git = async (args: readonly string[]) => {
-    try {
-      return (await promisify(execFile)("git", [...args], { cwd })).stdout.trim();
-    } catch {
-      return undefined;
-    }
-  };
-  return {
-    head: () => git(["rev-parse", "HEAD"]),
-    branch: () => git(["symbolic-ref", "--quiet", "--short", "HEAD"]),
-    upstream: () => git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
-    exists: async (ref) => (await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== undefined,
-    github: async () => {
-      const url = await git(["remote", "get-url", "origin"]);
-      return url === undefined ? undefined : githubRepository(url);
-    },
-  };
-}
-
-/** Checks one said sentence by its kind's command, as its own claim or, where the sentence is
- * already one checked by another command, as the sentence at this commit. */
+/** Checks one said sentence by its kind's command, and blocks where it does not hold. */
 async function ledgerOutcome(
   said: SaidSentence,
   lookup: RefLookup,
@@ -543,28 +490,8 @@ async function ledgerOutcome(
     };
   }
   const by = printable(commandLine(filled.command.map(shortWord)));
-  const inputs = said.kind.inputs ?? [];
-  const check = (statement: string) =>
-    runHandler(
-      checkRun,
-      {
-        statement,
-        command: filled.command,
-        ...(inputs.length === 0 ? {} : { input: [...inputs] }),
-        ...(said.kind.expect === undefined ? {} : { expect: said.kind.expect }),
-      },
-      { ...context, runTimeoutMs: HOOK_RUN_TIMEOUT_MS },
-    );
   try {
-    let checked: Awaited<ReturnType<typeof check>>;
-    try {
-      checked = await check(said.sentence);
-    } catch (error) {
-      if (!(error instanceof SentenceClaimedError)) {
-        throw error;
-      }
-      checked = await check(`${said.sentence} (at ${((await lookup.head()) ?? "").slice(0, 12)})`);
-    }
+    const checked = await checkedSaid(said, filled.command, lookup, { ...context, runTimeoutMs: HOOK_RUN_TIMEOUT_MS });
     if (checked.label === "holds") {
       return { systemMessage: `musai checked ${quoted} by ${by}: it holds · ${checked.short}` };
     }
@@ -599,9 +526,22 @@ async function lastSaid(short: string, context: OperationContext): Promise<strin
   return why.runs[0]?.outputTail?.findLast((line) => line.trim() !== "")?.trim();
 }
 
-/** The sentences of a report a configured or default kind backs, each checked where it was said. */
+/** The witness log a Stop hook admits: the commands of the turn its transcript records. */
+const TURN_LOG = "turn";
+
+/** What the turn's own log says of a sentence: the action that did it, or that none did. */
+function witnessed(said: SaidSentence, actions: readonly WitnessedAction[]): string {
+  const backing = backingOf(said, actions);
+  return backing === undefined
+    ? "not done in this turn: no command it ran shows it, so it rests on the check alone"
+    : `done in this turn by \`${printable(backing.command)}\` (${backing.id}, exit 0)`;
+}
+
+/** The sentences of a report a configured or default kind backs, each checked where it was said
+ * and named with the turn's action that did it. */
 async function ledgerChecked(
   said: readonly SaidSentence[],
+  actions: readonly WitnessedAction[],
   gates: Gates,
   localDir: string,
   context: OperationContext,
@@ -612,18 +552,29 @@ async function ledgerChecked(
   for (const each of said) {
     const family = familyOf(each.kind);
     const bound = await boundByDefault(each.kind.inputs ?? [], localDir);
+    const outcome = await ledgerOutcome(each, lookup, context);
+    const seen = witnessed(each, actions);
     outcomes.push(
       ...bound.map((systemMessage) => ({ systemMessage })),
-      gated(await ledgerOutcome(each, lookup, context), gateMode(gates, "stop", family), `stop.${family}`, warned),
+      gated(
+        outcome.decision === "block"
+          ? { ...outcome, reason: `${outcome.reason} (${seen})` }
+          : { systemMessage: `${outcome.systemMessage} · ${seen}` },
+        gateMode(gates, "stop", family),
+        `stop.${family}`,
+        warned,
+      ),
     );
   }
   return outcomes;
 }
 
-/** `musai lab config set gates`, which a session may not use to wave its own turn through. */
-const LOOSENING = /\bconfig\s+set\s+gates\b/;
+/** `musai lab config set` of what the hooks hold a session to, which a session may not use to
+ * wave its own turn through. */
+const LOOSENING = /\bconfig\s+set\s+(?:gates|durable|sentences|reader)\b/;
 
-const LOOSENED_HERE = "This session set musai's gates, so they block until a session that did not set them.";
+const LOOSENED_HERE =
+  "This session set what musai's gates, kinds, reader or durable texts are, so its gates block until a session that did not set them.";
 
 const TO_BLOCK = `musai lab config set gates '{"stop":"block"}' makes it block`;
 
@@ -636,20 +587,6 @@ function gated(outcome: HookStopOutput, mode: GateMode, gate: string, warned: st
   warned.push(outcome.reason!);
   const said = [outcome.systemMessage, `${outcome.reason} (gate ${gate} warns, so the turn ends; ${TO_BLOCK}.)`];
   return { systemMessage: said.filter((line) => line !== undefined).join("\n") };
-}
-
-/** Binds each secret a kind hands its run to its stock credential helper where nothing binds it,
- * and says so once. */
-async function boundByDefault(inputs: readonly string[], localDir: string): Promise<string[]> {
-  const told: string[] = [];
-  for (const spec of inputs) {
-    const name = spec.startsWith("secret:") ? spec.slice("secret:".length) : undefined;
-    const helper = name === undefined ? undefined : DEFAULT_HELPERS[name];
-    if (helper !== undefined && (await bindUnbound(localDir, name!, helper))) {
-      told.push(`musai bound ${name} to \`${commandLine(helper)}\` in .musai/local/bindings.json.`);
-    }
-  }
-  return told;
 }
 
 /** One Stop decision: blocked where any outcome blocks, every message and reason kept. */
@@ -908,6 +845,112 @@ function told(text: string): HookPostToolOutput {
   return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } };
 }
 
+/** How many sentences one write of a durable text checks, so the hook answers within its time. */
+const BOUND_AT_ONCE = 8;
+
+/** How many sentences naming nothing a check could stand on a session is shown after a write. */
+const UNGROUNDED_SHOWN = 3;
+
+/** After a write to a durable text, each sentence the kinds read is checked as its own claim, and
+ * each that holds is footnoted and bound, so a later session is told when it stops holding. */
+async function boundNote(
+  input: HookPostToolInput,
+  file: string,
+  context: OperationContext,
+): Promise<string | undefined> {
+  const ran = input.hook.cwd ?? context.checkout ?? context.workspace;
+  const workspace = await workspaceAt(ran);
+  if (workspace === undefined) {
+    return undefined;
+  }
+  const judging = { ...context, workspace, checkout: ran };
+  const opened = await openWorkspace(judging);
+  const repository = await opened.repository();
+  if (repository === null) {
+    return undefined;
+  }
+  const { config } = await opened.storage.trust();
+  const absolute = resolve(ran, file);
+  const within = await inside(await located(repository.top), absolute);
+  const path = within === null ? absolute : within.split(sep).join("/");
+  const draft = await readable(absolute);
+  if (draft === undefined || !isDurable(path, durableFromConfig(config), within === null)) {
+    return undefined;
+  }
+  const lookup = refLookup(repository.top);
+  const pairs: { sentence: string; claim: string }[] = [];
+  const failing: string[] = [];
+  const ungrounded: string[] = [];
+  const sentences = draftSentences(draft);
+  const open = sentences.filter(({ text, fenced }) => fenced !== true && labelsIn(text).length === 0);
+  const kinds = sentencesFromConfig(config);
+  const read = await readText(sentences.map(({ text }) => withoutReferences(text)).join("\n"), {
+    kinds,
+    reader: readerHere(config, (await isPrivateFile(opened, absolute)) ? "regex" : undefined),
+    sentences: open.map(({ text }) => withoutReferences(text)),
+    closed: await branchesAt(repository.top),
+  });
+  const reading = new Set(open.map(({ text }) => withoutReferences(text)));
+  const { said: checkable } = checkableOf(
+    read.claims.filter(({ sentence }) => reading.has(sentence)),
+    kinds,
+  );
+  let checked = 0;
+  for (const said of checkable) {
+    const sentence = said.sentence.replace(/ \([\w-]+\)$/, "");
+    if (!isGrounded(said)) {
+      ungrounded.push(said.sentence);
+      continue;
+    }
+    const filled = await commandOf(said, lookup);
+    if ("unfilled" in filled || checked === BOUND_AT_ONCE) {
+      continue;
+    }
+    checked += 1;
+    try {
+      const outcome = await checkedSaid(said, filled.command, lookup, {
+        ...judging,
+        checkout: repository.top,
+        runTimeoutMs: HOOK_RUN_TIMEOUT_MS,
+      });
+      if (outcome.label === "holds") {
+        pairs.push({ sentence: reading.has(said.sentence) ? said.sentence : sentence, claim: outcome.short });
+      } else {
+        failing.push(`- ${outcome.label} · ${printable(JSON.stringify(said.sentence))} · musai why ${outcome.short}`);
+      }
+    } catch (error) {
+      if (!isKernelError(error)) {
+        throw error;
+      }
+    }
+  }
+  if (pairs.length > 0) {
+    await runHandler(draftAudit, { file: absolute, pairs, bind: true }, judging);
+  }
+  const shown = printable(path);
+  return (
+    [
+      ...(pairs.length === 0
+        ? []
+        : [
+            `musai footnoted ${pairs.length === 1 ? "1 sentence" : `${pairs.length} sentences`} of ${shown} to the checks that back them, so a later session is told when one stops holding; read the file again before editing it.`,
+          ]),
+      ...(failing.length === 0
+        ? []
+        : [
+            `${failing.length === 1 ? "A sentence" : `${failing.length} sentences`} of ${shown} ${failing.length === 1 ? "does" : "do"} not hold as written:`,
+            ...failing,
+          ]),
+      ...(ungrounded.length === 0
+        ? []
+        : [
+            `${ungrounded.length === 1 ? "A sentence" : `${ungrounded.length} sentences`} of ${shown} ${ungrounded.length === 1 ? "says" : "say"} a git fact without naming the commit or branch, so nothing binds ${ungrounded.length === 1 ? "it" : "them"} and nobody is told when ${ungrounded.length === 1 ? "it goes" : "they go"} stale; name it, as "on dev at <sha>" or "branch <name> is not merged into dev":`,
+            ...ungrounded.slice(0, UNGROUNDED_SHOWN).map((sentence) => `- ${printable(JSON.stringify(sentence))}`),
+          ]),
+    ].join("\n") || undefined
+  );
+}
+
 /** `hook.post-tool@1`: a check or a proof a session ran by hand is answered once with the claim
  * that already checks it, or the `check` that would keep its result. */
 export const hookPostTool: OperationDescriptor<HookPostToolInput, HookPostToolOutput> = {
@@ -962,7 +1005,10 @@ export const hookPostTool: OperationDescriptor<HookPostToolInput, HookPostToolOu
   async handler(input, context) {
     const edited = editedFile(input.hook);
     if (edited !== undefined) {
-      return editNote(input, edited, context);
+      const noted = await editNote(input, edited, context);
+      const bound = await boundNote(input, edited, context);
+      const said = [noted.hookSpecificOutput?.additionalContext, bound].filter((text) => text !== undefined);
+      return said.length === 0 ? {} : told(said.join("\n"));
     }
     const command = input.hook.tool_input?.command;
     const words = input.hook.tool_name === "Bash" && typeof command === "string" ? handRunWords(command) : undefined;
@@ -1016,60 +1062,65 @@ function movedInputs(moves: readonly StatusMove[]): string {
   return moved.length === 0 ? "" : ` · moved: ${moved.map((subject) => printable(subjectText(subject))).join(", ")}`;
 }
 
-/** The instruction files a session reads at the folder's top, beside the markdown `.claude/` holds
- * two levels down, its worktrees left out. */
-async function memoryFiles(top: string): Promise<string[]> {
-  const found = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"];
-  const walk = async (dir: string, depth: number): Promise<void> => {
-    for (const entry of await readdir(join(top, dir), { withFileTypes: true }).catch(() => [])) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isFile() && entry.name.endsWith(".md")) {
-        found.push(path);
-      } else if (entry.isDirectory() && depth > 0 && entry.name !== "worktrees") {
-        await walk(path, depth - 1);
-      }
-    }
-  };
-  await walk(".claude", 2);
-  return found;
-}
+/** How many footnoted lines read stale a session start runs again; the rest it names stale. */
+const RERUN_AT_START = 12;
 
 /** Each footnoted sentence of the folder's memory files, and of the notes files bound from it
  * wherever they lie, that no longer holds as bound. */
 async function memoryLines(opened: Workspace): Promise<NotesNotHolding> {
   const repository = await opened.repository();
   if (repository === null) {
-    return { lines: [], claims: new Set(), files: [] };
+    return { lines: [], claims: new Set(), footnoted: new Set(), files: [] };
   }
-  const inside = await memoryFiles(repository.top);
+  const { config } = await opened.storage.trust();
+  const inside = await durableFiles(repository.top, durableFromConfig(config));
   const outside = (await notesBoundIn(opened.localDir, repository.top)).filter(
     (path) => !inside.some((file) => resolve(repository.top, file) === path),
   );
+  const names = await namesHere(opened);
   const lines: string[] = [];
   const claims = new Set<string>();
+  const footnoted = new Set<string>();
   const files: string[] = [];
+  let rerun = 0;
   for (const file of [...inside, ...outside]) {
     const text = await readFile(resolve(repository.top, file), "utf8").catch(() => null);
     if (text === null || !text.includes(RECEIPTS_HEADING)) {
       continue;
     }
-    const rows = await footnotedNotHolding(opened, text, file);
-    for (const row of rows) {
+    for (const row of await footnotedNotHolding(opened, text, file)) {
+      footnoted.add(row.claim!);
+      let state: string = row.state;
+      // A run that holds again leaves the line true; a read stays stale until cited again.
+      if (state === "stale" && row.backedBy === "run" && rerun < RERUN_AT_START) {
+        rerun += 1;
+        const [again] = await labelledClaims(opened, [claimSlotNamed(opened.index, row.claim!, names)], "perform");
+        if (again!.status.label === "holds") {
+          continue;
+        }
+        state = again!.status.label;
+      }
       const sentence = printable(JSON.stringify(withoutReferences(row.sentence)));
-      lines.push(`- ${row.state} · ${file}:${row.line} ${sentence} · musai status ${row.claim}`);
+      lines.push(`- ${state} · ${file}:${row.line} ${sentence} · musai status ${row.claim}`);
       files.push(file);
       claims.add(row.claim!);
     }
   }
-  return { lines, claims, files };
+  return { lines, claims, footnoted, files };
 }
 
 /** The footnoted sentences of notes that no longer hold, their claims, and each line's file. */
 interface NotesNotHolding {
   readonly lines: readonly string[];
   readonly claims: ReadonlySet<string>;
+  /** Every claim a note footnotes that its recorded receipt does not hold, named or held again. */
+  readonly footnoted: ReadonlySet<string>;
   readonly files: readonly string[];
 }
+
+/** What a line or claim no longer holding asks of the session that reads it. */
+const STALE_MOVES =
+  "Each takes one of three moves: rerun it (musai status <id>) where what moved may still bear it out; restate it, writing the line as it now holds, which binds it again; or retire it (musai drop <id>) and delete the line, which keeps a record that it was withdrawn.";
 
 /** How many sentences of notes no longer holding a session is told of by name: a note it is not
  * told of is one it repeats, so the list runs longer than the claims'. */
@@ -1089,15 +1140,20 @@ async function startingContext(opened: Workspace): Promise<string | undefined> {
                 `- and ${remembered.length - NOTES_AT_START} more: ${[...new Set(notes.files.slice(NOTES_AT_START))].map((file) => `musai status --file ${printable(file)}`).join(", ")} names each`,
               ]
             : []),
+          STALE_MOVES,
         ];
-  const claims = await claimsContext(opened, notes.claims);
+  const claims = await claimsContext(opened, notes.footnoted, notes.claims);
   const parts = [...(claims === undefined ? [] : [claims]), ...(memory.length === 0 ? [] : [memory.join("\n")])];
   return parts.length === 0 ? undefined : parts.join("\n");
 }
 
 /** One line per check claim of the folder that no longer holds as its receipt read it, save those
  * a note footnotes, which are named with the note. */
-async function claimsContext(opened: Workspace, inNotes: ReadonlySet<string>): Promise<string | undefined> {
+async function claimsContext(
+  opened: Workspace,
+  inNotes: ReadonlySet<string>,
+  namedInNotes: ReadonlySet<string>,
+): Promise<string | undefined> {
   const names = await namesHere(opened);
   const slots = opened.index.claimSlotsOfType(CHECK_CLAIM_TYPE).filter((slot) => {
     const claim = opened.index.claimAtSlot(slot);
@@ -1111,13 +1167,15 @@ async function claimsContext(opened: Workspace, inNotes: ReadonlySet<string>): P
     .map((slot, at) => ({ slot, ...labelled[at]! }))
     .filter(
       ({ status }) => status.label !== "holds" || ("decidedOnStaleEvidence" in status && status.decidedOnStaleEvidence),
-    );
+    )
+    // A footnoted claim that held again when its note was read is no longer broken.
+    .filter(({ slot }) => !inNotes.has(shortIdOf(slot)) || namedInNotes.has(shortIdOf(slot)));
   const checked = slots.length === 1 ? "the 1 claim checked here" : `the ${slots.length} claims checked here`;
   if (broken.length === 0) {
     return `musai: ${checked} ${slots.length === 1 ? "holds as its receipt reads" : "all hold as their receipts read"}; claim_status by sentence answers one before you repeat it.`;
   }
   const unnoted = broken.filter(({ slot }) => !inNotes.has(shortIdOf(slot)));
-  const noted = broken.length - unnoted.length;
+  const noted = broken.filter(({ slot }) => namedInNotes.has(shortIdOf(slot))).length;
   const lines = unnoted.slice(0, NAMED_AT_START).map(({ slot, status, indexed, moves }) => {
     const statement = printable(
       String((indexed.record as { conditions: Record<string, unknown> }).conditions["statement"]),
@@ -1133,6 +1191,7 @@ async function claimsContext(opened: Workspace, inNotes: ReadonlySet<string>): P
     ...(rest > 0 ? [`- and ${rest} more: render_markdown lists every claim here`] : []),
     ...(noted > 0 ? [`- ${noted} footnoted in notes, named below with the note`] : []),
     "claim_status names what moved and runs the check again only where a file or an input it reads moved.",
+    STALE_MOVES,
   ].join("\n");
 }
 

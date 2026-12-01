@@ -414,7 +414,10 @@ trusted only as far as that performer is.
   anything runs, so a claim cannot be made blind to it.
 - **Exit codes decide.** 0 holds, 1 fails, anything else, a signal or a deadline reads open
   `undecided`, never fails: a proof whose target never started must not read as "the bug is gone".
-  `--expect` compares the last printed line as a value, decimals exactly.
+  `--expect` compares the last printed line as a value, decimals exactly. `--denies` is a sentence
+  denying what the command shows ("fix-b is not merged into dev"): 1 holds it and 0 fails it, so a
+  denial is backed by the same observation as the claim it denies, inverted, never by a second
+  command written for it.
 - **Controls.** `--without <paths>` runs the same command on the tree with those paths held as a
   base commit holds them; it must answer no, or the claim reads `undecided`: nothing shows the
   command tells the change apart.
@@ -543,27 +546,75 @@ output schema, an effect class and the authority it needs. None holds logic of i
   note tells a new session, running nothing, which of the folder's claims no longer hold; the edit
   note names the claims a write moved; `status --if-changed` names them before a change; the stop check
   refuses a turn that says tests pass with no receipt since the person last wrote. It reads the
-  report's other sentences too: merged into a branch, pushed, a pull request opened, CI green, each
-  checked as its own claim by git or the forge, the stock kinds behind a project's own `sentences`.
+  report's other claims too, through the reader: merged into or on a branch, pushed, a pull request
+  opened, CI green, each checked as its own claim by git or the forge, the stock kinds behind a
+  project's own `sentences`. A sentence that names a commit is checked for that commit rather than the head, and
+  each clause is read on its own, so "pushed, not merged" backs the push and claims no merge. The
+  turn's own commands are admitted as a witness log, and each such sentence names the command that
+  did it ("done in this turn by `git push origin dev`, turn#4") or says no command of the turn did,
+  a label that never blocks: the log says what happened, the check says what holds now.
   Agents do not reach for a ledger they are offered; the hook is how one is kept.
+- **Durable texts are bound as they are written.** The texts a later session reads as true
+  (instructions, memory files, handoffs, a harness's memory folder; `durable` lists them) are read
+  when an agent writes one: each claim the reader finds, a denial or a pending one ("not merged
+  yet", "being merged") included as the claim it denies, is checked and, where it holds, footnoted
+  and bound. A sentence is bound only where it names what its command checks, a commit or a branch,
+  since a note read later speaks for what it named and not for whatever is checked out; the writer
+  is shown each one that names nothing. At the next session start a bound line whose receipt reads
+  stale is run again, a bounded number of them, and only one that fails or stays undecided is
+  named: a ref moving under a line still true is no news. What goes stale and matters is mostly
+  what was denied or still to happen, so denials are where binding pays.
 - **Gates.** Every place musai stops work (the stop check, each sentence family, `status`'s exit)
   is a person's setting under `gates`: block, warn or off. The stop check warns until a person
   sets it to block, since a first day of false stops costs more trust than one missed sentence: the
   person sees the warning as the turn ends, and the model gets it with the next prompt, so it still
   corrects what it said. A loosened gate is named wherever it bites, and a session that set the
-  gates itself finds them blocking.
+  gates, the sentence kinds, the reader or the durable texts itself finds the gates blocking.
 - **GitHub Action.** Re-runs a committed workspace's checks and posts one Check Run; on a pull
   request it checks the base's tip and the merge in turn and keeps one comment naming what the
-  change made false, never blaming it for what the base already broke.
-- **The text check.** `status --file <draft>` reads a pull request body, an issue or a memory file
-  sentence by sentence and reports each as holds, stale, fails, open, unchecked or no claim,
-  running nothing; `--bind` footnotes each backed sentence, and `--every` holds each sentence to a
-  claim, so an agent's report with one it never backed reads open and exits 7. A draft citing its own sources is read
-  against them: a quotation not in its source fails. This is the one part of verification that
-  earned its keep on every use, and it is core.
-- **The reader.** A fresh reader is a harness's to run, over what `status`, `why` and the MCP
-  tools answer. Briefs, a rendered and budgeted record set for one, left the code with the
-  courtroom.
+  change made false, never blaming it for what the base already broke. Given `claims`, it reads the
+  pull request's body and commit messages with `musai read` and judges each asserted claim against
+  what GitHub already published on the head (Actions jobs with their steps, check runs and commit
+  statuses, recorded as one observation and rerun by nothing) and the diff: backed, contradicted,
+  claimed but unbacked, or opinion. A "tests pass" claim is held to the checks about tests, a job
+  judged by its first failing step, since most red heads are red outside tests. A handful of omission rules name what the diff does that the text never says (CI
+  configuration, deleted tests, dependencies, a public interface, a migration). The claims and the
+  truth diff are two sections of one comment. Only a contradicted claim can fail the check, and only
+  where the workflow asks for it; the default warns, since a reader can misread.
+- **The text check.** `status --file <draft>` (or `--text`) is the one-line pipeline step: text in,
+  a verdict per sentence and an exit code out, `--json` for the next step, no setup. A sentence a
+  claim already backs, by footnote, pair or its own words, reports that claim's state. Every other
+  sentence goes to the reader, and each claim it finds is checked where a kind can check it, so a
+  fresh report reads as holds, fails (contradicted), open, unbacked (claimed, and nothing here
+  checks it) or opinion. Only a contradiction fails the exit code; unbacked warns, and `--every`
+  makes anything short of holding fail it. `--bind` footnotes each backed sentence. A draft citing
+  its own sources is read against them: a quotation not in its source fails. This is the one part
+  of verification that earned its keep on every use, and it is core.
+- **The reader.** Reading a text for its claims is a model pointing, never writing: it returns,
+  under a JSON schema, the exact words that make each claim, a predicate from a closed vocabulary
+  (each sentence kind's family that says what it is, then tests, outside and opinion), a stance
+  (asserted, denied, hedged, quoted, planned), and arguments, each an exact span of the text or a
+  pick from a closed list (the repository's branches). The kernel throws away a claim whose words
+  or arguments are neither, and prints the statement itself, so a reader cannot invent an argument
+  and its output is a boundary: spans and picks in, statements out. Measured on 84 agent replies, a
+  Haiku reader pointing this way found 193 of 222 checkable claims and invented none, against 80
+  for the patterns. The reader is one configured command (`reader`: Claude Code headless with Haiku
+  by default, any command reading the prompt on stdin and printing the claims), read whole with the
+  request it answers where there is one. Where it fails, has no key or is not installed, the kinds'
+  patterns read the text instead and the answer says why; `reader: "regex"` or `MUSAI_READER=regex`
+  chooses them outright. `musai read` prints what it found, for a program that judges claims
+  against its own evidence, as the pull request check does. The Stop hook, the binding of durable
+  texts and the text check all read through it. A fresh reader of the ledger is still a harness's
+  to run, over what `status`, `why` and the MCP tools answer.
+- **A project's own kinds.** Most claims a report makes fall outside git and the forge. A project
+  declares a kind in `sentences` by what it says and the command that checks it, its placeholders
+  the arguments the reader picks: `{"name": "published", "says": "a package version is on npm",
+  "command": ["npm", "view", "{package}@{version}", "version"], "expect": "{version}"}`. A pattern
+  is optional; a kind without one is read only by a model.
+- **Stale has a next move.** A line or claim that no longer holds is shown with three: rerun it
+  (`status`), where what moved may still bear it out; restate it, writing the line as it holds
+  now, which binds it again; or retire it, a withdrawal recorded as a positive record of who
+  withdrew it and why, never a deletion.
 
 **The machine contract.** Every verb prints text for a person and, under `--json`, canonical JSON
 byte-equal across runs at one head. Why something did not happen is one closed reason vocabulary,

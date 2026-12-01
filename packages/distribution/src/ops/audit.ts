@@ -1,11 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  type OperationContext,
   type OperationDescriptor,
   OperationError,
   openWorkspace,
   privatePathsAt,
   repositoryOf,
+  storageOf,
   type Workspace,
 } from "@musai/api-core";
 import {
@@ -18,8 +20,10 @@ import {
   type RecordId,
   repositoryNamedBy,
   sentenceChecks,
+  splitReceiptsSection,
   versionString,
 } from "@musai/records";
+import { commandLine } from "@musai/run";
 import { writeReceiptsSection } from "../anchor/markdown.js";
 import { rememberBoundNote } from "../bound-notes.js";
 import { isReadClaim, readSourcesOf } from "../cite.js";
@@ -29,7 +33,11 @@ import { type DraftSentence, draftSentences, labelsIn, withoutReferences } from 
 import { citationsOf, draftSources, fallsWithout, readCitations, readCitedSources } from "../draft-citations.js";
 import { normalisedSentence } from "../near-claims.js";
 import { CLAIM_STATUS_OPERATION } from "../operation-ids.js";
+import { checkableOf, OPINION, readerHere, readText } from "../reader.js";
+import { boundByDefault, branchesAt, isPrivateFile, refLookup, verdictOf } from "../said-check.js";
+import { sentencesFromConfig } from "../sentences.js";
 import { markOf } from "../text.js";
+import { fileText, textOf } from "./read.js";
 
 /** What the model proposes: a sentence of the draft and the claim it rests on, or `null` where the
  * sentence asserts something no claim backs yet. */
@@ -48,9 +56,14 @@ export interface DraftAuditInput {
   readonly bind?: boolean;
   /** Hold every sentence to a claim, so one with none leaves the draft open. */
   readonly every?: boolean;
+  /** Who reads the sentences no claim backs for what they claim: the configured model, the kinds'
+   * patterns, or nobody. */
+  readonly reader?: "model" | "regex" | "none";
+  /** A file holding what the draft answers, which the reader reads and never points into. */
+  readonly request?: string;
 }
 
-export type AuditState = "holds" | "stale" | "fails" | "open" | "unchecked" | "no claim";
+export type AuditState = "holds" | "stale" | "fails" | "open" | "unchecked" | "unbacked" | "opinion" | "no claim";
 
 export interface AuditedSentence {
   readonly sentence: string;
@@ -58,7 +71,9 @@ export interface AuditedSentence {
   readonly state: AuditState;
   /** How the claim was found: the draft's own footnote, the caller's pair, or the claim's sentence
    * standing in the draft's. */
-  readonly via?: "footnote" | "pair" | "match" | "citation";
+  readonly via?: "footnote" | "pair" | "match" | "citation" | "read";
+  /** How the sentence says what the reader found in it: as true, or as not true. */
+  readonly stance?: "asserted" | "denied" | "hedged";
   /** The sources the draft's own footnotes and links name for the sentence. */
   readonly sources?: readonly string[];
   readonly claim?: string;
@@ -97,7 +112,16 @@ export interface DraftAuditOutput {
   readonly bound?: string;
 }
 
-const STATES: readonly AuditState[] = ["holds", "stale", "fails", "open", "unchecked", "no claim"];
+const STATES: readonly AuditState[] = [
+  "holds",
+  "stale",
+  "fails",
+  "open",
+  "unchecked",
+  "unbacked",
+  "opinion",
+  "no claim",
+];
 
 /** How short a claim's sentence may be and still be found inside a longer one of a draft's. */
 const MATCHED_FLOOR = 12;
@@ -157,8 +181,9 @@ async function audited(
   sentence: DraftSentence,
   found: Found,
   draftInput: Pick<DraftAuditInput, "file">,
+  answer: "recorded" | "perform" = "recorded",
 ): Promise<AuditedSentence> {
-  const { status, indexed } = await labelledClaim(opened, found.slot, "recorded");
+  const { status, indexed } = await labelledClaim(opened, found.slot, answer);
   const record = indexed.record as { conditions: Record<string, unknown> };
   const short = shortIdOf(found.slot);
   const read = isReadClaim(record);
@@ -194,14 +219,15 @@ async function audited(
   if (status.label === "holds") {
     return { ...base, state: "holds" };
   }
+  const retire: NextCall = { operation: "claim.drop", input: { claim: short } };
   if (status.label === "fails") {
-    return { ...base, state: "fails", next: [{ operation: "claim.why", input: { claim: short } }] };
+    return { ...base, state: "fails", next: [{ operation: "claim.why", input: { claim: short } }, retire] };
   }
   const stale = STALE_REASONS.has(status.reason);
   const again: NextCall = read
     ? { operation: "claim.cite", input: { statement, from: readSourcesOf(record) } }
     : { operation: CLAIM_STATUS_OPERATION, input: { claim: short } };
-  return { ...base, state: stale ? "stale" : "open", reason: status.reason, next: [again] };
+  return { ...base, state: stale ? "stale" : "open", reason: status.reason, next: stale ? [again, retire] : [again] };
 }
 
 /** The claims each sentence's footnotes resolve to through the draft's receipts section, by the
@@ -264,6 +290,8 @@ function renderAuditText(output: DraftAuditOutput): string {
     stale: markOf("open"),
     open: markOf("open"),
     unchecked: "◇",
+    unbacked: "△",
+    opinion: "~",
     "no claim": "·",
   };
   const lines = output.sentences.map((row) => {
@@ -302,6 +330,16 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     properties: {
       file: { type: "string", minLength: 1, description: "a file holding the draft, such as PR.md or a memory file" },
       text: { type: "string", minLength: 1, description: "the draft itself, where it is in no file" },
+      reader: {
+        enum: ["model", "regex", "none"],
+        description:
+          "who reads each sentence no claim backs for what it claims: the configured model (the default), the kinds' patterns alone, or nobody",
+      },
+      request: {
+        type: "string",
+        minLength: 1,
+        description: "a file holding what the draft answers, such as the prompt a reply answers",
+      },
       every: {
         type: "boolean",
         description:
@@ -349,7 +387,8 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
             sentence: { type: "string" },
             line: { type: "integer", minimum: 1 },
             state: { enum: [...STATES] },
-            via: { enum: ["footnote", "pair", "match", "citation"] },
+            via: { enum: ["footnote", "pair", "match", "citation", "read"] },
+            stance: { enum: ["asserted", "denied", "hedged"] },
             sources: { type: "array", items: { type: "string" } },
             claim: { type: "string" },
             statement: { type: "string" },
@@ -410,39 +449,26 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
       bound: { type: "string" },
     },
   },
-  effect: "write",
+  effect: "performs",
   authority: null,
   plans: false,
   reasons: ["invalid-input", "no-such-record"],
   documentation:
-    "For a draft about to leave: a pull request body, an issue, a reply, a memory file. Hand the draft, as a file or as text, and pair each sentence that asserts something with the claim you take to back it, by short id or sentence, or with null where none does. musai places each pair in the draft and reports every sentence: holds, stale, fails, open, unchecked where a footnote's sentence was reworded, or no claim, each backed one naming its claim and whether a run or a read backs it, and each unbacked or no longer holding one with the call that would back or re-check it. It runs nothing and never judges whether a claim backs its sentence: that pairing is yours. A sentence holding a claim's exact sentence, or carrying a footnote to one, is matched without a pair. A draft citing its own sources, by footnotes whose definitions link them or by links in the sentence, is read against them: a sentence holds where every quotation it makes stands verbatim in a source it cites, fails where none does, naming the source that does read it or the nearest wording, and stays open where it paraphrases, since whether a source says what a sentence says is a reading; a footnote defined by other footnotes (Follows from [^a] and [^b]) rests on them, and each source is listed with every sentence that falls without it. With every, each sentence must have a claim, so an agent's report with one it never backed reads open. With bind, each sentence a holding claim backs is footnoted and bound to its words, so a later audit reads it unchecked once reworded.",
-  paths: ["file"],
+    "For a draft about to leave: a pull request body, an issue, a reply, a memory file. Hand the draft, as a file or as text, and pair each sentence that asserts something with the claim you take to back it, by short id or sentence, or with null where none does. musai places each pair in the draft and reports every sentence: holds, stale, fails, open, unchecked where a footnote's sentence was reworded, or no claim, each backed one naming its claim and whether a run or a read backs it, and each unbacked or no longer holding one with the call that would back or re-check it. A claim found for a sentence is answered as status answers it, run again where what it read moved. Every sentence no claim backs goes to the reader, which points at the claims it makes: each a kind can check is checked now as its own claim (holds, or fails where the text is contradicted), each nothing here checks reads unbacked, and a judgment reads opinion. Only a sentence that fails sets the exit code, unless every is set. It never judges whether a paired claim backs its sentence: that pairing is yours. A sentence holding a claim's exact sentence, or carrying a footnote to one, is matched without a pair. A draft citing its own sources, by footnotes whose definitions link them or by links in the sentence, is read against them: a sentence holds where every quotation it makes stands verbatim in a source it cites, fails where none does, naming the source that does read it or the nearest wording, and stays open where it paraphrases, since whether a source says what a sentence says is a reading; a footnote defined by other footnotes (Follows from [^a] and [^b]) rests on them, and each source is listed with every sentence that falls without it. With every, each sentence must have a claim, so an agent's report with one it never backed reads open. With bind, each sentence a holding claim backs is footnoted and bound to its words, so a later audit reads it unchecked once reworded.",
+  paths: ["file", "request"],
   cli: {
     verb: "status",
     positional: [],
-    flags: ["file", "text", "pairs", "bind", "every"],
+    flags: ["file", "text", "pairs", "bind", "every", "reader", "request"],
     selectedBy: ["file", "text"],
-    describe: "report each sentence of a draft as holds, stale or no claim, running nothing: status --file PR.md",
+    describe:
+      "report each sentence of a text as holds, fails, unbacked or opinion, reading its claims: status --file PR.md",
   },
   renderText: renderAuditText,
-  exitCode: (output) => exitCodeForLabel(output.label),
+  exitCode: (output) =>
+    output.label === "fails" || (output.every === true && output.label === "open") ? exitCodeForLabel("fails") : 0,
   async handler(input, context) {
-    if ((input.file === undefined) === (input.text === undefined)) {
-      throw refused("refusing to audit: hand the draft as one of --file or --text", input.file ?? "draft");
-    }
-    let draft: string;
-    if (input.file === undefined) {
-      draft = input.text!;
-    } else {
-      try {
-        draft = await readFile(input.file, "utf8");
-      } catch (error) {
-        throw refused(
-          `refusing to audit ${input.file}: it could not be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
-          input.file,
-        );
-      }
-    }
+    const draft = await textOf(input, "audit");
     const opened = await openWorkspace(context);
     const names = await namesHere(opened);
     const sentences = draftSentences(draft);
@@ -508,6 +534,10 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
       );
     }
     const everyUnbacked = input.pairs === undefined || input.every === true;
+    const unread = sentences.flatMap((sentence, at) =>
+      (foundBy.get(at) ?? []).length === 0 && !cited.has(at) && sentence.fenced !== true ? [at] : [],
+    );
+    const readRows = await readSentences(draft, sentences, unread, input, context);
     const rows: AuditedSentence[] = [];
     const bindable: { readonly at: number; readonly slot: string }[] = [];
     for (const [at, sentence] of sentences.entries()) {
@@ -529,6 +559,11 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
       if (found.length === 0 && (citations !== undefined || (sentence.fenced === true && !listed.has(at)))) {
         continue;
       }
+      const read = readRows.get(at);
+      if (found.length === 0 && read !== undefined) {
+        rows.push(...read);
+        continue;
+      }
       if (found.length === 0) {
         const named = everyUnbacked || listed.has(at);
         rows.push({
@@ -540,7 +575,7 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
         continue;
       }
       for (const each of found) {
-        const row = await audited(opened, sentence, each, input);
+        const row = await audited(opened, sentence, each, input, context.mode === "plan" ? "recorded" : "perform");
         rows.push(row);
         // A reworded sentence is bound again only on the caller's pair, whose judgment it is.
         if (
@@ -557,7 +592,7 @@ export const draftAudit: OperationDescriptor<DraftAuditInput, DraftAuditOutput> 
     }
     const unbackedListed =
       input.every === true
-        ? counts["no claim"] > 0
+        ? counts["no claim"] + counts.unbacked > 0
         : rows.some(({ state, next }) => state === "no claim" && next !== undefined && input.pairs !== undefined);
     const label =
       counts.fails > 0
@@ -630,4 +665,80 @@ function boundDraft(
     }
   }
   return new TextDecoder().decode(writeReceiptsSection(new TextEncoder().encode(text), labels, bindings));
+}
+
+/** What the reader finds in the sentences no claim backs: each claim a kind checks, run as its own
+ * claim; each it found with nothing to check it by, unbacked; each judgment, an opinion. */
+async function readSentences(
+  draft: string,
+  sentences: readonly DraftSentence[],
+  unread: readonly number[],
+  input: DraftAuditInput,
+  context: OperationContext,
+): Promise<Map<number, AuditedSentence[]>> {
+  const rows = new Map<number, AuditedSentence[]>();
+  if (input.reader === "none" || unread.length === 0) {
+    return rows;
+  }
+  const config = await storageOf(context).config();
+  const kinds = sentencesFromConfig(config);
+  const plainOf = (at: number) => withoutReferences(sentences[at]!.text);
+  const where = context.checkout ?? context.workspace;
+  const request = input.request === undefined ? undefined : await fileText(input.request, "read the request in");
+  const privately =
+    input.file !== undefined && (await isPrivateFile(await openWorkspace(context), resolve(where, input.file)));
+  const read = await readText(withoutReferences(splitReceiptsSection(draft).body), {
+    kinds,
+    reader: readerHere(config, privately ? "regex" : input.reader),
+    sentences: sentences.map((sentence) => withoutReferences(sentence.text)),
+    closed: await branchesAt(where),
+    ...(request === undefined ? {} : { request }),
+  });
+  const atOf = new Map(unread.map((at) => [plainOf(at), at]));
+  const add = (sentence: string, row: Omit<AuditedSentence, "sentence" | "line">) => {
+    const at = atOf.get(sentence.replace(/ \([\w-]+\)$/, "")) ?? atOf.get(sentence);
+    if (at !== undefined) {
+      rows.set(at, [...(rows.get(at) ?? []), { sentence: sentences[at]!.text, line: sentences[at]!.line, ...row }]);
+    }
+  };
+  const claims = read.claims.filter(({ sentence }) => atOf.has(sentence));
+  const { said, unbacked } = checkableOf(claims, kinds);
+  const lookup = refLookup(where);
+  const { localDir } = await openWorkspace(context);
+  for (const inputs of new Set(said.flatMap(({ kind }) => kind.inputs ?? []))) {
+    await boundByDefault([inputs], localDir);
+  }
+  for (const each of said) {
+    const verdict = await verdictOf(each, lookup, context);
+    const stance = { stance: each.stance, via: "read" as const };
+    if ("unchecked" in verdict) {
+      add(each.sentence, { ...stance, state: "unbacked", reason: `musai could not check it: ${verdict.unchecked}` });
+      continue;
+    }
+    const by = `checked by \`${commandLine(verdict.by)}\``;
+    add(each.sentence, {
+      ...stance,
+      state: verdict.label,
+      claim: verdict.short,
+      backedBy: "run",
+      reason: verdict.label === "open" ? `${by}, which decided nothing: ${verdict.detail}` : by,
+      ...(verdict.label === "holds" ? {} : { next: [{ operation: "claim.why", input: { claim: verdict.short } }] }),
+    });
+  }
+  for (const claim of unbacked) {
+    add(claim.sentence, {
+      stance: claim.stance as "asserted" | "denied",
+      via: "read",
+      statement: claim.statement,
+      state: "unbacked",
+      reason: `it says ${claim.statement}, and nothing here checks it`,
+      next: backingCalls(claim.sentence),
+    });
+  }
+  for (const claim of claims) {
+    if (claim.predicate === OPINION && (claim.stance === "asserted" || claim.stance === "hedged")) {
+      add(claim.sentence, { stance: claim.stance, via: "read", state: "opinion" });
+    }
+  }
+  return rows;
 }

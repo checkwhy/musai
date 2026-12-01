@@ -45,6 +45,7 @@ import {
   roleMatrix,
 } from "@musai/trust";
 import { GATES_CONFIG_KEY, gatesFromConfig } from "../gates.js";
+import { READER_CONFIG_KEY, readerFromConfig } from "../reader.js";
 import { SENTENCES_CONFIG_KEY, sentencesFromConfig } from "../sentences.js";
 
 export interface ConfigGetInput {
@@ -78,6 +79,7 @@ const KEY_READERS: ReadonlyMap<string, KeyReader> = new Map<string, KeyReader>([
   [FLOOR_CONFIG_KEY, floorFrom],
   [GATES_CONFIG_KEY, gatesFromConfig],
   [PRIVATE_PATHS_CONFIG_KEY, privatePathsFromConfig],
+  [READER_CONFIG_KEY, readerFromConfig],
   [SENTENCES_CONFIG_KEY, sentencesFromConfig],
   [SLOTS_CONFIG_KEY, projectLayerSlots],
   [TOOLS_CONFIG_KEY, workspaceToolsFromConfig],

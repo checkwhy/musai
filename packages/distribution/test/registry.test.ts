@@ -124,6 +124,7 @@ describe("the projection contract every declared operation holds, which a lint o
       "config.get@1 value": "a configuration value, any JSON, which its key's own reader holds",
       "config.set@1 value": "a configuration value, any JSON, which its key's own reader holds",
       "draft.audit@1 sentences[].next[].input": "the input for the operation it names, held by that one's input schema",
+      "claim.read@1 claims[].args": "a claim's arguments, which the kind its predicate names takes",
       "module.test@1 results[].mismatches[].expected": "a golden's response, any JSON value",
       "module.test@1 results[].mismatches[].actual": "a contribution's response, any JSON value",
     };

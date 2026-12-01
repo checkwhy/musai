@@ -6,12 +6,13 @@ import { delimiter, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { requiredEnvironment } from "./check-run.mjs";
+import { SECTIONS, upsertComment } from "./comment.mjs";
 import { docsOf, knownOf } from "./docs-check.mjs";
 
 const run = promisify(execFile);
 
 /** The hidden line a pull request's truth-diff comment is found by, so each push edits it. */
-export const MARKER = "<!-- musai truth diff -->";
+export const MARKER = /** @type {string} */ (SECTIONS[1]);
 const RANK = { holds: 2, open: 1, fails: 0 };
 const MARK = { holds: "✓", open: "◌", fails: "✗" };
 
@@ -21,8 +22,6 @@ const MARK = { holds: "✓", open: "◌", fails: "✗" };
 /** @typedef {{ rerun?: string, changed?: { files?: { path: string }[] } }} Why */
 /** @typedef {Map<string, Claim>} Claims */
 /** @typedef {{ claim: Claim, before: Claim }} Moved */
-/** @typedef {(url: string, init: { method: string, headers: Record<string, string>, body?: string })
- * => Promise<Response>} Fetcher */
 
 /** The claims `musai status --json` answers for, by sentence, each with what its `why` says.
  * @param {{ members?: { label: State, reason: string | null, short: string, target: string }[] }} status
@@ -203,50 +202,6 @@ export function commentOf(diff, { base, head }) {
     `<sub>${counted(diff.head.length, "claim", "claims")} on \`${head.slice(0, 12)}\`${tally.length > 0 ? `: ${tally.join(", ")}` : ""}, each checked again against the base \`${base.slice(0, 12)}\` by [musai](https://www.npmjs.com/package/checkwhy).</sub>`,
   );
   return `${lines.join("\n")}\n`;
-}
-
-/** @param {{ token: string, repository: string, apiUrl: string }} api */
-function headersOf(api) {
-  return {
-    authorization: `Bearer ${api.token}`,
-    accept: "application/vnd.github+json",
-    "content-type": "application/json",
-  };
-}
-
-/** Edits the pull request's truth-diff comment, or posts it where none is; a refusal names the
- * status alone, since a body may echo the request and its token.
- * @param {string} body @param {{ token: string, repository: string, apiUrl: string, issue: string }} api
- * @param {Fetcher} fetcher @returns {Promise<string>} */
-export async function upsertComment(body, api, fetcher = fetch) {
-  const issue = `${api.apiUrl}/repos/${api.repository}/issues/${api.issue}/comments`;
-  /** @param {Response} response @param {string} doing */
-  const refused = (response, doing) => {
-    if (!response.ok) {
-      throw new Error(`${doing} the truth-diff comment was refused with ${response.status}`);
-    }
-  };
-  for (let page = 1; ; page += 1) {
-    const listed = await fetcher(`${issue}?per_page=100&page=${page}`, { method: "GET", headers: headersOf(api) });
-    refused(listed, "finding");
-    const comments = /** @type {{ id: number, body?: string }[]} */ (await listed.json());
-    const ours = comments.find((comment) => comment.body?.startsWith(MARKER));
-    if (ours !== undefined) {
-      const edited = await fetcher(`${api.apiUrl}/repos/${api.repository}/issues/comments/${ours.id}`, {
-        method: "PATCH",
-        headers: headersOf(api),
-        body: JSON.stringify({ body }),
-      });
-      refused(edited, "editing");
-      return "edited";
-    }
-    if (comments.length < 100) {
-      break;
-    }
-  }
-  const posted = await fetcher(issue, { method: "POST", headers: headersOf(api), body: JSON.stringify({ body }) });
-  refused(posted, "posting");
-  return "posted";
 }
 
 /** @param {string[]} args @param {string} cwd */

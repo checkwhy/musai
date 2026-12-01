@@ -88,6 +88,7 @@ describe("an MCP server started naming no workspace, so it serves the operator's
       "claim_cite",
       "claim_drop",
       "claim_impact",
+      "claim_read",
       "claim_script",
       "claim_status",
       "claim_why",
@@ -108,7 +109,7 @@ describe("an MCP server started naming no workspace, so it serves the operator's
     // Under --json no output schema fits, so the answer crosses as a refusal saying the same.
     expect(read.isError).toBe(true);
     expect((read.content[0] as { text: string }).text).toMatch(
-      /"detail":"there are no claims here yet: .*check_run, claim_cite, claim_status, docs_check or workspace_init makes the first/,
+      /"detail":"there are no claims here yet: .*check_run, claim_cite, claim_status, docs_check, draft_audit or workspace_init makes the first/,
     );
     expect(await readdir(home)).toEqual([]);
   });
